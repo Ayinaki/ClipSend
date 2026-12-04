@@ -9,7 +9,12 @@ export type Releases = { entries: ReleaseEntry[]; latestTag: string; installer: 
    Kept current to the last release so the page never renders empty or broken. */
 export const FALLBACK: Releases = {
   entries: [
-    { tag: "v2.4.0", latest: true, notes: [
+    { tag: "v2.4.1", latest: true, notes: [
+      { text: "Security hardening: a renderer Content Security Policy, bounded image imports, restricted temp-file cleanup and a rate-limited feedback relay" },
+      { text: "Merged exports now check the final file against the size target and re-encode once when they run over" },
+      { text: "Cleaner failed exports, safer audio budgets, and a new test pass that runs the real FFmpeg pipeline" },
+    ] },
+    { tag: "v2.4.0", notes: [
       { text: "Live export estimates that update as you change trim, preset, format, resolution or speed" },
       { text: "Trim to fit in one click, export audio that matches the volume slider, and Tighten for silent lead-ins" },
       { text: "Watermarks, merge playback speed, seven platform size presets, and free-space checks" },
@@ -24,12 +29,12 @@ export const FALLBACK: Releases = {
     { tag: "v2.2.0", notes: [{ text: "Remappable shortcuts, undo and redo, playback speed, new icon", pr: 2 }] },
     { tag: "v2.0.0", notes: [{ text: "UI and workflow overhaul: onboarding, timeline zoom, taskbar progress, window state" }] },
   ],
-  latestTag: "v2.4.0",
+  latestTag: "v2.4.1",
   installer: {
-    filename: "ClipSend.Setup.2.4.0.exe",
-    sizeMB: 111.7,
-    sha256: "3c37b576a1f4882cd212d148393479255b99a6ec9a2050dfe44b9c9c52316825",
-    url: "https://github.com/Ayinaki/ClipSend/releases/download/v2.4.0/ClipSend.Setup.2.4.0.exe",
+    filename: "ClipSend.Setup.2.4.1.exe",
+    sizeMB: 129.3,
+    sha256: "f1f3b5ad922bb00774c11c2bbb88b805fe0c2a1d2f45c4f9c9ad4a53df8bffb8",
+    url: "https://github.com/Ayinaki/ClipSend/releases/download/v2.4.1/ClipSend.Setup.2.4.1.exe",
   },
 };
 
