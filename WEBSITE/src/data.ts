@@ -40,10 +40,10 @@ export const DISCORD_TIERS: DiscordTier[] = [
   {
     id: "nitro",
     name: "Nitro",
-    limitMB: 500,
+    limitMB: 1000,
     color: "#e5b45a",
     glow: "rgba(229,180,90,0.14)",
-    blurb: "Half a gig. Basically a short film.",
+    blurb: "A full gig. Room for the whole match.",
     icon: "crown",
   },
 ];

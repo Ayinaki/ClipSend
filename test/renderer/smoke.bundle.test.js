@@ -30,6 +30,9 @@ function makeClipSendStub() {
     // every other key behaves as before (false).
     getSetting: jest.fn(async (key) => key === 'hasSeenOnboarding'),
     getWaveformData: fn,
+    saveRecentState: jest.fn(async () => {}),
+    detectSilence: jest.fn(async () => ({})),
+    detectDeadAir: jest.fn(async () => ({})),
     generatePreviewRemux: fn,
     cleanupPreviewRemux: fn,
     openFile: fn,
@@ -263,6 +266,15 @@ describe('built renderer bundle (smoke)', () => {
     expect(calculateBtn.style.display).toBe('');
   });
 
+  test('the preset dropdown mirrors the current Discord tiers', () => {
+    const preset = document.getElementById('preset-select');
+    const nitro = preset.querySelector('option[value="discord-nitro"]');
+    const boost = preset.querySelector('option[value="discord-boost-3"]');
+    expect(nitro?.textContent).toBe('1 GB - Discord (Nitro)');
+    expect(boost?.textContent).toBe('100 MB - Discord (Boost Level 3)');
+    expect([...preset.options].some(option => option.textContent.includes('500 MB'))).toBe(false);
+  });
+
   test('timeline zoom controls exist and no-op safely before a file loads', () => {
     expect(document.getElementById('timeline-zoom-in')).toBeTruthy();
     expect(document.getElementById('timeline-zoom-out')).toBeTruthy();
@@ -273,6 +285,307 @@ describe('built renderer bundle (smoke)', () => {
     document.getElementById('timeline-zoom-out').click();
     readout.click();
     expect(readout.textContent).toBe('100%');
+  });
+
+  test('Remove Dead Air button exists and no-ops safely before a file loads', () => {
+    const button = document.getElementById('remove-dead-air-btn');
+    expect(button).toBeTruthy();
+    expect(button.textContent).toBe('Remove Dead Air');
+    expect(() => button.click()).not.toThrow();
+    expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
+  });
+
+  test('Remove Dead Air is disabled for the separate-file formats', () => {
+    const button = document.getElementById('remove-dead-air-btn');
+    const format = document.getElementById('format-select');
+
+    for (const unsupported of ['mp3', 'gif']) {
+      format.value = unsupported;
+      format.dispatchEvent(new window.Event('change', { bubbles: true }));
+      expect(button.disabled).toBe(true);
+    }
+
+    format.value = 'mp4';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(button.disabled).toBe(false);
+  });
+
+  async function loadTrimForDeadAir() {
+    window.clipSend.openFile = jest.fn(async () => ({
+      success: true,
+      mediaInfo: {
+        filePath: 'dead-air-source.mp4',
+        width: 1280,
+        height: 720,
+        duration: 10,
+        frameRate: 30,
+        videoDuration: 10,
+        audioTracks: [{
+          audioOrdinal: 0,
+          streamIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          language: 'und',
+          title: '',
+          startSec: 0,
+          durationSec: 10
+        }]
+      }
+    }));
+    document.getElementById('open-file-btn').click();
+    await flushAsync();
+
+    const video = document.getElementById('main-video');
+    Object.defineProperty(video, 'duration', { value: 10, configurable: true });
+    video.dispatchEvent(new window.Event('loadedmetadata'));
+    await flushAsync();
+  }
+
+  test('export startup blocks Tighten and Remove Dead Air until it finishes', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4',
+        encoder: 'libx264',
+        codec: 'h264',
+        width: 1280,
+        height: 720,
+        targetSizeMB: 20,
+        videoBitrateKbps: 1000,
+        audioBitrateKbps: 128,
+        clipDuration: 10,
+        estimatedSizeMB: 1
+      }
+    }));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    expect(document.getElementById('export-estimate-bar').style.display).not.toBe('none');
+
+    let resolveExport;
+    window.clipSend.startExport = jest.fn(() => new Promise((resolve) => {
+      resolveExport = resolve;
+    }));
+
+    const deadAir = document.getElementById('remove-dead-air-btn');
+    const tighten = document.getElementById('tighten-btn');
+    document.getElementById('export-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.startExport).toHaveBeenCalled();
+    deadAir.click();
+    tighten.click();
+    await flushAsync();
+    expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
+    expect(window.clipSend.detectSilence).not.toHaveBeenCalled();
+
+    resolveExport({ success: true, filePath: 'out.mp4', finalSizeMB: '1.0' });
+    await flushAsync();
+
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: { segments: [], gaps: [], removedSec: 0, hasSilence: false, allSilent: false }
+    });
+    deadAir.click();
+    await flushAsync();
+    expect(window.clipSend.detectDeadAir).toHaveBeenCalled();
+  });
+
+  test('a dead-air result that lands after export startup is discarded', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: 20,
+        videoBitrateKbps: 1000, audioBitrateKbps: 128,
+        clipDuration: 10, estimatedSizeMB: 1
+      }
+    }));
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    expect(document.getElementById('export-estimate-bar').style.display).not.toBe('none');
+
+    let resolveDetection;
+    window.clipSend.detectDeadAir.mockReturnValue(new Promise((resolve) => {
+      resolveDetection = resolve;
+    }));
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    let resolveExport;
+    window.clipSend.startExport = jest.fn(() => new Promise((resolve) => {
+      resolveExport = resolve;
+    }));
+    document.getElementById('export-btn').click();
+    await flushAsync();
+    expect(window.clipSend.startExport).toHaveBeenCalled();
+
+    resolveDetection({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 10 }],
+        removedSec: 5,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    await flushAsync();
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    expect(document.querySelector('.toast').textContent).toContain('export started while scanning');
+
+    resolveExport({ success: true, filePath: 'out.mp4', finalSizeMB: '1.0' });
+    await flushAsync();
+  });
+
+  test('Remove Dead Air applies audible spans as multi-trim segments', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }, { startSec: 9, endSec: 10 }],
+        removedSec: 4,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+
+    const button = document.getElementById('remove-dead-air-btn');
+    button.click();
+    await flushAsync();
+
+    expect(document.getElementById('multi-trim-enable').checked).toBe(true);
+    expect(document.getElementById('trim-segment-indicator').textContent).toBe('Segment 1 / 2');
+    expect(document.querySelector('.toast').textContent).toContain('from 0:00-0:10');
+    expect(window.clipSend.detectDeadAir).toHaveBeenCalledWith(
+      'dead-air-source.mp4',
+      0,
+      10,
+      expect.objectContaining({ startSec: 0, endSec: 10, audioStartSec: 0, audioDurationSec: 10 })
+    );
+    // A second scan and Tighten both make no sense while the edit is segmented.
+    expect(button.disabled).toBe(true);
+    expect(document.getElementById('tighten-btn').disabled).toBe(true);
+
+    // Undo must restore both copies of multi-trim state, not just the timeline.
+    document.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true
+    }));
+    await flushAsync();
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
+    expect(button.disabled).toBe(false);
+    expect(document.getElementById('tighten-btn').disabled).toBe(false);
+  });
+
+  test('a fully audible clip says no dead air, not no usable audio', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [],
+        gaps: [],
+        removedSec: 0,
+        hasSilence: false,
+        allSilent: false
+      }
+    });
+
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    expect(document.querySelector('.toast').textContent).toContain('No dead air found.');
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+  });
+
+  test('Remove Dead Air locks Tighten while it scans', async () => {
+    await loadTrimForDeadAir();
+    let resolveDetection;
+    window.clipSend.detectDeadAir.mockReturnValue(new Promise((resolve) => {
+      resolveDetection = resolve;
+    }));
+
+    const tighten = document.getElementById('tighten-btn');
+    const deadAir = document.getElementById('remove-dead-air-btn');
+    deadAir.click();
+    await flushAsync();
+
+    expect(deadAir.disabled).toBe(true);
+    expect(tighten.disabled).toBe(true);
+    resolveDetection({
+      success: true,
+      result: { segments: [], gaps: [], allSilent: false }
+    });
+    await flushAsync();
+    expect(tighten.disabled).toBe(false);
+  });
+
+  test('Tighten and Remove Dead Air cannot run at the same time', async () => {
+    await loadTrimForDeadAir();
+    let resolveTighten;
+    window.clipSend.detectSilence.mockReturnValue(new Promise((resolve) => {
+      resolveTighten = resolve;
+    }));
+
+    const tighten = document.getElementById('tighten-btn');
+    const deadAir = document.getElementById('remove-dead-air-btn');
+    tighten.click();
+    await flushAsync();
+
+    expect(tighten.disabled).toBe(true);
+    expect(deadAir.disabled).toBe(true);
+    expect(window.clipSend.detectSilence).toHaveBeenCalledWith(
+      'dead-air-source.mp4',
+      0,
+      10,
+      { audioStartSec: 0, audioDurationSec: 10 }
+    );
+    deadAir.click();
+    expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
+
+    resolveTighten({ success: true, bounds: { hasSilence: false } });
+    await flushAsync();
+    expect(tighten.disabled).toBe(false);
+    expect(deadAir.disabled).toBe(false);
+  });
+
+  test('a dead-air result is discarded when the format changes mid-scan', async () => {
+    await loadTrimForDeadAir();
+    let resolveDetection;
+    window.clipSend.detectDeadAir.mockReturnValue(new Promise((resolve) => {
+      resolveDetection = resolve;
+    }));
+
+    const button = document.getElementById('remove-dead-air-btn');
+    const format = document.getElementById('format-select');
+    button.click();
+    await flushAsync();
+    expect(button.disabled).toBe(true);
+
+    format.value = 'mp3';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+    resolveDetection({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }],
+        gaps: [{ startSec: 5, endSec: 8 }],
+        removedSec: 3,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    await flushAsync();
+
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
+    expect(button.disabled).toBe(true);
   });
 
   test('onboarding tour renders from Settings replay and completes once', () => {
@@ -600,6 +913,33 @@ describe('built renderer bundle (smoke)', () => {
     });
     return strip;
   }
+
+  test('removing a merge clip during a merge export stays undoable', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    let resolveMerge;
+    window.clipSend.startMerge = jest.fn(() => new Promise((resolve) => {
+      resolveMerge = resolve;
+    }));
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+    expect(window.clipSend.startMerge).toHaveBeenCalled();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(2);
+
+    document.querySelector('.merge-clip-remove').click();
+    await flushAsync();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(1);
+
+    document.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true
+    }));
+    await flushAsync();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(2);
+
+    resolveMerge({ success: false, error: 'stop' });
+    await flushAsync();
+  });
 
   test('merge blocks: a plain click seeks to the exact position clicked', async () => {
     await loadMergeClips();

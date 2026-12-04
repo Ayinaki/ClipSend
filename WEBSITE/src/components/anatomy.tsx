@@ -9,7 +9,7 @@ const TRIM_SPOTS: Hotspot[] = [
   { id: 2, x: 10, y: 22, title: "Preview HUD", body: "A real <video> element under the hood. The playhead, timecode and IN/OUT readouts stay frame-locked to it while you scrub." },
   { id: 3, x: 16, y: 55, title: "Flat transport bar", body: "Play/pause, step-frame, jump-to-marker and set-marker in one unified strip with Segoe MDL2 icons. SET IN / SET OUT stamp the playhead position." },
   { id: 4, x: 34, y: 78, title: "Canvas timeline handles", body: "Custom <canvas> waveform with draggable amber IN/OUT handles. Everything outside the selection dims so your cut is always obvious." },
-  { id: 5, x: 80, y: 93, title: "Export bar + clipboard", body: "Pick 20, 50 or 500 MB and hit Export. Copy then puts the finished file on the Windows clipboard as CF_HDROP, so Ctrl+V lands it straight in Discord." },
+  { id: 5, x: 80, y: 93, title: "Export bar + clipboard", body: "Pick 20, 50 or 1 GB and hit Export. Copy then puts the finished file on the Windows clipboard as CF_HDROP, so Ctrl+V lands it straight in Discord." },
 ];
 
 const MERGE_SPOTS: Hotspot[] = [
@@ -81,7 +81,7 @@ function TrimSchematic() {
         <div className="flex gap-1">
           <span className="rounded bg-white px-2 py-1 font-mono text-[9px] font-bold text-black">20 MB</span>
           <span className="rounded border border-[#2a2a30] bg-[#1a1a1f] px-2 py-1 font-mono text-[9px] text-zinc-400">50 MB</span>
-          <span className="rounded border border-[#2a2a30] bg-[#1a1a1f] px-2 py-1 font-mono text-[9px] text-zinc-400">500 MB</span>
+          <span className="rounded border border-[#2a2a30] bg-[#1a1a1f] px-2 py-1 font-mono text-[9px] text-zinc-400">1 GB</span>
         </div>
         <span className="rounded bg-[#5865F2] px-3 py-1.5 font-mono text-[9px] font-bold text-white">Export 19.2 MB</span>
       </div>

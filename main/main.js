@@ -1,8 +1,9 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, screen } = require('electron');
 const path = require('path');
 const { registerIpcHandlers } = require('./ipc-handlers');
 const { initUpdater } = require('./updater');
 const { createWindowStateManager } = require('./window-state');
+const { computeWindowFit, clampWindowPosition, DESIGN_SIZE, WINDOW_MARGIN } = require('./window-fit');
 const { createTray } = require('./tray');
 const { initStores, getWindowStateStore } = require('./store');
 
@@ -47,19 +48,54 @@ app.on('second-instance', () => {
 // construction needs a ready app.
 let windowState = null;
 
+/**
+ * Pick the display a window belongs to. Uses the supplied window rectangle
+ * when it has one, otherwise the design size, and falls back to the primary
+ * display when there is no usable saved position.
+ */
+function getDisplayForBounds(bounds) {
+  try {
+    if (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
+      return screen.getDisplayMatching({
+        x: bounds.x,
+        y: bounds.y,
+        width: Number.isFinite(bounds.width) ? bounds.width : DESIGN_SIZE.width,
+        height: Number.isFinite(bounds.height) ? bounds.height : DESIGN_SIZE.height
+      });
+    }
+    return screen.getPrimaryDisplay();
+  } catch (e) {
+    // Screen is only usable after app ready, and createWindow runs there. If
+    // it still fails, fall back to the design size rather than blocking launch.
+    return {
+      workArea: { x: 0, y: 0, width: DESIGN_SIZE.width, height: DESIGN_SIZE.height },
+      workAreaSize: { width: DESIGN_SIZE.width, height: DESIGN_SIZE.height }
+    };
+  }
+}
+
 function createWindow() {
   const saved = windowState.load();
-  const bounds = saved ? saved.bounds : null;
+  const savedBounds = saved ? saved.bounds : null;
+  const startupDisplay = getDisplayForBounds(savedBounds);
+  const initialFit = computeWindowFit(startupDisplay.workAreaSize, DESIGN_SIZE, WINDOW_MARGIN);
+  let currentFit = initialFit;
+  let currentDisplayId = startupDisplay.id != null ? startupDisplay.id : null;
+  let applyingFit = false;
+  const initialPosition = clampWindowPosition(savedBounds, initialFit, startupDisplay.workArea);
 
   const mainWindow = new BrowserWindow({
-    // Fixed-size window (1500×800): the workbench layout (sidebar + stage +
-    // timeline) is designed for exactly this size. Position and maximized
-    // state persist across restarts, but the size itself never changes.
-    width: 1500,
-    height: 800,
-    ...(bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y)
-      ? { x: bounds.x, y: bounds.y }
-      : {}),
+    // The workbench layout (sidebar + stage + timeline) is designed for a
+    // fixed 1500x800 CSS canvas. The window is scaled to fit the current
+    // display so that canvas still fits a 1366x768 screen or 150% scaling on
+    // 1080p. Position and maximized state persist; the design size does not.
+    width: initialFit.width,
+    height: initialFit.height,
+    ...initialPosition,
+    // Frameless windows have no extra chrome, but using the content size makes
+    // the relationship between the window pixels and the zoomed CSS viewport
+    // explicit (window width / zoom == 1500).
+    useContentSize: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
       contextIsolation: true,
@@ -73,7 +109,88 @@ function createWindow() {
     icon: path.join(__dirname, '..', 'build', 'icon.ico')
   });
 
+  const applyZoom = () => {
+    if (mainWindow.isDestroyed()) return;
+    try {
+      mainWindow.webContents.setZoomFactor(currentFit.scale);
+    } catch (e) {
+      // A closing window can lose its webContents between the check and call.
+    }
+  };
+
+  /**
+   * Recompute the fit for the display the window is on. Called at startup,
+   * after a monitor move, on display metric changes, and when maximize state
+   * changes. Maximized windows keep their OS size; the zoom factor is still
+   * matched to the current display so the CSS canvas never shrinks below the
+   * 1500x800 design.
+   */
+  const applyFit = () => {
+    // A minimized window reports off-screen bounds on Windows. Defer the fit
+    // until it is restored rather than resizing against bogus coordinates.
+    if (mainWindow.isDestroyed() || mainWindow.isMinimized() || applyingFit) return;
+    const display = getDisplayForBounds(mainWindow.getBounds());
+    const next = computeWindowFit(display.workAreaSize, DESIGN_SIZE, WINDOW_MARGIN);
+    currentFit = next;
+    currentDisplayId = display.id != null ? display.id : currentDisplayId;
+
+    applyingFit = true;
+    try {
+      if (!mainWindow.isMaximized()) {
+        const current = mainWindow.getBounds();
+        const position = clampWindowPosition(current, next, display.workArea);
+        // Windows can round a DPI-scaled bound by a pixel or two. Only resize
+        // for a real mismatch: an exact comparison can trigger a setBounds
+        // feedback loop every 250 ms, and each pass shrinks the window a bit.
+        const sizeChanged = Math.abs(current.width - next.width) > 2 ||
+          Math.abs(current.height - next.height) > 2;
+        const positionChanged = Math.abs(current.x - position.x) > 2 ||
+          Math.abs(current.y - position.y) > 2;
+        if (sizeChanged || positionChanged) {
+          mainWindow.setBounds({
+            x: position.x,
+            y: position.y,
+            width: next.width,
+            height: next.height
+          });
+        }
+      }
+      applyZoom();
+    } finally {
+      applyingFit = false;
+    }
+  };
+
+  // Re-fit after the user stops dragging onto another monitor. Movement inside
+  // one display cannot change the fit, so it must not schedule a resize; that
+  // keeps an ordinary drag from fighting Windows' own DPI adjustment.
+  let fitTimer = null;
+  const scheduleFit = () => {
+    // Keep maximized windows in the flow: Windows can move a maximized window
+    // to another DPI display with only a move event, and the zoom still needs
+    // to follow even though applyFit will not resize a maximized window.
+    if (mainWindow.isMinimized() || applyingFit) return;
+    clearTimeout(fitTimer);
+    const bounds = mainWindow.getBounds();
+    const display = getDisplayForBounds(bounds);
+    const clamped = clampWindowPosition(bounds, currentFit, display.workArea);
+    const offScreen = Math.abs(bounds.x - clamped.x) > 2 || Math.abs(bounds.y - clamped.y) > 2;
+    const sameDisplay = display.id != null && currentDisplayId != null && display.id === currentDisplayId;
+    if (sameDisplay && !offScreen) return;
+    fitTimer = setTimeout(applyFit, 250);
+  };
+
+  mainWindow.on('maximize', applyFit);
+  mainWindow.on('unmaximize', applyFit);
+  mainWindow.on('restore', applyFit);
+  mainWindow.on('move', scheduleFit);
+  screen.on('display-metrics-changed', applyFit);
+  screen.on('display-added', applyFit);
+  screen.on('display-removed', applyFit);
+
   if (saved && saved.isMaximized) mainWindow.maximize();
+  applyZoom();
+  mainWindow.webContents.on('did-finish-load', applyFit);
 
   // The window hosts one local document. Nothing in it should open a second
   // window or navigate away from the app: external links go through
@@ -85,10 +202,10 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   initUpdater(mainWindow);
 
-  // Persist window position across restarts. The window is a fixed 1500x800,
-  // so only x/y (and the maximized flag) are stored; size state would only
-  // drift from the real layout. Debounced on move so a drag settles before we
-  // write, and captured once more on close.
+  // Persist window position across restarts. The window is scaled to the
+  // current display, so only x/y (and the maximized flag) are stored; size
+  // state would go stale after a monitor or scaling change. Debounced on move
+  // so a drag settles before we write, and captured once more on close.
   let persistTimer = null;
   const persist = () => {
     if (mainWindow.isDestroyed()) return;
@@ -105,6 +222,7 @@ function createWindow() {
   mainWindow.on('move', schedulePersist);
   mainWindow.on('close', (e) => {
     clearTimeout(persistTimer);
+    clearTimeout(fitTimer);
     persist();
     // With the tray available, closing the window hides it so exports keep
     // running and the app stays one click away. Quit from the tray (or
@@ -113,6 +231,13 @@ function createWindow() {
       e.preventDefault();
       mainWindow.hide();
     }
+  });
+
+  mainWindow.on('closed', () => {
+    clearTimeout(fitTimer);
+    screen.removeListener('display-metrics-changed', applyFit);
+    screen.removeListener('display-added', applyFit);
+    screen.removeListener('display-removed', applyFit);
   });
 
   // Open DevTools for M0 to easily inspect things

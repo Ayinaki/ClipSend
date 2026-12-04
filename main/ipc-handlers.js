@@ -9,11 +9,12 @@ const {
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
 const { updateTaskbarProgress, clearTaskbarProgress, setTaskbarError, notifyExportComplete } = require('./taskbar');
+const { startExportSleepBlocker, stopExportSleepBlocker } = require('./power-save');
 const { Encoder } = require('./encoder');
 const { Merger } = require('./merger');
 const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
 const { extractWaveform, configureDiskCache } = require('./waveform-service');
-const { detectSilence } = require('./silence-service');
+const { detectSilence, detectDeadAir } = require('./silence-service');
 const { collectDiagnostics } = require('./diagnostics');
 const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
@@ -487,11 +488,34 @@ async function registerIpcHandlers() {
   // Reuses the waveform extraction's PCM analysis, so finding the first and
   // last audible moment costs no extra FFmpeg pass and shares the peaks cache.
   // `bounds` is null when there is nothing worth trimming.
-  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration }) => {
+  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec }) => {
     try {
-      const bounds = await detectSilence(filePath, audioIndex, clipDuration, {});
+      const options = {};
+      if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
+      if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
+      const bounds = await detectSilence(filePath, audioIndex, clipDuration, options);
       if (!bounds || !bounds.hasSilence) return { success: true, bounds: null };
       return { success: true, bounds };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  // Remove Dead Air: finds every silent run in the current In/Out range and
+  // returns the audible spans between them, so the renderer can replace that
+  // trim with multi-trim segments. The 0.8s floor keeps natural pauses between
+  // sentences from being treated as dead air.
+  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec }) => {
+    try {
+      // Optional In/Out range keeps the scan inside the current edit. Older
+      // callers that omit it still get a whole-clip scan.
+      const options = { minSilenceSec: 0.8 };
+      if (Number.isFinite(startSec)) options.startSec = startSec;
+      if (Number.isFinite(endSec)) options.endSec = endSec;
+      if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
+      if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
+      const result = await detectDeadAir(filePath, audioIndex, clipDuration, options);
+      return { success: true, result };
     } catch (error) {
       return { success: false, error: error.message };
     }
@@ -541,6 +565,7 @@ async function registerIpcHandlers() {
       }
     }
 
+    let sleepBlockerStarted = false;
     try {
       // Disk-space preflight: refuse before FFmpeg spawns rather than filling
       // the drive mid-encode (GIF extraction and 2-pass logs can dwarf the
@@ -566,6 +591,11 @@ async function registerIpcHandlers() {
       // Intermediate temp segments (multi-segment merged exports) must not
       // fire completion toasts — the final merged file is what matters.
       const isTempSegment = !!outputPath && path.basename(outputPath).startsWith('clipsend-seg-');
+
+      // The actual encode is about to start. Keep the machine awake until the
+      // handler returns, including GIF/MP3 and size-retry passes.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
 
       if (plan.outputFormat === 'gif') {
         const result = await gifExporter.runEncode(plan, outputPath, throttledSend);
@@ -597,6 +627,8 @@ async function registerIpcHandlers() {
       setTaskbarError(win);
       rememberExportStderr(error);
       return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
     }
   });
 
@@ -788,7 +820,12 @@ async function registerIpcHandlers() {
     const mergeEncoderFor = options.skipConvert ? encoder : mergeEncoder;
     const mergeCodec = options.skipConvert ? postCodec : 'h264';
 
+    let sleepBlockerStarted = false;
     try {
+      // The merge, any post-convert and the hardware-to-CPU retry all run
+      // inside this try; the finally releases one hold after the last of them.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
       const result = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: mergeEncoderFor, trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
       const final = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
         result,
@@ -856,6 +893,8 @@ async function registerIpcHandlers() {
       setTaskbarError(win);
       rememberExportStderr(error);
       return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
     }
   });
 

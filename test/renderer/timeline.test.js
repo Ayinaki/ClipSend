@@ -98,6 +98,49 @@ describe('Timeline zoom', () => {
   });
 });
 
+describe('Timeline segments from ranges', () => {
+  beforeAll(() => {
+    if (typeof window.requestAnimationFrame !== 'function') {
+      window.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+      window.cancelAnimationFrame = (id) => clearTimeout(id);
+    }
+    window.HTMLCanvasElement.prototype.getContext = () => makeFakeCtx();
+  });
+
+  test('replaces the edit with sorted, uniquely identified multi-trim segments', () => {
+    const { timeline } = setup();
+    const applied = timeline.setSegmentsFromRanges([
+      { startSec: 30, endSec: 40 },
+      { startSec: 10, endSec: 20 }
+    ]);
+
+    expect(applied).toBe(true);
+    expect(timeline.isMultiTrim).toBe(true);
+    expect(timeline.getSegments()).toEqual([
+      { id: expect.any(Number), in: 10, out: 20, color: '#2ba87e' },
+      { id: expect.any(Number), in: 30, out: 40, color: '#8fe0bf' }
+    ]);
+    expect(timeline.getSegments()[0].id).not.toBe(timeline.getSegments()[1].id);
+    expect(timeline.activeSegmentId).toBe(timeline.getSegments()[0].id);
+    expect(timeline.playhead).toBe(10);
+  });
+
+  test('clamps ranges to the clip and rejects empty or sub-0.2s spans', () => {
+    const { timeline } = setup();
+
+    expect(timeline.setSegmentsFromRanges([])).toBe(false);
+    expect(timeline.setSegmentsFromRanges([{ startSec: 5, endSec: 5.1 }])).toBe(false);
+    expect(timeline.isMultiTrim).toBe(false);
+
+    const applied = timeline.setSegmentsFromRanges([
+      { startSec: -10, endSec: 2 },
+      { startSec: 239, endSec: 999 }
+    ]);
+    expect(applied).toBe(true);
+    expect(timeline.getSegments().map(s => [s.in, s.out])).toEqual([[0, 2], [239, 240]]);
+  });
+});
+
 describe('Timeline theme awareness', () => {
   test('resolves light/dark colors and maps the segment palette at draw time', () => {
     const { timeline } = setup();

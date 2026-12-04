@@ -172,9 +172,9 @@ export function Calculator() {
               </button>
               {useCustom && (
                 <input
-                  type="range" min={5} max={500} value={customMB}
+                  type="range" min={5} max={1000} value={customMB}
                   onChange={(e) => setCustomMB(Number(e.target.value))}
-                  className="mt-3 w-full" style={{ ["--fill" as string]: `${((customMB - 5) / 495) * 100}%` }}
+                  className="mt-3 w-full" style={{ ["--fill" as string]: `${((customMB - 5) / 995) * 100}%` }}
                 />
               )}
             </div>

@@ -35,11 +35,17 @@ jest.mock('../main/store', () => ({
   getWindowStateStore: () => ({ get: () => null, set: () => {} })
 }));
 
+jest.mock('../main/silence-service', () => ({
+  detectSilence: jest.fn(async () => null),
+  detectDeadAir: jest.fn(async () => null)
+}));
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const { registerIpcHandlers, _internals: { isSafeTempPath } } = require('../main/ipc-handlers');
+const { detectDeadAir, detectSilence } = require('../main/silence-service');
 
 const tempRoot = path.resolve(os.tmpdir());
 const handler = (channel) => mockHandlers.get(channel);
@@ -108,5 +114,62 @@ describe('registered IPC handlers', () => {
       if (fs.existsSync(owned)) fs.unlinkSync(owned);
       if (fs.existsSync(foreign)) fs.unlinkSync(foreign);
     }
+  });
+
+  test('trim:detectSilence forwards the selected audio track timing', async () => {
+    detectSilence.mockResolvedValueOnce(null);
+    const response = await handler('trim:detectSilence')(null, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 10,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+
+    expect(response).toEqual({ success: true, bounds: null });
+    expect(detectSilence).toHaveBeenCalledWith('clip.mp4', 0, 10, {
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+  });
+
+  test('trim:detectDeadAir forwards the clip and the 0.8s floor', async () => {
+    const result = {
+      segments: [{ startSec: 2, endSec: 5 }],
+      gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }],
+      removedSec: 4,
+      hasSilence: true,
+      allSilent: false
+    };
+    detectDeadAir.mockResolvedValueOnce(result);
+
+    const response = await handler('trim:detectDeadAir')(null, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 7,
+      startSec: 2,
+      endSec: 5,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+
+    expect(response).toEqual({ success: true, result });
+    expect(detectDeadAir).toHaveBeenCalledWith('clip.mp4', 0, 7, {
+      minSilenceSec: 0.8,
+      startSec: 2,
+      endSec: 5,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+  });
+
+  test('trim:detectDeadAir reports a detector failure', async () => {
+    detectDeadAir.mockRejectedValueOnce(new Error('waveform failed'));
+    const response = await handler('trim:detectDeadAir')(null, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 7
+    });
+    expect(response).toEqual({ success: false, error: 'waveform failed' });
   });
 });

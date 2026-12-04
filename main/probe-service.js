@@ -114,14 +114,23 @@ async function probeFile(filePath) {
     height: videoStream.height,
     videoCodec: videoStream.codec_name,
     fileSize: parseInt(format.size, 10),
-    audioTracks: audioStreams.map((s, index) => ({
-      audioOrdinal: index,
-      streamIndex: s.index,
-      codec: s.codec_name,
-      channels: s.channels,
-      language: s.tags && s.tags.language ? s.tags.language : 'und',
-      title: s.tags && s.tags.title ? s.tags.title : ''
-    }))
+    audioTracks: audioStreams.map((s, index) => {
+      // Waveform samples start at the audio stream, not the container. These
+      // let dead-air detection place them on the video timeline instead of
+      // stretching a short track across the full clip.
+      const startSec = parseFloat(s.start_time);
+      const durationSec = parseFloat(s.duration);
+      return {
+        audioOrdinal: index,
+        streamIndex: s.index,
+        codec: s.codec_name,
+        channels: s.channels,
+        language: s.tags && s.tags.language ? s.tags.language : 'und',
+        title: s.tags && s.tags.title ? s.tags.title : '',
+        startSec: Number.isFinite(startSec) ? startSec : 0,
+        durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : undefined
+      };
+    })
   };
 
   return mediaInfo;

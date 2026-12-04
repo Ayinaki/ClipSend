@@ -8,7 +8,8 @@
 const SIZE_PRESETS = [
   { id: 'discord-free', label: 'Discord (Free)', sizeMB: 20, description: '20 MB - Discord free tier' },
   { id: 'discord-nitro-basic', label: 'Discord (Nitro Basic)', sizeMB: 50, description: '50 MB - Discord Nitro Basic' },
-  { id: 'discord-nitro', label: 'Discord (Nitro)', sizeMB: 500, description: '500 MB - Discord Nitro' },
+  { id: 'discord-nitro', label: 'Discord (Nitro)', sizeMB: 1000, description: '1 GB - Discord Nitro' },
+  { id: 'discord-boost-3', label: 'Discord (Boost Level 3)', sizeMB: 100, description: '100 MB - Discord server Boost Level 3' },
   { id: 'x', label: 'X', sizeMB: 512, description: '512 MB - X video upload limit' },
   { id: 'slack', label: 'Slack', sizeMB: 1024, description: '1 GB - Slack file upload limit' },
   { id: 'telegram', label: 'Telegram', sizeMB: 2048, description: '2 GB - Telegram upload limit' },

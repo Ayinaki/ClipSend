@@ -150,6 +150,46 @@ export class Timeline {
     }
   }
 
+  /**
+   * Replace the edit with multi-trim segments built from time ranges.
+   *
+   * Remove Dead Air detects audible spans in the main process and hands them
+   * here. Ranges are clamped to the clip and sorted, with sub-0.2s scraps
+   * dropped so the timeline never renders a segment that cannot be exported.
+   * Returns false (and leaves the edit untouched) when no usable range exists.
+   *
+   * @param {Array<{startSec:number,endSec:number}|{in:number,out:number}>} ranges
+   * @returns {boolean}
+   */
+  setSegmentsFromRanges(ranges) {
+    if (!Array.isArray(ranges) || ranges.length === 0 || this.duration <= 0) return false;
+
+    const cleaned = [];
+    for (const range of ranges) {
+      const rawStart = range && (range.startSec != null ? range.startSec : range.in);
+      const rawEnd = range && (range.endSec != null ? range.endSec : range.out);
+      const start = Math.max(0, Math.min(this.duration, Number(rawStart)));
+      const end = Math.max(0, Math.min(this.duration, Number(rawEnd)));
+      if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+      if (end - start >= 0.2) cleaned.push({ in: start, out: end });
+    }
+    if (cleaned.length === 0) return false;
+
+    cleaned.sort((a, b) => a.in - b.in);
+    this.isMultiTrim = true;
+    this.segments = cleaned.map((range, index) => ({
+      id: this.nextSegmentId++,
+      in: range.in,
+      out: range.out,
+      color: COL_PALETTE[index % COL_PALETTE.length]
+    }));
+    this.activeSegmentId = this.segments[0].id;
+    this.playhead = this.segments[0].in;
+    this._emitSegments();
+    this._draw();
+    return true;
+  }
+
   /** Call once when media duration is known. */
   setDuration(duration) {
     this.duration = duration;

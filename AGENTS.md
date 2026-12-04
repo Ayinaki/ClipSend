@@ -6,7 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 **ClipSend** is a Windows desktop app (Electron) for rapidly preparing and sharing video clips:
 trimming single files, merging multiple clips, and exporting to size-capped targets (Discord/Slack
-presets: 20 MB, 50 MB, 500 MB) or to GIF/MP3. Exports are hardware-accelerated when possible
+presets: 20 MB, 50 MB, 1 GB, 100 MB) or to GIF/MP3. Exports are hardware-accelerated when possible
 (NVENC / QSV / AMF) with CPU fallback, and H.264 or AV1 codecs are supported. See `README.md`
 for the full feature description.
 
@@ -58,8 +58,11 @@ main/      (CommonJS, Node.js + Electron APIs)
   `domain:action` (e.g. `export:start`, `merge:export`, `settings:get`).
 - **Main** (`main/`): all Node/FFmpeg work. Key modules:
   - `main.js` — app entry: window creation, frameless window, tray (close hides to tray),
-    window-state persistence (position + maximized only; the window is a fixed 1500×800),
-    media-key disabling.
+    window-state persistence (position + maximized only; the layout is a fixed 1500×800
+    design, scaled to fit the display work area), media-key disabling.
+  - `window-fit.js` — pure fit math for the fixed design. `main.js` sizes the window to the
+    display and applies the same factor as `webContents.setZoomFactor`, so the CSS viewport
+    stays 1500×800 on 1366×768 screens and at 150% Windows scaling.
   - `store.js` — the shared `electron-store` instances (`settings` and `window-state`).
     electron-store 12 is **pure ESM**, so it is loaded with a dynamic import by
     `initStores()`, which `app.whenReady()` and `registerIpcHandlers()` await. Always read
@@ -89,10 +92,16 @@ main/      (CommonJS, Node.js + Electron APIs)
   - `waveform-service.js` / `waveform-worker.js` — waveform peaks via worker_threads,
     memory LRU + an opt-in on-disk cache under userData.
   - `silence-service.js` — pure leading/trailing-silence detection over the waveform
-    envelope, used by the one-click "Tighten" action (no extra FFmpeg pass).
+    envelope for "Tighten", plus all-gap detection for "Remove Dead Air" (no extra FFmpeg
+    pass). The latter scans only the current In/Out range and returns audible spans that the
+    renderer applies as multi-trim segments; it refuses past 40 segments because each one is
+    a separate encode.
   - `filename-template.js` — pure `{name}/{date}/{codec}/{res}/{size}` filename rendering
     and Windows-safe sanitizing.
   - `diagnostics.js` — builds the plain-text support report (no Electron at module load).
+  - `power-save.js` — reference-counted `powerSaveBlocker` hold around real exports, so a
+    long merge or 4K encode cannot be suspended by Windows sleep. Lazy Electron require,
+    no-op outside Electron.
   - `updater.js` — electron-updater wrapper (see its header comment: prior hand-rolled
     updater was fragile; keep electron-updater).
   - `presets.js`, `taskbar.js`, `tray.js`, `window-state.js`, `file-manager.js` — small
@@ -119,7 +128,11 @@ pattern in any new module that spawns FFmpeg.
    size and trim length that would work (`minimumTargetSizeMB` / `maximumClipDurationSec`).
 3. Renderer calls `export:start` → `Encoder.runEncode` spawns FFmpeg (2-pass CPU or
    single-pass hardware/GIF/MP3), parses stderr `time=` progress, cleans up pass logs and
-   partial output. Multi-segment trim-mode exports pre-encode each segment to
+   partial output. Every real output path adds `-map_metadata -1` and `-map_chapters -1`:
+   source container tags can carry phone GPS, device names and creation timestamps, and
+   chapters can name private files; none of that belongs in a shared clip. Rotation and
+   display-matrix side data is deliberately preserved. Multi-segment
+   trim-mode exports pre-encode each segment to
    `clipsend-seg-*` temp MP4s, then merge via `merge:export` with `skipConvert: true`.
    Because per-segment rate control can still overshoot when joined, `merge-export.js`
    stats the merged file and re-encodes it once when it is more than 1% over the target;

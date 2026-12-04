@@ -307,7 +307,7 @@ function AppMockup() {
             {[
               { mb: 20, label: "20 MB" },
               { mb: 50, label: "50 MB" },
-              { mb: 500, label: "500 MB" },
+              { mb: 1000, label: "1 GB" },
             ].map((t) => (
               <button
                 key={t.mb}
@@ -395,7 +395,7 @@ export function Hero() {
             >
               <span className="font-semibold text-zinc-100">ClipSend</span> cuts the clip, solves the bitrate, and
               lands the file one hair under the limit. 20&nbsp;MB free, 50 Nitro
-              Basic, 500 Nitro. Your GPU does the work.
+              Basic, 1&nbsp;GB Nitro. Your GPU does the work.
             </motion.p>
 
             <motion.div
@@ -465,7 +465,7 @@ export function Hero() {
 export function Marquee() {
   const items = [
     "Trim mode", "Merge mode", "H.264", "AV1", "VP9", "NVENC", "Quick Sync", "AMF",
-    "20 MB free", "50 MB Nitro Basic", "500 MB Nitro", "Copy → paste", "FFmpeg inside",
+    "20 MB free", "50 MB Nitro Basic", "1 GB Nitro", "Copy → paste", "FFmpeg inside",
   ];
   const row = [...items, ...items];
   return (

@@ -64,7 +64,26 @@ contextBridge.exposeInMainWorld('clipSend', {
   // Tighten: find the leading/trailing silence so the renderer can trim it in
   // one click. Resolves { success, bounds } where bounds is null when there is
   // nothing worth cutting.
-  detectSilence: (filePath, audioIndex, clipDuration) => ipcRenderer.invoke('trim:detectSilence', { filePath, audioIndex, clipDuration }),
+  detectSilence: (filePath, audioIndex, clipDuration, range = {}) => ipcRenderer.invoke('trim:detectSilence', {
+    filePath,
+    audioIndex,
+    clipDuration,
+    audioStartSec: range.audioStartSec,
+    audioDurationSec: range.audioDurationSec
+  }),
+
+  // Remove Dead Air: finds silent gaps in the current In/Out range and returns
+  // the audible spans so the renderer can rebuild the trim as multi-trim
+  // segments. The optional range keeps a manual trim from being pulled back in.
+  detectDeadAir: (filePath, audioIndex, clipDuration, range = {}) => ipcRenderer.invoke('trim:detectDeadAir', {
+    filePath,
+    audioIndex,
+    clipDuration,
+    startSec: range.startSec,
+    endSec: range.endSec,
+    audioStartSec: range.audioStartSec,
+    audioDurationSec: range.audioDurationSec
+  }),
 
   // Support bundle: writes a plain-text diagnostics report and returns its path.
   exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),

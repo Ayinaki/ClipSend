@@ -104,7 +104,7 @@ export function DiscordStory() {
               >
                 <TriangleAlert size={16} className="mt-0.5 shrink-0" />
                 <span>
-                  <span className="font-semibold">File too powerful to send.</span> Maximum file size is 20 MB. Boost the server or get Nitro for up to 500 MB.
+                  <span className="font-semibold">File too powerful to send.</span> Maximum file size is 20 MB. Boost the server or get Nitro for up to 1 GB.
                 </span>
               </motion.div>
             </Msg>

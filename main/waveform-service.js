@@ -14,6 +14,11 @@ if (ffmpegPath.includes('app.asar')) {
  */
 const MAX_CACHE_SIZE = 50;
 const MAX_CACHE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+// Display waveforms ask for 2,000 points. Dead-air analysis asks for enough
+// detail to see a sub-second gap in a long recording, so allow a larger array;
+// 500,000 points is about 2 MB and still fits the cache budget.
+const MAX_WAVEFORM_POINTS = 500000;
 const waveformCache = new Map();
 let currentCacheBytes = 0;
 
@@ -225,7 +230,7 @@ const { Worker } = require('worker_threads');
  */
 async function extractWaveform(filePath, audioIndex, requestedPoints = 2000) {
   const trackIndex = audioIndex !== undefined ? audioIndex : 0;
-  const numPoints = Math.max(100, Math.min(10000, requestedPoints));
+  const numPoints = Math.max(100, Math.min(MAX_WAVEFORM_POINTS, requestedPoints));
   const cacheKey = `${filePath}_${trackIndex}_${numPoints}`;
 
   const cached = getCache(cacheKey);
@@ -403,6 +408,7 @@ function getCacheBytes() {
 }
 
 module.exports = {
+  MAX_WAVEFORM_POINTS,
   extractWaveform,
   clearCache,
   getCacheSize,

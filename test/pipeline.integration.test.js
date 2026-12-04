@@ -146,7 +146,15 @@ whenBundled('real export pipeline (bundled binaries)', () => {
 
   const run = (args) => execFileSync(FFMPEG, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 
-  function makeClip(name, { w, h, seconds, freq, crf = 23, bitrate = null }) {
+  function formatTags(file) {
+    const raw = execFileSync(FFPROBE, ['-v', 'quiet', '-print_format', 'json', '-show_format', file], {
+      encoding: 'utf8'
+    });
+    const parsed = JSON.parse(raw);
+    return (parsed.format && parsed.format.tags) || {};
+  }
+
+  function makeClip(name, { w, h, seconds, freq, crf = 23, bitrate = null, metadata = null }) {
     const out = path.join(dir, name);
     const frame = path.join(dir, `frame-${w}x${h}.png`);
     if (!fs.existsSync(frame)) fs.writeFileSync(frame, solidPng(w, h, [40, 90, 200]));
@@ -165,6 +173,7 @@ whenBundled('real export pipeline (bundled binaries)', () => {
       '-t', String(seconds), '-r', '30',
       '-c:v', 'libx264', '-preset', 'veryfast', ...videoArgs, '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart',
+      ...(metadata ? Object.entries(metadata).flatMap(([key, value]) => ['-metadata', `${key}=${value}`]) : []),
       out
     ]);
     return out;
@@ -207,6 +216,26 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(outputInfo.width).toBe(1080);
     expect(outputInfo.height).toBe(1920);
     expect(leftoverEncodeFiles(dir)).toEqual([]);
+  });
+
+  test('trim export strips the source location tags', async () => {
+    const tagged = makeClip('tagged.mp4', {
+      w: 640, h: 360, seconds: 2, freq: 440,
+      metadata: { location: '+37.7749-122.4194/' }
+    });
+    const inputTags = formatTags(tagged);
+    expect(inputTags.location).toBe('+37.7749-122.4194/');
+    expect(inputTags['location-eng']).toBe('+37.7749-122.4194/');
+
+    const info = await probeFile(tagged);
+    const plan = calculatePlan(info, 0, 2, baseSettings({ targetSizeMB: 10 }));
+    const outputPath = path.join(dir, 'tagged-export.mp4');
+    const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+
+    expect(result.success).toBe(true);
+    const outputTags = formatTags(outputPath);
+    expect(outputTags.location).toBeUndefined();
+    expect(outputTags['location-eng']).toBeUndefined();
   });
 
   test('compatible clips merge losslessly into one file', async () => {

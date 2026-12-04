@@ -2,14 +2,21 @@
 // waveform-service.test.js), so it is mocked here: these tests are about the
 // silence math and the "fail quietly" contract of detectSilence.
 jest.mock('../main/waveform-service', () => ({
-  extractWaveform: jest.fn()
+  extractWaveform: jest.fn(),
+  MAX_WAVEFORM_POINTS: 500000
 }));
 
 const { extractWaveform } = require('../main/waveform-service');
 const {
   DEFAULT_SILENCE_OPTIONS,
+  DEFAULT_DEAD_AIR_OPTIONS,
+  MAX_DEAD_AIR_SEGMENTS,
+  DEAD_AIR_POINTS_PER_SEC,
   detectSilenceBounds,
-  detectSilence
+  detectDeadAirSegments,
+  alignPeaksToClip,
+  detectSilence,
+  detectDeadAir
 } = require('../main/silence-service');
 
 describe('silence-service detection', () => {
@@ -125,5 +132,218 @@ describe('silence-service detection', () => {
     expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1);
     expect(result.startSec).toBe(2);
     expect(result.hasSilence).toBe(true);
+  });
+
+  test('detectSilence keeps video before a late, short audio track instead of trimming it', async () => {
+    // The track starts at 2s and has no leading silence of its own. Without
+    // alignment, the first raw peak (0) is treated as two seconds of lead-in
+    // and Tighten cuts into the clip before any audio has played.
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0.5, 0.5, 0.5, 0.5]));
+    const result = await detectSilence('clip.mp4', 0, 10, {
+      audioStartSec: 2,
+      audioDurationSec: 5
+    });
+    expect(result.hasSilence).toBe(false);
+    expect(result.startSec).toBe(0);
+  });
+
+  test('detectSilence refuses a track whose duration is unavailable', async () => {
+    await expect(detectSilence('clip.mp4', 0, 10, { audioStartSec: 0 }))
+      .rejects.toThrow('no readable duration');
+  });
+});
+
+describe('dead air detection', () => {
+  beforeEach(() => {
+    extractWaveform.mockReset();
+  });
+
+  test('exposes a conservative 0.8s default for interior gaps', () => {
+    expect(DEFAULT_DEAD_AIR_OPTIONS).toEqual({
+      threshold: 0.02,
+      minSilenceSec: 0.8,
+      minSegmentSec: 0.2
+    });
+  });
+
+  test('returns the audible spans between interior silent runs', () => {
+    // One bucket per second: two seconds of silence at each end and in the
+    // middle, with two two-second audible islands.
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0], 10);
+    expect(result.segments).toEqual([
+      { startSec: 2, endSec: 4 },
+      { startSec: 6, endSec: 8 }
+    ]);
+    expect(result.gaps).toEqual([
+      { startSec: 0, endSec: 2 },
+      { startSec: 4, endSec: 6 },
+      { startSec: 8, endSec: 10 }
+    ]);
+    expect(result.gaps.length).toBe(3);
+    expect(result.removedSec).toBe(6);
+    expect(result.hasSilence).toBe(true);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test('crops leading and trailing silence around one audible span', () => {
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0.5, 0, 0], 7);
+    expect(result.segments).toEqual([{ startSec: 2, endSec: 5 }]);
+    expect(result.gaps.length).toBe(2);
+    expect(result.removedSec).toBe(4);
+  });
+
+  test('ignores a pause shorter than the minimum', () => {
+    // 100 buckets over 10s: the five silent buckets are only 0.5s total.
+    const peaks = new Array(100).fill(0.5);
+    for (let i = 50; i < 55; i++) peaks[i] = 0;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.segments).toEqual([]);
+    expect(result.gaps).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.hasSilence).toBe(false);
+  });
+
+  test('returns no segments for an all-silent clip instead of eating it', () => {
+    const result = detectDeadAirSegments(new Array(10).fill(0), 10);
+    expect(result.segments).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.gaps.length).toBe(1);
+    expect(result.allSilent).toBe(true);
+    expect(result.hasSilence).toBe(false);
+  });
+
+  test('drops an audible island shorter than the 0.2s segment floor', () => {
+    const peaks = new Array(100).fill(0);
+    peaks[50] = 0.5;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.segments).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test('scans only the requested trim range and returns absolute times', () => {
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0], 10, {
+      startSec: 4,
+      endSec: 8
+    });
+    expect(result.segments).toEqual([{ startSec: 6, endSec: 8 }]);
+    expect(result.gaps).toEqual([{ startSec: 4, endSec: 6 }]);
+    expect(result.removedSec).toBe(2);
+  });
+
+  test('reports no gaps for a fully audible range', () => {
+    const result = detectDeadAirSegments([0.5, 0.5, 0.5, 0.5], 4, { startSec: 0, endSec: 4 });
+    expect(result.segments).toEqual([]);
+    expect(result.gaps.length).toBe(0);
+    expect(result.hasSilence).toBe(false);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test.each([
+    {
+      name: 'a range that starts and ends inside buckets',
+      peaks: [0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0],
+      duration: 8,
+      range: { startSec: 1.5, endSec: 6.5 },
+      segments: [{ startSec: 1.5, endSec: 3 }, { startSec: 5, endSec: 6.5 }],
+      gaps: [{ startSec: 3, endSec: 5 }],
+      removedSec: 2,
+      allSilent: false
+    },
+    {
+      name: 'an all-silent range',
+      peaks: [0.5, 0.5, 0, 0, 0, 0, 0.5, 0.5],
+      duration: 8,
+      range: { startSec: 2, endSec: 6 },
+      segments: [],
+      gaps: [{ startSec: 2, endSec: 6 }],
+      removedSec: 0,
+      allSilent: true
+    }
+  ])('handles $name', ({ peaks, duration, range, segments, gaps, removedSec, allSilent }) => {
+    const result = detectDeadAirSegments(peaks, duration, range);
+    expect(result.segments).toEqual(segments);
+    expect(result.gaps).toEqual(gaps);
+    expect(result.removedSec).toBe(removedSec);
+    expect(result.allSilent).toBe(allSilent);
+  });
+
+  test('flags a clip with too many audible sections instead of queueing dozens of encodes', () => {
+    const peaks = [];
+    for (let i = 0; i <= MAX_DEAD_AIR_SEGMENTS; i++) {
+      peaks.push(1); // one second of sound
+      if (i < MAX_DEAD_AIR_SEGMENTS) peaks.push(0); // one second of silence
+    }
+
+    const result = detectDeadAirSegments(peaks, peaks.length);
+    expect(result.segments).toHaveLength(MAX_DEAD_AIR_SEGMENTS + 1);
+    expect(result.tooManySegments).toBe(true);
+  });
+
+  test('detectDeadAir returns null when the waveform cannot be produced', async () => {
+    extractWaveform.mockResolvedValue(null);
+    await expect(detectDeadAir('clip.mp4', 0, 10)).resolves.toBeNull();
+
+    extractWaveform.mockRejectedValue(new Error('ffmpeg missing'));
+    await expect(detectDeadAir('clip.mp4', 0, 10)).resolves.toBeNull();
+  });
+
+  test('detectDeadAir forwards the track and options and extracts once', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0, 0.8, 0.8]));
+    const result = await detectDeadAir('clip.mp4', 1, 4, { minSilenceSec: 0.5 });
+    expect(extractWaveform).toHaveBeenCalledTimes(1);
+    expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1, 100);
+    expect(result.segments).toEqual([{ startSec: 2, endSec: 4 }]);
+    expect(result.removedSec).toBe(2);
+  });
+
+  test('aligns a late audio track to the clip and preserves video outside it', () => {
+    const aligned = alignPeaksToClip(new Float32Array([0, 0.5, 0.5, 0.5, 0]), 10, 2, 5);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    expect(aligned[0]).toBe(1);
+    expect(aligned[39]).toBe(1);
+    expect(aligned[40]).toBe(0);
+    expect(aligned[89]).toBe(0.5);
+    expect(aligned[160]).toBe(1);
+  });
+
+  test('detects a gap that falls between bucket boundaries', () => {
+    // 15 full silent buckets represent a 0.8s pause whose edges sit inside
+    // the adjacent audible buckets. Without one bucket of tolerance it would
+    // look like 0.75s and be missed.
+    const peaks = new Float32Array(200).fill(0.5);
+    for (let i = 41; i <= 55; i++) peaks[i] = 0;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.gaps).toEqual([{ startSec: 2.05, endSec: 2.8 }]);
+    expect(result.segments).toEqual([{ startSec: 0, endSec: 2.05 }, { startSec: 2.8, endSec: 10 }]);
+    expect(result.removedSec).toBe(0.75);
+  });
+
+  test('does not cut the lead-in before a late audio track starts', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0, 0.5, 0.5, 0]));
+    const result = await detectDeadAir('clip.mp4', 0, 10, {
+      audioStartSec: 2,
+      audioDurationSec: 5
+    });
+    expect(result.segments[0]).toEqual({ startSec: 0, endSec: 2 });
+    expect(result.gaps).not.toContainEqual({ startSec: 0, endSec: 2 });
+  });
+
+  test('resamples an audio track that is longer than the clip', () => {
+    const aligned = alignPeaksToClip(new Float32Array(120).fill(0.5), 10, 0, 12);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    expect(aligned[99]).toBe(0.5);
+  });
+
+  test('refuses a track whose duration is unavailable instead of guessing', async () => {
+    await expect(detectDeadAir('clip.mp4', 0, 10, { audioStartSec: 0 }))
+      .rejects.toThrow('no readable duration');
+    expect(extractWaveform).not.toHaveBeenCalled();
+  });
+
+  test('requests enough detail for a long recording', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array(72000).fill(0.5));
+    await detectDeadAir('long.mp4', 0, 3600);
+    expect(extractWaveform).toHaveBeenCalledWith('long.mp4', 0, 3600 * DEAD_AIR_POINTS_PER_SEC);
   });
 });
