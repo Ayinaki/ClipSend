@@ -9,6 +9,7 @@ const {
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
 const { updateTaskbarProgress, clearTaskbarProgress, setTaskbarError, notifyExportComplete } = require('./taskbar');
+const { startExportSleepBlocker, stopExportSleepBlocker } = require('./power-save');
 const { Encoder } = require('./encoder');
 const { Merger } = require('./merger');
 const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
@@ -541,6 +542,7 @@ async function registerIpcHandlers() {
       }
     }
 
+    let sleepBlockerStarted = false;
     try {
       // Disk-space preflight: refuse before FFmpeg spawns rather than filling
       // the drive mid-encode (GIF extraction and 2-pass logs can dwarf the
@@ -566,6 +568,11 @@ async function registerIpcHandlers() {
       // Intermediate temp segments (multi-segment merged exports) must not
       // fire completion toasts — the final merged file is what matters.
       const isTempSegment = !!outputPath && path.basename(outputPath).startsWith('clipsend-seg-');
+
+      // The actual encode is about to start. Keep the machine awake until the
+      // handler returns, including GIF/MP3 and size-retry passes.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
 
       if (plan.outputFormat === 'gif') {
         const result = await gifExporter.runEncode(plan, outputPath, throttledSend);
@@ -597,6 +604,8 @@ async function registerIpcHandlers() {
       setTaskbarError(win);
       rememberExportStderr(error);
       return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
     }
   });
 
@@ -788,7 +797,12 @@ async function registerIpcHandlers() {
     const mergeEncoderFor = options.skipConvert ? encoder : mergeEncoder;
     const mergeCodec = options.skipConvert ? postCodec : 'h264';
 
+    let sleepBlockerStarted = false;
     try {
+      // The merge, any post-convert and the hardware-to-CPU retry all run
+      // inside this try; the finally releases one hold after the last of them.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
       const result = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: mergeEncoderFor, trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
       const final = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
         result,
@@ -856,6 +870,8 @@ async function registerIpcHandlers() {
       setTaskbarError(win);
       rememberExportStderr(error);
       return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
     }
   });
 
