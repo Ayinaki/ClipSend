@@ -660,7 +660,7 @@ async function registerIpcHandlers() {
     // picker — AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
     const mergeHasAudio = options.hasAudio !== undefined
       ? options.hasAudio !== false
-      : (options.skipConvert ? true : options.muted !== true);
+      : (options.skipConvert ? true : (options.muted !== true && options.volume !== 0));
     const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
     const {
       postFormat,
@@ -680,11 +680,14 @@ async function registerIpcHandlers() {
     // Export audio (transport volume slider / mute). The multi-segment trim
     // flow (skipConvert) already applied both per segment, so the merge step
     // must not apply them a second time.
+    const mergeVolume = typeof options.volume === 'number' ? options.volume : 1;
     const mergeAudio = options.skipConvert
       ? { muted: false, volume: 1 }
       : {
-          muted: options.muted === true,
-          volume: typeof options.volume === 'number' ? options.volume : 1
+          // At zero volume the track is silent, so drop it instead of paying
+          // for an audio stream that contributes nothing to the file.
+          muted: options.muted === true || mergeVolume === 0,
+          volume: mergeVolume
         };
 
     // Resolve the concrete encoders for the merge re-encode paths. The

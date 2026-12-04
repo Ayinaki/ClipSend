@@ -989,7 +989,7 @@ document.addEventListener('DOMContentLoaded', () => {
             codec: segPlan.codec,
             targetSizeMB: basePlan.targetSizeMB,
             totalDurationSec: totalSegmentDurationSec,
-            hasAudio: Number(segPlan.audioBitrateKbps) > 0
+            hasAudio: Number(segPlan.audioBitrateKbps) > 0 && playbackVolume() > 0 && !playbackMuted()
           }));
         } finally {
           // A rejected IPC call must not leave the cancel button routed at a
