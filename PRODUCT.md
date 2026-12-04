@@ -23,14 +23,17 @@ One-step trim-to-size: the app does the bitrate math, resolution decisions, and 
 - Runs as a Windows desktop app (Electron, frameless window, tray, close hides to tray). Bundled binaries are `.exe`; CI runs on `windows-latest`.
 - Users work with local video files: loading via native file dialog or drag-and-drop, waveform timeline with trim handles, per-clip trims in merge mode, playback in-app, export to a chosen folder.
 - Exports are shared to Discord or Slack (or saved/archived locally); the Copy to Clipboard button puts the exported file on the native clipboard for direct paste.
-- Target sizes map to real Discord tiers: 20 MB free, 50 MB Nitro Basic, 500 MB Nitro, plus a custom size option. Slack presets are also offered.
+- Target sizes map to real Discord tiers: 20 MB free, 50 MB Nitro Basic, up to 1 GB Nitro, plus a 100 MB Boost Level 3 option and a custom size option. Slack presets are also offered.
 - Settings persist locally (electron-store): export directory, volume, hwAccel, codec, quality defaults.
 
 ## Capabilities and Constraints
 
 - Windows only. No plan to expand platforms (locked scope).
 - Trim single clips, merge multiple clips into one, multi-trim mode (several segments from one file), GIF and MP3 export.
-- Size-capped export presets (20/50/500 MB and custom) with automatic bitrate planning, dynamic safety margins, and 1.5% container overhead accounted for.
+- Trim Mode includes Tighten (silent head/tail) and Remove Dead Air (every silent gap inside the current In/Out range, turned into audible multi-trim segments). Remove Dead Air is limited to MP4/WebM and 40 segments so one click cannot queue dozens of separate encodes.
+- Exports strip source container metadata and chapters (GPS, device tags, recording timestamps, chapter names) while preserving rotation. Long encodes hold a Windows power-save blocker so the machine cannot suspend mid-export.
+- The 1500x800 workbench is scaled to the display work area and renderer zoom, so it fits 1366x768 screens and Windows display scaling without clipping.
+- Size-capped export presets (20 MB, 50 MB, 1 GB, 100 MB and custom) with automatic bitrate planning, dynamic safety margins, and 1.5% container overhead accounted for.
 - Hardware-accelerated encoding where possible (NVENC, QSV, AMF) with CPU fallback; H.264 and AV1 (WebM) codecs; software AV1 decode via bundled libdav1d.
 - Post-encode size verification: exports that overshoot the target re-encode at a lower bitrate up to 3 attempts and keep the best result with a warning if it still cannot fit. Merge-mode exports get the same treatment on their post-convert step.
 - Everything runs locally with bundled slim FFmpeg/FFprobe/gifski binaries. Media files are never uploaded or transmitted.
