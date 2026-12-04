@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { buildVideoCodecArgs, audioCodecFor, isHardwareEncoder } = require('./encoder-profiles');
 const {
+  STRIP_METADATA_ARGS,
   _internals: {
     planSizeLimitBudget,
     atempoFilter,
@@ -484,6 +485,10 @@ class Merger {
       '-c:a', 'aac',
       '-b:a', '192k',
       '-pix_fmt', 'yuv420p',
+      // Keep source GPS/device metadata and chapter names out of the
+      // intermediate too; the final concat also strips them, but a temp file
+      // can outlive a crash.
+      ...STRIP_METADATA_ARGS,
       '-movflags', '+faststart',
       tempPath
     ];
@@ -514,6 +519,9 @@ class Merger {
         '-safe', '0',
         '-i', listPath,
         '-c', 'copy',
+        // A lossless concat must not smuggle the first clip's container tags
+        // (including phone GPS) or chapters into the merged file.
+        ...STRIP_METADATA_ARGS,
         outputPath
       ];
 
@@ -659,6 +667,7 @@ class Merger {
       // required or the encoder refuses to open.
       ...(!audioMuted && container === 'webm' ? ['-strict', '-2'] : []),
       ...(container === 'mp4' ? ['-movflags', '+faststart'] : []),
+      ...STRIP_METADATA_ARGS,
       outputPath
     ];
 
@@ -805,7 +814,7 @@ class Merger {
         // intended framerate instead of inheriting the source fps.
         const lavfi = `[0:v]${preFilter}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`;
         await convertWithCleanup(() => this._runProcess(
-          ['-y', '-i', inputPath, '-i', palettePath, '-lavfi', lavfi, convertPath],
+          ['-y', '-i', inputPath, '-i', palettePath, '-lavfi', lavfi, ...STRIP_METADATA_ARGS, convertPath],
           0, onProgress
         ));
       } finally {
@@ -818,7 +827,7 @@ class Merger {
       }
     } else if (format === 'mp3') {
       await convertWithCleanup(() => this._runProcess(
-        ['-y', '-i', inputPath, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', convertPath],
+        ['-y', '-i', inputPath, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', ...STRIP_METADATA_ARGS, convertPath],
         totalDurationSec, onProgress
       ));
     } else {
@@ -904,7 +913,8 @@ class Merger {
               '-pix_fmt', 'yuv420p',
               ...(hasAudio
                 ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
-                : ['-an'])
+                : ['-an']),
+              ...STRIP_METADATA_ARGS
             );
             // Native opus (WebM audio) is marked experimental; -strict -2 is
             // required or the encoder refuses to open.
@@ -923,7 +933,8 @@ class Merger {
             '-pix_fmt', 'yuv420p',
             ...(hasAudio
               ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
-              : ['-an'])
+              : ['-an']),
+            ...STRIP_METADATA_ARGS
           );
           // Native opus (WebM audio) is marked experimental; -strict -2 is
           // required or the encoder refuses to open.
@@ -945,7 +956,8 @@ class Merger {
           '-pix_fmt', 'yuv420p',
           ...(hasAudio
             ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
-            : ['-an'])
+            : ['-an']),
+          ...STRIP_METADATA_ARGS
         );
         // Native opus (WebM audio) is marked experimental; -strict -2 is
         // required or the encoder refuses to open.

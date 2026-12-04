@@ -129,6 +129,10 @@ describe('Merger.runMerge with trims', () => {
     expect(trimArgs[trimArgs.indexOf('-ss') + 1]).toBe('5.000');
     expect(trimArgs).toContain('-t');
     expect(trimArgs[trimArgs.indexOf('-t') + 1]).toBe('3.000');
+    expect(trimArgs).toContain('-map_metadata');
+    expect(trimArgs[trimArgs.indexOf('-map_metadata') + 1]).toBe('-1');
+    expect(trimArgs).toContain('-map_chapters');
+    expect(trimArgs[trimArgs.indexOf('-map_chapters') + 1]).toBe('-1');
     const tempOut = trimArgs[trimArgs.length - 1];
     expect(path.basename(tempOut)).toMatch(/^clipsend-merge-trim/);
 
@@ -142,6 +146,10 @@ describe('Merger.runMerge with trims', () => {
     expect(concatArgs[concatArgs.indexOf('-f') + 1]).toBe('concat');
     expect(concatArgs).toContain('-c');
     expect(concatArgs[concatArgs.indexOf('-c') + 1]).toBe('copy');
+    expect(concatArgs).toContain('-map_metadata');
+    expect(concatArgs[concatArgs.indexOf('-map_metadata') + 1]).toBe('-1');
+    expect(concatArgs).toContain('-map_chapters');
+    expect(concatArgs[concatArgs.indexOf('-map_chapters') + 1]).toBe('-1');
 
     // The concat list must reference the trimmed temp file (forward slashes)
     const listPath = concatArgs[concatArgs.indexOf('-i') + 1];
@@ -188,6 +196,8 @@ describe('Merger.runMerge with trims', () => {
     expect(args[args.indexOf('-c:a') + 1]).toBe('opus');
     expect(args).toContain('-strict');
     expect(args[args.indexOf('-strict') + 1]).toBe('-2');
+    expect(args).toContain('-map_metadata');
+    expect(args[args.indexOf('-map_metadata') + 1]).toBe('-1');
     expect(args).not.toContain('+faststart');
 
     completeProcess(processes[0]);
@@ -216,6 +226,8 @@ describe('Merger.runMerge with trims', () => {
     expect(args).toContain('-c:a');
     expect(args[args.indexOf('-c:a') + 1]).toBe('aac');
     expect(args).toContain('+faststart');
+    expect(args).toContain('-map_metadata');
+    expect(args[args.indexOf('-map_metadata') + 1]).toBe('-1');
     expect(args).not.toContain('-strict');
 
     completeProcess(processes[0]);
@@ -442,6 +454,7 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(pass1Args[pass1Args.indexOf('-pass') + 1]).toBe('1');
     expect(pass1Args).toContain('-an');
     expect(pass1Args[pass1Args.indexOf('-f') + 1]).toBe('null');
+    expect(pass1Args).not.toContain('-map_metadata');
 
     completeProcess(processes[0]);
     await flush();
@@ -453,6 +466,8 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(pass2Args[pass2Args.indexOf('-b:v') + 1]).toBe(MARGIN_BITRATE);
     expect(pass2Args).toContain('-c:a');
     expect(pass2Args[pass2Args.indexOf('-c:a') + 1]).toBe('aac');
+    expect(pass2Args[pass2Args.indexOf('-map_metadata') + 1]).toBe('-1');
+    expect(pass2Args[pass2Args.indexOf('-map_chapters') + 1]).toBe('-1');
     expect(pass2Args[pass2Args.indexOf('-movflags') + 1]).toBe('+faststart');
 
     completeProcess(processes[1]);
@@ -567,6 +582,7 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(args[args.indexOf('-b:v') + 1]).toBe(MARGIN_BITRATE);
     expect(args).toContain('-c:v');
     expect(args[args.indexOf('-c:v') + 1]).toBe('h264_nvenc');
+    expect(args[args.indexOf('-map_metadata') + 1]).toBe('-1');
     expect(args[args.indexOf('-movflags') + 1]).toBe('+faststart');
 
     completeProcess(processes[0]);
@@ -626,6 +642,22 @@ describe('Merger.postConvertMerged size targeting', () => {
     await runPromise;
   });
 
+  test('MP3 conversion strips source metadata', async () => {
+    const runPromise = merger.postConvertMerged('C:\\merged.mp4', {
+      format: 'mp3',
+      totalDurationSec: 10
+    });
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const args = mockSpawn.mock.calls[0][1];
+    expect(args).toContain('-map_metadata');
+    expect(args[args.indexOf('-map_metadata') + 1]).toBe('-1');
+
+    completeProcess(processes[0]);
+    await runPromise;
+  });
+
   // Merged-GIF regression: pass 2 previously dropped fps=15 when no scale
   // filter was present, so the GIF ran at the source framerate.
   test('GIF conversion applies fps=15 on the palette pass even without a scale filter', async () => {
@@ -647,6 +679,8 @@ describe('Merger.postConvertMerged size targeting', () => {
     const lavfi = pass2Args[lavfiIdx + 1];
     expect(lavfi).toContain('fps=15');
     expect(lavfi).toContain('paletteuse');
+    expect(pass2Args).toContain('-map_metadata');
+    expect(pass2Args[pass2Args.indexOf('-map_metadata') + 1]).toBe('-1');
 
     completeProcess(processes[1]);
     await runPromise;

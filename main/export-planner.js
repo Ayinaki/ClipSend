@@ -27,6 +27,11 @@
 // Constants
 // ---------------------------------------------------------------------------
 
+// Every real output path strips global source tags and chapters (phone GPS,
+// device names, original recording timestamps, private chapter names). Keep
+// this pair in one place so a new mux path cannot copy one and forget the other.
+const STRIP_METADATA_ARGS = Object.freeze(['-map_metadata', '-1', '-map_chapters', '-1']);
+
 /**
  * Quality-floor table.
  * If the computed video bitrate falls below the minBitrateKbps for the
@@ -479,6 +484,10 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       '-map', `0:a:${selectedAudioTrackIndex}`,
       '-c:a', 'libmp3lame',
       '-b:a', `${mp3BitrateKbps}k`,
+      // Source container tags can include the phone's GPS location and device
+      // name, and chapters can name private files. An exported audio file
+      // should carry none of that.
+      ...STRIP_METADATA_ARGS,
       '-t', clipDuration.toFixed(3)
     ];
 
@@ -1263,7 +1272,15 @@ function buildPassArgs(opts) {
     args.push('-f', 'null');
     // NOTE: NUL output path is appended by the Encoder module at call time
   } else {
-    // Pass 2 or Single Pass: audio + container flags
+    // Pass 2 or Single Pass: audio + container flags.
+    // Strip global source container metadata (location/GPS, device tags,
+    // creation timestamps) and chapters from the real output. Pass 1 writes to
+    // the null muxer, so only the file the user keeps needs this. Stream side
+    // data such as the display matrix stays alone: stripping it would rotate
+    // phone clips that rely on it.
+    if (outputFormat !== 'gif') {
+      args.push(...STRIP_METADATA_ARGS);
+    }
     const container = containerForFormat(outputFormat);
     if (hasAudio) {
       args.push('-c:a', audioCodecFor(container));
@@ -1410,6 +1427,7 @@ module.exports = {
   // adding runtime consumers.
   MAX_SIZE_RETRIES,
   SIZE_RETRY_FACTOR,
+  STRIP_METADATA_ARGS,
   buildDiscountedPlan,
   sizeRetryTargets,
   // Runtime consumers (merger.js) share the watermark fragments and the disk

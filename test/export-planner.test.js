@@ -73,6 +73,47 @@ describe('Presets', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Source metadata privacy
+// ---------------------------------------------------------------------------
+
+describe('export args strip source metadata', () => {
+  const CAPS = { libx264: true, nvenc: { h264: true, av1: false } };
+  const stripped = (args, option = '-map_metadata') => {
+    const i = args.indexOf(option);
+    return i !== -1 && args[i + 1] === '-1';
+  };
+  const chaptersStripped = (args) => stripped(args, '-map_chapters');
+
+  test('2-pass CPU writes no source metadata or chapters in pass 2, and pass 1 has no output tags', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(10, {
+      hwAccel: 'cpu', encoders: CAPS
+    }));
+    expect(stripped(plan.pass2Args)).toBe(true);
+    expect(chaptersStripped(plan.pass2Args)).toBe(true);
+    expect(plan.pass1Args).not.toContain('-map_metadata');
+    expect(plan.pass1Args).not.toContain('-map_chapters');
+  });
+
+  test('single-pass hardware output strips source metadata and chapters', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(10, {
+      hwAccel: 'nvenc', encoders: CAPS
+    }));
+    expect(plan.isSinglePass).toBe(true);
+    expect(stripped(plan.singlePassArgs)).toBe(true);
+    expect(chaptersStripped(plan.singlePassArgs)).toBe(true);
+  });
+
+  test('MP3 export strips source metadata and chapters too', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(10, {
+      outputFormat: 'mp3', hwAccel: 'cpu', encoders: CAPS
+    }));
+    expect(plan.isSinglePass).toBe(true);
+    expect(stripped(plan.singlePassArgs)).toBe(true);
+    expect(chaptersStripped(plan.singlePassArgs)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // computeSizeLimitBitrate (internal)
 // ---------------------------------------------------------------------------
 
