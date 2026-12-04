@@ -989,7 +989,10 @@ document.addEventListener('DOMContentLoaded', () => {
             codec: segPlan.codec,
             targetSizeMB: basePlan.targetSizeMB,
             totalDurationSec: totalSegmentDurationSec,
-            hasAudio: Number(segPlan.audioBitrateKbps) > 0 && playbackVolume() > 0 && !playbackMuted()
+            // Derived from what was actually encoded, not the live preview
+            // controls: muting during the last segment must not make the
+            // final re-encode drop audio that is already in the file.
+            hasAudio: Number(segPlan.audioBitrateKbps) > 0
           }));
         } finally {
           // A rejected IPC call must not leave the cancel button routed at a
