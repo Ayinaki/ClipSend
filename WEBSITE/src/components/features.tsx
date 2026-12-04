@@ -271,7 +271,7 @@ export function DownloadSection() {
   const steps = [
     { t: "Grab the installer", d: "The .exe from Releases. FFmpeg and FFprobe ride along." },
     { t: "Run anyway, once", d: "SmartScreen complains about the missing signature. More info, then Run anyway." },
-    { t: "Drop, trim, paste", d: "Drag a clip in, set IN and OUT, pick 20, 50 or 500 MB, export, Ctrl+V in Discord." },
+    { t: "Drop, trim, paste", d: "Drag a clip in, set IN and OUT, pick 20, 50 or 1 GB, export, Ctrl+V in Discord." },
   ];
   const downloadUrl = installer?.url || RELEASES_URL;
   return (
@@ -367,7 +367,7 @@ export function DownloadSection() {
 const FAQS = [
   {
     q: "What are Discord's actual upload limits?",
-    a: "Free is 20 MB per file. Nitro Basic is 50. Full Nitro is 500, and server boosts can raise it further. ClipSend presets all three plus custom targets, and solves the bitrate to land under whichever you pick.",
+    a: "Free is 20 MB per file. Nitro Basic is 50. Full Nitro is up to 1 GB, and Boost Level 3 servers allow 100 MB. ClipSend presets those tiers plus custom targets, and solves the bitrate to land under whichever you pick.",
   },
   {
     q: "Will my clips look like garbage after compression?",

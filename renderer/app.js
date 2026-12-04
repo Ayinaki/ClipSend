@@ -381,7 +381,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const presets = [
     { id: 'discord-free', label: '20 MB - Discord (Free)', sizeMB: 20, mode: 'size-limit' },
     { id: 'discord-nitro-basic', label: '50 MB - Discord (Nitro Basic)', sizeMB: 50, mode: 'size-limit' },
-    { id: 'discord-nitro', label: '500 MB - Discord (Nitro)', sizeMB: 500, mode: 'size-limit' },
+    { id: 'discord-nitro', label: '1 GB - Discord (Nitro)', sizeMB: 1000, mode: 'size-limit' },
+    { id: 'discord-boost-3', label: '100 MB - Discord (Boost Level 3)', sizeMB: 100, mode: 'size-limit' },
     { id: 'x', label: '512 MB - X', sizeMB: 512, mode: 'size-limit' },
     { id: 'slack', label: '1 GB - Slack', sizeMB: 1024, mode: 'size-limit' },
     { id: 'telegram', label: '2 GB - Telegram', sizeMB: 2048, mode: 'size-limit' },

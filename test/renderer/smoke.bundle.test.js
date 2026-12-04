@@ -263,6 +263,15 @@ describe('built renderer bundle (smoke)', () => {
     expect(calculateBtn.style.display).toBe('');
   });
 
+  test('the preset dropdown mirrors the current Discord tiers', () => {
+    const preset = document.getElementById('preset-select');
+    const nitro = preset.querySelector('option[value="discord-nitro"]');
+    const boost = preset.querySelector('option[value="discord-boost-3"]');
+    expect(nitro?.textContent).toBe('1 GB - Discord (Nitro)');
+    expect(boost?.textContent).toBe('100 MB - Discord (Boost Level 3)');
+    expect([...preset.options].some(option => option.textContent.includes('500 MB'))).toBe(false);
+  });
+
   test('timeline zoom controls exist and no-op safely before a file loads', () => {
     expect(document.getElementById('timeline-zoom-in')).toBeTruthy();
     expect(document.getElementById('timeline-zoom-out')).toBeTruthy();

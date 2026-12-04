@@ -13,7 +13,7 @@ import { DISCORD_TIERS } from "./data";
 
 function TiersBand() {
   const icons = [User, Zap, Crown];
-  const maxMB = 500;
+  const maxMB = 1000;
   return (
     <section className="border-b border-[#1a1a1e] py-16 sm:py-20">
       <div className="mx-auto max-w-6xl px-5 sm:px-8">

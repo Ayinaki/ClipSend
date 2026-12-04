@@ -52,8 +52,13 @@ function customSettings(bitrateKbps, opts = {}) {
 
 describe('Presets', () => {
   test('provides the platform presets plus custom', () => {
-    expect(SIZE_PRESETS).toHaveLength(8);
-    expect(SIZE_PRESETS.filter(p => !p.isCustom).map(p => p.sizeMB)).toEqual([20, 50, 500, 512, 1024, 2048, 2048]);
+    expect(SIZE_PRESETS).toHaveLength(9);
+    expect(SIZE_PRESETS.filter(p => !p.isCustom).map(p => p.sizeMB)).toEqual([20, 50, 1000, 100, 512, 1024, 2048, 2048]);
+  });
+
+  test('Discord Nitro and Boost Level 3 match the current tiers', () => {
+    expect(getPresetById('discord-nitro').sizeMB).toBe(1000);
+    expect(getPresetById('discord-boost-3').sizeMB).toBe(100);
   });
 
   test('default preset is discord-free (20 MB)', () => {
