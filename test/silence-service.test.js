@@ -8,8 +8,12 @@ jest.mock('../main/waveform-service', () => ({
 const { extractWaveform } = require('../main/waveform-service');
 const {
   DEFAULT_SILENCE_OPTIONS,
+  DEFAULT_DEAD_AIR_OPTIONS,
+  MAX_DEAD_AIR_SEGMENTS,
   detectSilenceBounds,
-  detectSilence
+  detectDeadAirSegments,
+  detectSilence,
+  detectDeadAir
 } = require('../main/silence-service');
 
 describe('silence-service detection', () => {
@@ -125,5 +129,150 @@ describe('silence-service detection', () => {
     expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1);
     expect(result.startSec).toBe(2);
     expect(result.hasSilence).toBe(true);
+  });
+});
+
+describe('dead air detection', () => {
+  beforeEach(() => {
+    extractWaveform.mockReset();
+  });
+
+  test('exposes a conservative 0.8s default for interior gaps', () => {
+    expect(DEFAULT_DEAD_AIR_OPTIONS).toEqual({
+      threshold: 0.02,
+      minSilenceSec: 0.8,
+      minSegmentSec: 0.2
+    });
+  });
+
+  test('returns the audible spans between interior silent runs', () => {
+    // One bucket per second: two seconds of silence at each end and in the
+    // middle, with two two-second audible islands.
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0], 10);
+    expect(result.segments).toEqual([
+      { startSec: 2, endSec: 4 },
+      { startSec: 6, endSec: 8 }
+    ]);
+    expect(result.gaps).toEqual([
+      { startSec: 0, endSec: 2 },
+      { startSec: 4, endSec: 6 },
+      { startSec: 8, endSec: 10 }
+    ]);
+    expect(result.gaps.length).toBe(3);
+    expect(result.removedSec).toBe(6);
+    expect(result.hasSilence).toBe(true);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test('crops leading and trailing silence around one audible span', () => {
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0.5, 0, 0], 7);
+    expect(result.segments).toEqual([{ startSec: 2, endSec: 5 }]);
+    expect(result.gaps.length).toBe(2);
+    expect(result.removedSec).toBe(4);
+  });
+
+  test('ignores a pause shorter than the minimum', () => {
+    // 100 buckets over 10s: the five silent buckets are only 0.5s total.
+    const peaks = new Array(100).fill(0.5);
+    for (let i = 50; i < 55; i++) peaks[i] = 0;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.segments).toEqual([]);
+    expect(result.gaps).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.hasSilence).toBe(false);
+  });
+
+  test('returns no segments for an all-silent clip instead of eating it', () => {
+    const result = detectDeadAirSegments(new Array(10).fill(0), 10);
+    expect(result.segments).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.gaps.length).toBe(1);
+    expect(result.allSilent).toBe(true);
+    expect(result.hasSilence).toBe(false);
+  });
+
+  test('drops an audible island shorter than the 0.2s segment floor', () => {
+    const peaks = new Array(100).fill(0);
+    peaks[50] = 0.5;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.segments).toEqual([]);
+    expect(result.removedSec).toBe(0);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test('scans only the requested trim range and returns absolute times', () => {
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0], 10, {
+      startSec: 4,
+      endSec: 8
+    });
+    expect(result.segments).toEqual([{ startSec: 6, endSec: 8 }]);
+    expect(result.gaps).toEqual([{ startSec: 4, endSec: 6 }]);
+    expect(result.removedSec).toBe(2);
+  });
+
+  test('reports no gaps for a fully audible range', () => {
+    const result = detectDeadAirSegments([0.5, 0.5, 0.5, 0.5], 4, { startSec: 0, endSec: 4 });
+    expect(result.segments).toEqual([]);
+    expect(result.gaps.length).toBe(0);
+    expect(result.hasSilence).toBe(false);
+    expect(result.allSilent).toBe(false);
+  });
+
+  test.each([
+    {
+      name: 'a range that starts and ends inside buckets',
+      peaks: [0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0],
+      duration: 8,
+      range: { startSec: 1.5, endSec: 6.5 },
+      segments: [{ startSec: 1.5, endSec: 3 }, { startSec: 5, endSec: 6.5 }],
+      gaps: [{ startSec: 3, endSec: 5 }],
+      removedSec: 2,
+      allSilent: false
+    },
+    {
+      name: 'an all-silent range',
+      peaks: [0.5, 0.5, 0, 0, 0, 0, 0.5, 0.5],
+      duration: 8,
+      range: { startSec: 2, endSec: 6 },
+      segments: [],
+      gaps: [{ startSec: 2, endSec: 6 }],
+      removedSec: 0,
+      allSilent: true
+    }
+  ])('handles $name', ({ peaks, duration, range, segments, gaps, removedSec, allSilent }) => {
+    const result = detectDeadAirSegments(peaks, duration, range);
+    expect(result.segments).toEqual(segments);
+    expect(result.gaps).toEqual(gaps);
+    expect(result.removedSec).toBe(removedSec);
+    expect(result.allSilent).toBe(allSilent);
+  });
+
+  test('flags a clip with too many audible sections instead of queueing dozens of encodes', () => {
+    const peaks = [];
+    for (let i = 0; i <= MAX_DEAD_AIR_SEGMENTS; i++) {
+      peaks.push(1); // one second of sound
+      if (i < MAX_DEAD_AIR_SEGMENTS) peaks.push(0); // one second of silence
+    }
+
+    const result = detectDeadAirSegments(peaks, peaks.length);
+    expect(result.segments).toHaveLength(MAX_DEAD_AIR_SEGMENTS + 1);
+    expect(result.tooManySegments).toBe(true);
+  });
+
+  test('detectDeadAir returns null when the waveform cannot be produced', async () => {
+    extractWaveform.mockResolvedValue(null);
+    await expect(detectDeadAir('clip.mp4', 0, 10)).resolves.toBeNull();
+
+    extractWaveform.mockRejectedValue(new Error('ffmpeg missing'));
+    await expect(detectDeadAir('clip.mp4', 0, 10)).resolves.toBeNull();
+  });
+
+  test('detectDeadAir forwards the track and options and extracts once', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0, 0.8, 0.8]));
+    const result = await detectDeadAir('clip.mp4', 1, 4, { minSilenceSec: 0.5 });
+    expect(extractWaveform).toHaveBeenCalledTimes(1);
+    expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1);
+    expect(result.segments).toEqual([{ startSec: 2, endSec: 4 }]);
+    expect(result.removedSec).toBe(2);
   });
 });

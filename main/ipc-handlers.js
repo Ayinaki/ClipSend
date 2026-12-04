@@ -14,7 +14,7 @@ const { Encoder } = require('./encoder');
 const { Merger } = require('./merger');
 const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
 const { extractWaveform, configureDiskCache } = require('./waveform-service');
-const { detectSilence } = require('./silence-service');
+const { detectSilence, detectDeadAir } = require('./silence-service');
 const { collectDiagnostics } = require('./diagnostics');
 const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
@@ -493,6 +493,24 @@ async function registerIpcHandlers() {
       const bounds = await detectSilence(filePath, audioIndex, clipDuration, {});
       if (!bounds || !bounds.hasSilence) return { success: true, bounds: null };
       return { success: true, bounds };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  // Remove Dead Air: finds every silent run in the current In/Out range and
+  // returns the audible spans between them, so the renderer can replace that
+  // trim with multi-trim segments. The 0.8s floor keeps natural pauses between
+  // sentences from being treated as dead air.
+  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec }) => {
+    try {
+      // Optional In/Out range keeps the scan inside the current edit. Older
+      // callers that omit it still get a whole-clip scan.
+      const options = { minSilenceSec: 0.8 };
+      if (Number.isFinite(startSec)) options.startSec = startSec;
+      if (Number.isFinite(endSec)) options.endSec = endSec;
+      const result = await detectDeadAir(filePath, audioIndex, clipDuration, options);
+      return { success: true, result };
     } catch (error) {
       return { success: false, error: error.message };
     }

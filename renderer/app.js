@@ -143,10 +143,15 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  /** Push a snapshot captured before an edit, unless an export is active. */
+  function pushUndoSnapshot(snapshot) {
+    if (exportProgressState && exportProgressState.isActive) return;
+    activeUndo().push(snapshot);
+  }
+
   /** Push the pre-edit state onto the undo stack (call BEFORE mutating). */
   function recordUndo(label) {
-    if (exportProgressState && exportProgressState.isActive) return;
-    activeUndo().push(captureCurrentState());
+    pushUndoSnapshot(captureCurrentState());
   }
 
   /** Restore a snapshot captured by captureTrimState/captureMergeState. */
@@ -156,6 +161,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if ('watermark' in snap) applyWatermarkState(snap.watermark || null);
     if (snap.mode === 'trim') {
       if (timeline) timeline.restoreState(snap);
+      // The checkbox is a second copy of timeline.isMultiTrim, so undo has to
+      // restore both or the next click reads the wrong state.
+      if (multiTrimEnable) multiTrimEnable.checked = !!snap.multiTrim;
       if (cropManager) cropManager.applyCropState(snap.crop);
       updateTrimDisplay(); // re-reads trims + clears the stale plan
     } else if (snap.mode === 'merge') {
@@ -407,6 +415,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return (isNaN(customVal) || customVal <= 0) ? null : customVal;
   }
 
+  // Tighten and Remove Dead Air both run waveform analysis. One lock keeps
+  // them from racing each other, and the format reconciler reads it so a
+  // trim/preset/format update cannot re-enable either button mid-scan.
+  let audioAnalysisBusy = false;
+
   /**
    * Reconcile the shared Export Settings controls with the current format and
    * mode. This used to be three partial copies (format change, trim display,
@@ -440,6 +453,33 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (resolutionSelect) resolutionSelect.disabled = isMp3;
 
+    // Remove Dead Air writes one file per segment. MP3 and GIF exports already
+    // force that separate-file path, so the button would turn one click into a
+    // save dialog per audible span. It also only makes sense on a single trim:
+    // after it creates segments, there is no one range left to scan.
+    const currentSegments = timeline && timeline.getSegments ? timeline.getSegments() : [];
+    const hasMultiTrimSegments = !!(timeline && timeline.isMultiTrim && currentSegments.length > 1);
+    const deadAirBtn = document.getElementById('remove-dead-air-btn');
+    if (deadAirBtn) {
+      const deadAirBlocked = isMp3 || isGif || hasMultiTrimSegments;
+      deadAirBtn.disabled = deadAirBlocked || audioAnalysisBusy;
+      deadAirBtn.title = (isMp3 || isGif)
+        ? 'Remove Dead Air is available for MP4 and WebM, which merge the segments back into one file'
+        : (hasMultiTrimSegments
+          ? 'Turn off Multi-Trim to scan a single trim range'
+          : 'Cut silent gaps inside the current trim and keep the audible parts');
+    }
+
+    // Tighten changes the active segment's In/Out points. On a multi-trim edit
+    // that would silently rewrite one segment, so require a single trim first.
+    const tightenBtn = document.getElementById('tighten-btn');
+    if (tightenBtn) {
+      tightenBtn.disabled = audioAnalysisBusy || hasMultiTrimSegments;
+      tightenBtn.title = hasMultiTrimSegments
+        ? 'Turn off Multi-Trim to use Tighten'
+        : 'Trim silent lead-in and tail (dead air) from the clip';
+    }
+
     if (customSizeInputContainer) {
       customSizeInputContainer.style.display =
         (isCustom && !isMp3 && !(isMerge && isGif)) ? 'block' : 'none';
@@ -447,12 +487,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const multiExportModeContainer = document.getElementById('multi-export-mode-container');
     if (multiExportModeContainer) {
-      const segments = timeline && timeline.getSegments ? timeline.getSegments() : [];
       // MP3 and GIF write one file per segment; neither has a merged pipeline,
       // so the option is hidden rather than silently ignored.
       multiExportModeContainer.style.display =
-        (!isMerge && !isMp3 && !isGif && segments.length > 1) ? 'block' : 'none';
+        (!isMerge && !isMp3 && !isGif && currentSegments.length > 1) ? 'block' : 'none';
     }
+  }
+
+  /** Capture the edit that an async audio analysis belongs to. */
+  function captureAudioEdit() {
+    return {
+      info: currentMediaInfo,
+      timeline,
+      format: formatSelect ? formatSelect.value : 'mp4',
+      mergeMode: currentMergeMode,
+      audioIndex: exportState.selectedAudioTrackIndex,
+      trimIn: timeline ? timeline.getTrimIn() : 0,
+      trimOut: timeline ? timeline.getTrimOut() : 0
+    };
+  }
+
+  /** True when the clip, mode, format, track or trim changed during the await. */
+  function audioEditChanged(source) {
+    return currentMediaInfo !== source.info ||
+      !currentMediaInfo || currentMediaInfo.filePath !== source.info.filePath ||
+      timeline !== source.timeline || currentMergeMode !== source.mergeMode ||
+      exportState.selectedAudioTrackIndex !== source.audioIndex ||
+      !timeline ||
+      timeline.getTrimIn() !== source.trimIn || timeline.getTrimOut() !== source.trimOut ||
+      (formatSelect ? formatSelect.value : 'mp4') !== source.format;
   }
 
   presets.forEach(p => {
@@ -3098,19 +3161,27 @@ document.addEventListener('DOMContentLoaded', () => {
   // is applied as ordinary trim points, so it is undoable like any other edit.
   const tightenBtn = document.getElementById('tighten-btn');
   tightenBtn?.addEventListener('click', async () => {
-    if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath) return;
+    if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
+    if (timeline.isMultiTrim && timeline.getSegments().length > 1) return;
     const duration = currentMediaInfo.duration || 0;
     if (!(duration > 0)) return;
 
-    tightenBtn.disabled = true;
+    const source = captureAudioEdit();
+
+    audioAnalysisBusy = true;
+    syncExportControlsForFormat();
     const originalLabel = tightenBtn.textContent;
     tightenBtn.textContent = 'Tightening...';
     try {
       const res = await window.clipSend.detectSilence(
-        currentMediaInfo.filePath,
-        exportState.selectedAudioTrackIndex,
+        source.info.filePath,
+        source.audioIndex,
         duration
       );
+      if (audioEditChanged(source)) {
+        toast('The clip changed while analysing, so Tighten was not applied.');
+        return;
+      }
       if (!res || !res.success) {
         showErrorDialog((res && res.error) || 'Could not analyse this clip\'s audio.', { title: 'Tighten failed' });
         return;
@@ -3129,8 +3200,117 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {
       showErrorDialog(err.message, { title: 'Tighten failed' });
     } finally {
-      tightenBtn.disabled = false;
+      audioAnalysisBusy = false;
       tightenBtn.textContent = originalLabel;
+      syncExportControlsForFormat();
+    }
+  });
+
+  // --- Remove Dead Air: turn audible spans into multi-trim segments ---
+  // Tighten only handles the head and tail. This uses the same waveform cache
+  // to find every silent gap inside the current In/Out range, then replaces
+  // the edit with the audible sections so the gaps never reach the export. It
+  // is an ordinary undoable edit, and Tighten keeps its existing behavior.
+  const removeDeadAirBtn = document.getElementById('remove-dead-air-btn');
+  removeDeadAirBtn?.addEventListener('click', async () => {
+    if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
+    // The button is disabled for these formats, but a programmatic click or a
+    // format change mid-analysis must not start a one-file-per-segment export.
+    if (formatSelect && (formatSelect.value === 'mp3' || formatSelect.value === 'gif')) return;
+    // Once the timeline has multiple segments there is no single range to
+    // scan. The user can undo or turn Multi-Trim off first.
+    if (timeline.isMultiTrim && timeline.getSegments().length > 1) return;
+    const duration = currentMediaInfo.duration || 0;
+    if (!(duration > 0)) return;
+
+    // The waveform extraction can take a moment. Capture the edit the result
+    // belongs to, then reject it if the user opens another clip, switches mode,
+    // changes format, or moves the trim before it lands.
+    const source = captureAudioEdit();
+
+    audioAnalysisBusy = true;
+    syncExportControlsForFormat();
+    const originalLabel = removeDeadAirBtn.textContent;
+    removeDeadAirBtn.textContent = 'Finding gaps...';
+    try {
+      const res = await window.clipSend.detectDeadAir(
+        source.info.filePath,
+        source.audioIndex,
+        duration,
+        { startSec: source.trimIn, endSec: source.trimOut }
+      );
+
+      if (audioEditChanged(source)) {
+        toast('The clip changed while scanning, so dead air was not applied.');
+        return;
+      }
+      if (!res || !res.success) {
+        showErrorDialog((res && res.error) || 'Could not analyse this clip\'s audio.', { title: 'Remove Dead Air failed' });
+        return;
+      }
+
+      const result = res.result;
+      if (!result) {
+        toast('No dead air found.');
+        return;
+      }
+      if (result.allSilent) {
+        toast('This clip has no audible sections to keep.');
+        return;
+      }
+      const gapCount = Array.isArray(result.gaps) ? result.gaps.length : 0;
+      if (gapCount === 0) {
+        toast('No dead air found.');
+        return;
+      }
+      if (!Array.isArray(result.segments) || result.segments.length === 0) {
+        toast('No usable audible sections found.');
+        return;
+      }
+      if (result.tooManySegments) {
+        toast(`This clip has ${result.segments.length} audible sections. Remove Dead Air is limited to ${result.maxSegments} at a time, so trim a smaller range and run it again.`, 'error');
+        return;
+      }
+
+      // Capture first, push only after the timeline accepts the ranges. A
+      // rejected apply must not leave an identical snapshot on the undo stack.
+      const undoSnapshot = captureCurrentState();
+      const applied = timeline.setSegmentsFromRanges(result.segments);
+      if (!applied) {
+        toast('No usable audible sections found.');
+        return;
+      }
+      pushUndoSnapshot(undoSnapshot);
+      if (multiTrimEnable) multiTrimEnable.checked = true;
+      // The new edit can start anywhere in the clip; a zoomed-in view would
+      // otherwise show a region the segments no longer cover.
+      timeline.resetView();
+
+      const first = result.segments[0];
+      timeline.setPlayhead(first.startSec);
+      if (videoPreview) {
+        videoPreview.pause();
+        videoPreview.seekTo(first.startSec);
+      }
+      if (controlBar) controlBar.updateTimecode(first.startSec);
+      updateTrimDisplay();
+      invalidateExportPlan();
+
+      const gaps = result.gaps.length;
+      const gapLabel = gaps === 1 ? 'gap' : 'gaps';
+      const removedLabel = result.removedSec >= 1
+        ? formatTrimDur(result.removedSec)
+        : `${result.removedSec.toFixed(1)}s`;
+      const rangeLabel = `${formatTrimDur(source.trimIn)}-${formatTrimDur(source.trimOut)}`;
+      toast(`Removed ${removedLabel} of dead air from ${rangeLabel} across ${gaps} ${gapLabel}.`, 'success');
+    } catch (err) {
+      showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
+    } finally {
+      audioAnalysisBusy = false;
+      removeDeadAirBtn.textContent = originalLabel;
+      // Re-apply format rules instead of blanket-enabling: MP3 and GIF must
+      // stay disabled if the user changed format during analysis.
+      syncExportControlsForFormat();
     }
   });
 
