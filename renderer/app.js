@@ -7,6 +7,18 @@ import { formatTimecode } from './utils/timecode.js';
 import { createEstimateBar, createProgressUI, createWarningsUI, initWindowControls, initTitlebarActions, initTitlebarTooltips } from './titlebar.js';
 import { createSettingsController } from './settings.js';
 import { buildPlanWarnings, isTrimPastVideoEnd } from './export-flow.js';
+import {
+  resolveExportMode,
+  classifyExportResult,
+  buildSegmentPlan,
+  buildSegmentSettings,
+  segmentOutputPath,
+  buildMergeDestination,
+  buildMergeOptions,
+  summarizeResults,
+  describeMergeStrategy,
+  separateExportNote
+} from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
 import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
@@ -61,6 +73,9 @@ document.addEventListener('DOMContentLoaded', () => {
   let videoPreview = null;
   let controlBar = null;
   let timeline = null;
+  // Which mode is active. Declared with the other state so format-control
+  // syncing can read it during init, before the merge section runs.
+  let currentMergeMode = false;
   let cropManager = new CropManager();
   // Crop edits: snapshot for undo before each mutation, invalidate the plan
   // after it (the plan embeds crop coordinates, so it must be recalculated).
@@ -374,6 +389,70 @@ document.addEventListener('DOMContentLoaded', () => {
     { id: 'auto-crf', label: 'Auto (Best Quality)', mode: 'auto', crfValue: 19 }
   ];
 
+  /**
+   * Resolved target size (MB) for a preset, or null when the Custom Target
+   * Size field does not hold a usable number.
+   *
+   * Shared by the plan preview and the multi-segment export loop: the loop
+   * used to read `preset.sizeMB` directly, which is undefined for the custom
+   * preset, so a custom-size multi-trim export silently planned every segment
+   * at the planner's 10 MB default instead of the size the user typed.
+   */
+  function presetTargetSizeMB(preset) {
+    if (!preset) return null;
+    if (!preset.isCustom) return preset.sizeMB;
+    const customVal = parseFloat(customSizeInput ? customSizeInput.value : '');
+    return (isNaN(customVal) || customVal <= 0) ? null : customVal;
+  }
+
+  /**
+   * Reconcile the shared Export Settings controls with the current format and
+   * mode. This used to be three partial copies (format change, trim display,
+   * mode switch) that drifted: GIF showed a "Merged" output option its export
+   * ignores, and changing format hid the custom-size input while the Custom
+   * preset was still selected. One owner, one rule.
+   */
+  function syncExportControlsForFormat() {
+    const format = formatSelect ? formatSelect.value : 'mp4';
+    const isMp3 = format === 'mp3';
+    const isGif = format === 'gif';
+    const isMerge = currentMergeMode;
+    const preset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
+    const isCustom = !!(preset && preset.isCustom);
+
+    const audioPanel = document.getElementById('audio-settings-panel');
+    if (audioPanel) {
+      // GIF is video-only. MP3 keeps track selection, so the panel stays live.
+      audioPanel.style.opacity = isGif ? '0.5' : '1';
+      audioPanel.style.pointerEvents = isGif ? 'none' : 'auto';
+    }
+
+    if (presetSelect) {
+      // Merged GIFs go through the palette encoder, which has no size loop;
+      // offering a cap it will not chase is a false promise.
+      const presetIgnored = isMp3 || (isMerge && isGif);
+      presetSelect.disabled = presetIgnored;
+      presetSelect.title = isMp3
+        ? 'Audio-only exports have no size target'
+        : (isMerge && isGif ? 'Merged GIFs ignore the size target' : '');
+    }
+    if (resolutionSelect) resolutionSelect.disabled = isMp3;
+
+    if (customSizeInputContainer) {
+      customSizeInputContainer.style.display =
+        (isCustom && !isMp3 && !(isMerge && isGif)) ? 'block' : 'none';
+    }
+
+    const multiExportModeContainer = document.getElementById('multi-export-mode-container');
+    if (multiExportModeContainer) {
+      const segments = timeline && timeline.getSegments ? timeline.getSegments() : [];
+      // MP3 and GIF write one file per segment; neither has a merged pipeline,
+      // so the option is hidden rather than silently ignored.
+      multiExportModeContainer.style.display =
+        (!isMerge && !isMp3 && !isGif && segments.length > 1) ? 'block' : 'none';
+    }
+  }
+
   presets.forEach(p => {
     const opt = document.createElement('option');
     opt.value = p.id;
@@ -386,12 +465,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   presetSelect.addEventListener('change', () => {
     invalidateExportPlan();
-    const selectedPreset = presets.find(p => p.id === presetSelect.value);
-    if (selectedPreset && selectedPreset.isCustom) {
-      if (customSizeInputContainer) customSizeInputContainer.style.display = 'block';
-    } else {
-      if (customSizeInputContainer) customSizeInputContainer.style.display = 'none';
-    }
+    syncExportControlsForFormat();
     updateMergeEstimate();
   });
 
@@ -546,37 +620,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (formatSelect) {
     formatSelect.addEventListener('change', () => {
       invalidateExportPlan();
+      syncExportControlsForFormat();
       updateMergeEstimate();
-      const format = formatSelect.value;
-      const isGif = format === 'gif';
-      const isMp3 = format === 'mp3';
-      const audioPanel = document.getElementById('audio-settings-panel');
-      if (audioPanel) {
-        // GIF is video-only; MP3 is audio-only. Both still allow track selection for MP3.
-        if (isGif) {
-          audioPanel.style.opacity = '0.5';
-          audioPanel.style.pointerEvents = 'none';
-        } else {
-          audioPanel.style.opacity = '1';
-          audioPanel.style.pointerEvents = 'auto';
-        }
-      }
-      // Target size / resolution don't apply to audio-only exports
-      if (presetSelect) presetSelect.disabled = isMp3;
-      if (resolutionSelect) resolutionSelect.disabled = isMp3;
-      if (customSizeInputContainer) customSizeInputContainer.style.display = 'none';
-      const multiExportModeContainer = document.getElementById('multi-export-mode-container');
-      if (multiExportModeContainer) {
-        if (isMp3) {
-          multiExportModeContainer.style.display = 'none';
-        } else if (timeline && timeline.getSegments() && timeline.getSegments().length > 1) {
-          multiExportModeContainer.style.display = 'block';
-        }
-      }
     });
   }
-
-  presetSelect.addEventListener('change', invalidateExportPlan);
 
   // --- Live export estimates ---
   // Planning is pure arithmetic in the main process, so the estimate updates
@@ -625,15 +672,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const isMp3 = selectedFormat === 'mp3';
     const preset = presets.find(p => p.id === presetSelect.value);
 
-    let targetSizeMB = preset ? preset.sizeMB : 20;
+    let targetSizeMB = preset ? presetTargetSizeMB(preset) : 20;
     let mode = preset ? (preset.mode || 'size-limit') : 'size-limit';
 
     if (preset && preset.isCustom && !isMp3) {
-      const customVal = parseFloat(customSizeInput ? customSizeInput.value : '');
-      if (isNaN(customVal) || customVal <= 0) {
+      if (targetSizeMB == null) {
         return { invalid: 'Please enter a valid target size in MB (greater than 0).' };
       }
-      targetSizeMB = customVal;
       mode = 'size-limit';
     }
 
@@ -755,34 +800,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const exportModeSelect = document.getElementById('export-mode-select');
     const segments = timeline.getSegments().sort((a, b) => a.in - b.in);
     const isMulti = timeline.isMultiTrim && segments.length > 1;
-    const isMp3 = basePlan.outputFormat === 'mp3';
-    // MP3 exports have no merge step — each segment (if any) becomes its own file
-    const exportMode = isMp3 ? 'separate' : (exportModeSelect ? exportModeSelect.value : 'separate');
+    // Format/mode rules (GIF and MP3 always separate, merged needs multiple
+    // segments) live in export-runner.js so they can be tested on their own.
+    const { isMp3, exportMode, isMerged } = resolveExportMode({
+      outputFormat: basePlan.outputFormat,
+      isMultiTrim: isMulti,
+      selectedMode: exportModeSelect ? exportModeSelect.value : 'separate'
+    });
 
     try {
       const hwAccel = fallback ? 'cpu' : (await window.clipSend.getSetting('hwAccel') || 'auto');
       const encoderName = fallback ? 'libx264' : (basePlan.encoder || 'libx264');
       
-      console.log('--- ENCODE START DIAGNOSTICS ---');
-      console.log(`Hardware Acceleration Selected: ${hwAccel}`);
-      console.log(`Encoder: ${encoderName}`);
-
       let mergedFinalDest = null;
-      if (isMulti && exportMode === 'merged' && !isMp3) {
+      if (isMerged) {
         // Pass the source clip's context so the trim filename template can
         // render ({name}, {res}, {size}, {codec}) for the merged file name.
-        mergedFinalDest = await window.clipSend.resolveMergeDestination({
-          name: currentMediaInfo
-            ? currentMediaInfo.filePath.split('\\').pop().split('/').pop().replace(/\.[^.]+$/, '')
-            : 'Merged Video',
-          codec: basePlan && basePlan.codec,
-          res: basePlan && basePlan.width && basePlan.height ? `${basePlan.width}x${basePlan.height}` : null,
-          sizeMB: basePlan && (basePlan.targetSizeMB != null ? basePlan.targetSizeMB : basePlan.estimatedSizeMB),
-          // The segments are pre-encoded in the picked container, so the
-          // merged destination must carry the same extension (.webm for WebM)
-          // for the concat muxer to pick the right container.
-          format: basePlan && basePlan.outputFormat
-        });
+        mergedFinalDest = await window.clipSend.resolveMergeDestination(
+          buildMergeDestination({ mediaInfo: currentMediaInfo, plan: basePlan })
+        );
         if (!mergedFinalDest) {
           progressUI.hide();
           return;
@@ -800,9 +836,7 @@ document.addEventListener('DOMContentLoaded', () => {
       exportProgressState.accumulatedDuration = 0;
       exportProgressState.segmentIndex = 0;
 
-      let finalFilePath = null;
-      let totalFinalSizeMB = 0;
-      let finalWarnings = [];
+      const segmentResults = [];
       
       const doCleanup = async () => {
         if (generatedTempFiles.length > 0) {
@@ -818,11 +852,16 @@ document.addEventListener('DOMContentLoaded', () => {
       // the same settings, so the final segment's plan represents the whole
       // set's format and codec.
       let segPlan = null;
+      // Sum of the per-segment output durations (already speed-adjusted by the
+      // planner). The merge handler needs this to verify the joined file
+      // against the size cap: a target-size re-encode without a duration has
+      // no bitrate to aim at.
+      let totalSegmentDurationSec = 0;
 
       for (let i = 0; i < segments.length; i++) {
         exportProgressState.segmentIndex = i;
         const seg = segments[i];
-        segPlan = { ...basePlan, trimIn: seg.in, trimOut: seg.out, encoder: encoderName };
+        segPlan = buildSegmentPlan(basePlan, seg, encoderName);
         
         // Re-plan per segment for multi-trim, and also on a hardware-encoder
         // CPU fallback: the original plan's args still point at the failed
@@ -841,56 +880,30 @@ document.addEventListener('DOMContentLoaded', () => {
             };
           }
           
-          let settings = {
-            selectedAudioTrackIndex: exportState.selectedAudioTrackIndex,
-            hwAccel: hwAccel,
-            videoCodec: currentVideoCodec(),
-            encoders: encoderCaps,
-            disableAutoDownscale: document.getElementById('setting-disable-downscale').checked,
-            crop: cropManager ? cropManager.getCropSettings() : { enable: false },
-            manualResolution: manualResolution,
-            outputFormat: document.getElementById('format-select') ? document.getElementById('format-select').value : 'mp4',
-            maxQuality: await window.clipSend.getSetting('maxQuality'),
-            playbackSpeed: exportState.playbackSpeed,
-            watermark: await watermarkForExport(),
-            audio: { volume: playbackVolume(), muted: playbackMuted() }
-          };
-          
-          if (fallback) {
-            // Rebuild the original plan's mode from the plan itself.
-            if (basePlan.crfValue !== undefined) {
-              settings.mode = 'auto';
-              settings.crfValue = basePlan.crfValue;
-            } else if (isMp3) {
-              settings.mode = 'size-limit';
-              settings.targetSizeMB = 10;
-            } else if (basePlan.targetSizeMB !== undefined) {
-              settings.mode = 'size-limit';
-              settings.targetSizeMB = basePlan.targetSizeMB;
-            } else {
-              settings.mode = 'custom';
-              settings.customBitrateKbps = basePlan.videoBitrateKbps;
-              settings.audioBitrateKbps = basePlan.audioBitrateKbps;
+          // Mode/target rules (fallback rebuild, MP3 default, custom target,
+          // merged bitrate) live in export-runner.js; the settings around them
+          // are still gathered here from the live controls.
+          const settings = buildSegmentSettings({
+            basePlan,
+            preset,
+            isMp3,
+            exportMode,
+            fallback,
+            context: {
+              selectedAudioTrackIndex: exportState.selectedAudioTrackIndex,
+              hwAccel: hwAccel,
+              videoCodec: currentVideoCodec(),
+              encoders: encoderCaps,
+              disableAutoDownscale: document.getElementById('setting-disable-downscale').checked,
+              crop: cropManager ? cropManager.getCropSettings() : { enable: false },
+              manualResolution: manualResolution,
+              outputFormat: document.getElementById('format-select') ? document.getElementById('format-select').value : 'mp4',
+              maxQuality: await window.clipSend.getSetting('maxQuality'),
+              playbackSpeed: exportState.playbackSpeed,
+              watermark: await watermarkForExport(),
+              audio: { volume: playbackVolume(), muted: playbackMuted() }
             }
-          } else if (isMp3) {
-            // MP3 is audio-only — target size / bitrate split doesn't apply
-            settings.mode = 'size-limit';
-            settings.targetSizeMB = 10;
-          } else if (exportMode === 'separate') {
-            settings.mode = preset.mode || 'size-limit';
-            settings.targetSizeMB = preset.sizeMB;
-            settings.crfValue = preset.crfValue;
-          } else {
-            // merged mode: force bitrate from the base plan
-            if (basePlan.targetSizeMB === undefined) {
-              settings.mode = 'auto';
-              settings.crfValue = basePlan.crfValue;
-            } else {
-              settings.mode = 'custom';
-              settings.customBitrateKbps = basePlan.videoBitrateKbps;
-              settings.audioBitrateKbps = basePlan.audioBitrateKbps;
-            }
-          }
+          });
           
           console.log(`[Export] Calculating plan for segment ${i+1}/${segments.length}: in=${seg.in}, out=${seg.out}, mode=${settings.mode}`);
           
@@ -909,13 +922,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         let segOutputPath = null;
-        if (isMulti && exportMode === 'merged' && !isMp3) {
+        if (isMerged) {
           const tempDir = await window.clipSend.getTempPath();
           // Segments are pre-encoded in the picked container (WebM segments
           // must not be named .mp4 — ffmpeg picks the output muxer from the
           // extension, and VP9/Opus can't mux into MP4).
-          const segExt = segPlan.outputFormat === 'webm' ? 'webm' : 'mp4';
-          segOutputPath = `${tempDir}\\clipsend-seg-${Date.now()}-${i}.${segExt}`;
+          segOutputPath = segmentOutputPath({ tempDir, index: i, outputFormat: segPlan.outputFormat });
           generatedTempFiles.push(segOutputPath);
         }
 
@@ -925,26 +937,22 @@ document.addEventListener('DOMContentLoaded', () => {
           outputPath: segOutputPath
         });
 
-        if (!result) {
+        const outcome = classifyExportResult(result);
+        if (outcome === 'dismissed' || outcome === 'cancelled') {
           await doCleanup();
           progressUI.hide();
           exportProgressState.isActive = false;
           return;
         }
-
-        if (result.cancelled) {
-          await doCleanup();
-          progressUI.hide();
-          exportProgressState.isActive = false;
-          return;
-        } else if (result.fallbackToCpu) {
+        if (outcome === 'cpu-fallback') {
           await doCleanup();
           console.warn("Hardware encoder failed to initialize; retrying with CPU encoding.");
           showWarnings(["Hardware encoding failed to initialize. Retrying export with CPU encoding..."]);
           exportProgressState.isActive = false;
           await executeExportWithRetry(basePlan, true);
           return;
-        } else if (!result.success) {
+        }
+        if (outcome === 'failed') {
           await doCleanup();
           exportProgressState.isActive = false;
           const exportErr = new Error(result.error);
@@ -953,14 +961,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         exportProgressState.accumulatedDuration += exportProgressState.durations[i];
-        finalFilePath = result.filePath; 
-        totalFinalSizeMB += parseFloat(result.finalSizeMB) || 0;
-        if (result.warning) finalWarnings.push(result.warning);
+        totalSegmentDurationSec += Number(segPlan && segPlan.clipDuration) || 0;
+        segmentResults.push(result);
       }
       
       exportProgressState.isActive = false;
+      const summary = summarizeResults(segmentResults);
 
-      if (isMulti && exportMode === 'merged' && !isMp3) {
+      if (isMerged) {
         progressUI.setStatus('Merging...');
         // Route the titlebar cancel to the merge pipeline during this phase
         // too (the same mergeExportActive flag the merge-mode export uses).
@@ -970,12 +978,19 @@ document.addEventListener('DOMContentLoaded', () => {
         // (H.264 can't mux into a .webm destination), and the handler must not
         // schedule a redundant post-conversion on top of the already-final
         // segments (skipConvert).
-        const mergeResult = await window.clipSend.startMerge(generatedTempFiles, mergedFinalDest, [], {
-          skipConvert: true,
-          format: segPlan.outputFormat,
-          codec: segPlan.codec
-        });
-        mergeExportActive = false;
+        let mergeResult;
+        try {
+          mergeResult = await window.clipSend.startMerge(generatedTempFiles, mergedFinalDest, [], buildMergeOptions({
+            outputFormat: segPlan.outputFormat,
+            codec: segPlan.codec,
+            targetSizeMB: basePlan.targetSizeMB,
+            totalDurationSec: totalSegmentDurationSec
+          }));
+        } finally {
+          // A rejected IPC call must not leave the cancel button routed at a
+          // merge that is no longer running.
+          mergeExportActive = false;
+        }
         
         await doCleanup();
         
@@ -985,17 +1000,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         if (mergeResult.success) {
-          showExportModal(mergeResult.filePath, mergeResult.finalSizeMB, mergeResult.strategy || null, true, finalWarnings);
+          // mergeResult.warning is the final-size verdict (still over target,
+          // shrink failed/cancelled, duration unavailable). It belongs in the
+          // modal with the per-segment warnings, not just in the main log.
+          const mergeWarnings = mergeResult.warning
+            ? [...summary.warnings, mergeResult.warning]
+            : summary.warnings;
+          showExportModal(mergeResult.filePath, mergeResult.finalSizeMB, mergeResult.strategy || null, true, mergeWarnings);
         } else {
           const mergeErr = new Error(mergeResult.error);
           if (mergeResult.details) mergeErr.details = mergeResult.details;
           throw mergeErr;
         }
+      } else if (segments.length > 1) {
+        // Separate Clips: every segment became its own file. The modal can
+        // point at only one of them, so show the last file's real size and
+        // state the total alongside the path (never the sum as one file's size).
+        showExportModal(summary.finalFilePath, summary.lastFileSizeMB, null, true, [
+          ...summary.warnings,
+          separateExportNote({ count: segments.length, totalFinalSizeMB: summary.totalFinalSizeMB })
+        ]);
       } else {
-        // Single clip or Separate Clips
-        // If Separate Clips, finalFilePath is just the LAST clip.
-        // We can just show the modal for the directory or the last clip.
-        showExportModal(finalFilePath, totalFinalSizeMB, null, true, finalWarnings);
+        showExportModal(summary.finalFilePath, summary.lastFileSizeMB, null, true, summary.warnings);
       }
       
       progressUI.hide();
@@ -1008,8 +1034,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!fallback || !progressUI.isVisible()) {
         exportBtn.disabled = false;
         calculateBtn.disabled = false;
-        presetSelect.disabled = false;
-        if (typeof resolutionSelect !== 'undefined' && resolutionSelect) resolutionSelect.disabled = false;
+        // Re-apply the format rules instead of blanket-enabling: an MP3 export
+        // must not hand back a size-preset control the format cannot use.
+        syncExportControlsForFormat();
       }
     }
   }
@@ -1104,8 +1131,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const strategyEl = document.getElementById('export-strategy');
     if (strategyEl) {
       if (mergeStrategy && typeof mergeStrategy === 'string') {
-        const text = mergeStrategy === 'concat_demuxer' ? 'Lossless fast merge' : 'Re-encoded (format mismatch)';
-        strategyEl.textContent = `Strategy: ${text}`;
+        strategyEl.textContent = `Strategy: ${describeMergeStrategy(mergeStrategy)}`;
         strategyEl.style.display = 'block';
       } else {
         strategyEl.style.display = 'none';
@@ -1190,12 +1216,7 @@ document.addEventListener('DOMContentLoaded', () => {
     trimDurationDisplay.textContent = formatTimecode(timeline.getTrimDuration(), fps);
     
     const segments = timeline.getSegments();
-    const multiExportModeContainer = document.getElementById('multi-export-mode-container');
-    const currentFormat = formatSelect ? formatSelect.value : 'mp4';
-    if (multiExportModeContainer) {
-      // MP3 exports each segment as its own file, so the merged option doesn't apply
-      multiExportModeContainer.style.display = (segments && segments.length > 1 && currentFormat !== 'mp3') ? 'block' : 'none';
-    }
+    syncExportControlsForFormat(); // multi-segment visibility + format rules
 
     // Timeline header: total duration vs kept (trimmed) duration
     const trimTimelineInfo = document.getElementById('trim-timeline-info');
@@ -2155,7 +2176,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const mergeVideoEl = document.getElementById('merge-video');
   const mergePlayBtn = document.getElementById('merge-play-btn');
   const mergeClipIndicator = document.getElementById('merge-clip-indicator');
-  let currentMergeMode = false; // tracks which mode is active for keyboard shortcuts
 
   // Reorder drag helpers: a shared insertion caret element that shows exactly
   // where the dragged block will land, plus a ghosted block while dragging.
@@ -2366,16 +2386,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // No trim plan -> no badge; otherwise stale merge warnings would linger.
       warningsUI.show([]);
     }
-    const mec = document.getElementById('multi-export-mode-container');
-    if (mec) {
-      if (isMerge) {
-        mec.style.display = 'none';
-      } else {
-        const isMp3 = formatSelect ? formatSelect.value === 'mp3' : false;
-        const hasMultiSegments = !!(timeline && timeline.getSegments && timeline.getSegments().length > 1);
-        mec.style.display = (!isMp3 && hasMultiSegments) ? 'block' : 'none';
-      }
-    }
+    syncExportControlsForFormat();
     // The watermark preview belongs to the stage that just became visible.
     updateWatermarkPreview();
     // The shared Resolution list follows the source this mode exports: the
@@ -3333,6 +3344,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Size-capped presets report the target; the default lossless merge sums the
   // source sizes scaled by each clip's kept trim.
   const mergeEstimateEl = document.getElementById('merge-estimate');
+  const mergeEstimateLabel = document.getElementById('merge-estimate-label');
   const mergeEstimateValue = document.getElementById('merge-estimate-value');
 
   function updateMergeEstimate() {
@@ -3342,7 +3354,16 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const fmt = formatSelect ? formatSelect.value : 'mp4';
-    if (fmt !== 'mp4') { // GIF/MP3 re-encode; can't predict from source sizes
+    if (fmt === 'gif') {
+      // Merged GIFs are palette encodes with no size loop. The preset dropdown
+      // is disabled for them, so say why instead of leaving a dead control.
+      if (mergeEstimateLabel) mergeEstimateLabel.textContent = 'Merged GIF:';
+      mergeEstimateValue.textContent = 'no size target';
+      mergeEstimateEl.style.display = 'flex';
+      return;
+    }
+    if (mergeEstimateLabel) mergeEstimateLabel.textContent = 'Estimated size:';
+    if (fmt !== 'mp4') { // WebM/MP3 re-encode; can't predict from source sizes
       mergeEstimateEl.style.display = 'none';
       return;
     }
@@ -3351,15 +3372,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // visible, so what you see is what you get); "Auto (Best Quality)"
     // (mode 'auto') keeps the lossless merge path.
     const exportPreset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
-    let cappedMB = null;
-    if (exportPreset) {
-      if (exportPreset.isCustom) {
-        const v = parseFloat(customSizeInput ? customSizeInput.value : '');
-        if (!isNaN(v) && v > 0) cappedMB = v;
-      } else if (exportPreset.mode === 'size-limit') {
-        cappedMB = exportPreset.sizeMB;
-      }
-    }
+    // Same resolver the plan and export paths use, so the estimate can never
+    // diverge from the target the encoder actually chases.
+    const cappedMB = exportPreset && (exportPreset.isCustom || exportPreset.mode === 'size-limit')
+      ? presetTargetSizeMB(exportPreset)
+      : null;
     if (cappedMB) {
       mergeEstimateValue.textContent = `≈ ${cappedMB} MB (target)`;
       mergeEstimateEl.style.display = 'flex';
@@ -3456,20 +3473,17 @@ document.addEventListener('DOMContentLoaded', () => {
       const exportFormat = formatSelect ? formatSelect.value : 'mp4';
       const exportResolution = resolutionSelect ? resolutionSelect.value : 'native';
       const exportPreset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
-      let exportTargetSizeMB = null;
-      if (exportPreset) {
-        if (exportPreset.isCustom) {
-          const v = parseFloat(customSizeInput ? customSizeInput.value : '');
-          if (!isNaN(v) && v > 0) exportTargetSizeMB = v;
-        } else if (exportPreset.mode === 'size-limit') {
-          exportTargetSizeMB = exportPreset.sizeMB;
-        }
-      }
+      // One resolver for the preset -> MB mapping (custom input included), so
+      // the estimate, the trim plan, and this merge call cannot disagree.
+      const exportTargetSizeMB = exportPreset && (exportPreset.isCustom || exportPreset.mode === 'size-limit')
+        ? presetTargetSizeMB(exportPreset)
+        : null;
 
       const result = await window.clipSend.startMerge(filePaths, undefined, trims, {
         format: exportFormat,
         resolution: exportResolution,
-        targetSizeMB: exportTargetSizeMB,
+        // A merged GIF cannot honor a byte cap, so do not send one.
+        targetSizeMB: exportFormat === 'gif' ? null : exportTargetSizeMB,
         totalDurationSec: mergePlayer.totalDuration || 0,
         // The transport speed applies to the merged export too: the merge
         // retimes the joined output (setpts/atempo) instead of taking the

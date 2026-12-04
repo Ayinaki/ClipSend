@@ -5,4 +5,14 @@ compatibility_date = "2026-08-04"
 # No vars needed — DISCORD_WEBHOOK_URL is set as a secret:
 #   wrangler secret put DISCORD_WEBHOOK_URL
 #
-# No KV / D1 / R2 bindings required. Runs entirely on the free tier.
+# Per-IP rate limit for the feedback relay: 5 submissions per minute in each
+# Cloudflare location (approximate by design; the worker also has an
+# in-isolate fallback for local dev and unbound deploys). namespace_id is an
+# arbitrary positive integer that must be unique within the Cloudflare account.
+[[ratelimits]]
+name = "FEEDBACK_RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 5
+  period = 60

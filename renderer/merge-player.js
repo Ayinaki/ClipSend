@@ -6,6 +6,8 @@
  * spans the entire merged sequence.
  */
 
+import { toFileUrl } from './utils/file-url.js';
+
 // --- Scrubber layout constants ---
 const SCRUBBER_HEIGHT = 12;
 const PLAYHEAD_W = 2;
@@ -316,12 +318,20 @@ export class MergePlayer {
     const clip = this.clips[index];
     const bounds = this._getTrimBounds(index);
     const sourceTime = bounds.trimIn + Math.max(0, localTime);
-    const fileSrc = `file://${clip.filePath.replace(/\\/g, '/')}`;
+    const fileSrc = toFileUrl(clip.filePath);
 
-    // Avoid reloading if already on this clip's source
+    // Avoid reloading if already on this clip's source. Compare resolved URLs
+    // (the element reports its own normalization) rather than decoding them:
+    // decoding would conflate a literal `%23` file name with a `#` one.
     const currentSrc = this.video.src || '';
-    const isSameSource = decodeURIComponent(currentSrc).replace(/\\/g, '/') ===
-                         decodeURIComponent(fileSrc).replace(/\\/g, '/');
+    const isSameSource = (() => {
+      if (!currentSrc) return false;
+      try {
+        return new URL(currentSrc).href === new URL(fileSrc).href;
+      } catch (e) {
+        return currentSrc === fileSrc;
+      }
+    })();
 
     if (isSameSource) {
       this.video.currentTime = sourceTime;
@@ -351,7 +361,7 @@ export class MergePlayer {
 
     this.preloadedIndex = nextIdx;
     const clip = this.clips[nextIdx];
-    this.preload.src = `file://${clip.filePath.replace(/\\/g, '/')}`;
+    this.preload.src = toFileUrl(clip.filePath);
     this._applyVolume();
     this.preload.load();
   }

@@ -78,7 +78,26 @@ Even with the secret tucked into the worker, harden the channel:
 - **Disable link previews / webhook mentions abuse** if spam ever appears.
 - Optional: watch the channel; if abuse starts, rotate again with step 3.
 
-## 5. Free-tier notes
+## 5. Abuse protection
+
+The worker URL is public, so the worker does not rely on it being secret:
+
+- **Browser requests are rejected.** The desktop app posts from Electron's
+  main process and sends no `Origin` header; any request carrying one gets a
+  `403`. That blocks a web page from using the endpoint, not a determined
+  script.
+- **Per-IP rate limit.** `wrangler.toml` binds `FEEDBACK_RATE_LIMITER` at 5
+  submissions per minute per Cloudflare location. It is approximate (counts
+  sync in the background), which is fine for a feedback form. If the binding
+  is missing, the worker falls back to a per-isolate in-memory limit so a
+  single instance still throttles.
+- **Body cap.** Requests are read as text and refused above 8 KB, and the
+  existing field limits (1000-char message, 100-char contact) still apply.
+
+A `429` response includes `Retry-After: 60`; the app shows the returned
+message in the feedback modal.
+
+## 6. Free-tier notes
 
 Cloudflare Workers' free plan (100k requests/day) is far more than this app
 will ever need. No payment method is required to deploy.

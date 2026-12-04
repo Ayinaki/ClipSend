@@ -4,6 +4,7 @@ const { registerIpcHandlers } = require('./ipc-handlers');
 const { initUpdater } = require('./updater');
 const { createWindowStateManager } = require('./window-state');
 const { createTray } = require('./tray');
+const { initStores, getWindowStateStore } = require('./store');
 
 // Tray handle + quit flag: closing the window hides to the tray instead of
 // quitting (unless the user chose Quit from the tray, which sets isQuitting).
@@ -24,7 +25,27 @@ app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
 // Identifies the app to Windows for taskbar progress + native notifications.
 app.setAppUserModelId('com.clipsend.app');
 
-const windowState = createWindowStateManager();
+// One instance only. A second launch would run a second tray and, worse, two
+// electron-store writers over one config file (settings, recent files, window
+// state), where the last writer silently wins. A second launch just focuses
+// the window that is already open.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  // Top-level return works in a CommonJS module: skip all window setup below.
+  return;
+}
+
+app.on('second-instance', () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+  if (!win.isVisible()) win.show();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+
+// Created in whenReady, after initStores(): electron-store 12 is ESM and its
+// construction needs a ready app.
+let windowState = null;
 
 function createWindow() {
   const saved = windowState.load();
@@ -54,12 +75,20 @@ function createWindow() {
 
   if (saved && saved.isMaximized) mainWindow.maximize();
 
+  // The window hosts one local document. Nothing in it should open a second
+  // window or navigate away from the app: external links go through
+  // shell:openExternal, and a stray window.open (release notes, feedback)
+  // would otherwise spawn a chrome-less Electron window with no way back.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   initUpdater(mainWindow);
 
-  // Persist window position/size across restarts. Debounced on move/resize so
-  // a maximized drag or rapid repositioning settles before we write; the final
-  // bounds are always captured on close.
+  // Persist window position across restarts. The window is a fixed 1500x800,
+  // so only x/y (and the maximized flag) are stored; size state would only
+  // drift from the real layout. Debounced on move so a drag settles before we
+  // write, and captured once more on close.
   let persistTimer = null;
   const persist = () => {
     if (mainWindow.isDestroyed()) return;
@@ -67,13 +96,12 @@ function createWindow() {
     // even while maximized or minimized (a minimized Windows window reports
     // off-screen coordinates from getBounds, which would be persisted).
     const b = mainWindow.getNormalBounds();
-    windowState.save({ x: b.x, y: b.y, width: b.width, height: b.height }, mainWindow.isMaximized());
+    windowState.save({ x: b.x, y: b.y }, mainWindow.isMaximized());
   };
   const schedulePersist = () => {
     clearTimeout(persistTimer);
     persistTimer = setTimeout(persist, 400);
   };
-  mainWindow.on('resize', schedulePersist);
   mainWindow.on('move', schedulePersist);
   mainWindow.on('close', (e) => {
     clearTimeout(persistTimer);
@@ -91,8 +119,10 @@ function createWindow() {
   // mainWindow.webContents.openDevTools();
 }
 
-app.whenReady().then(() => {
-  registerIpcHandlers();
+app.whenReady().then(async () => {
+  await initStores();
+  windowState = createWindowStateManager(getWindowStateStore());
+  await registerIpcHandlers();
   createWindow();
   tray = createTray(() => BrowserWindow.getAllWindows()[0] || null);
 

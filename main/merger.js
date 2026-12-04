@@ -4,10 +4,39 @@ const fs = require('fs');
 const os = require('os');
 const { buildVideoCodecArgs, audioCodecFor, isHardwareEncoder } = require('./encoder-profiles');
 const {
-  _internals: { planSizeLimitBudget, atempoFilter, normalizeSpeed },
+  _internals: {
+    planSizeLimitBudget,
+    atempoFilter,
+    normalizeSpeed,
+    ABSOLUTE_MIN_VIDEO_BITRATE_KBPS,
+    minimumTargetSizeMB,
+    maximumClipDurationSec,
+    formatClipDuration
+  },
   normalizeWatermark,
   watermarkFilterParts
 } = require('./export-planner');
+
+/**
+ * Explain a merge conversion whose target cannot clear the video floor, using
+ * the same act-on-these numbers as the trim planner's refusal.
+ */
+function mergeSizeLimitRefusalMessage(targetSizeMB, durationSec, totalBitrateKbps) {
+  const minimumMB = minimumTargetSizeMB(durationSec, 192);
+  const maximumSec = maximumClipDurationSec(targetSizeMB, 192);
+  let message =
+    `A ${formatClipDuration(durationSec)} merge does not fit in ${targetSizeMB} MB: the size budget ` +
+    `is only ${Math.round(totalBitrateKbps)} kbps, below the minimum of ` +
+    `${ABSOLUTE_MIN_VIDEO_BITRATE_KBPS} kbps for video.`;
+
+  message += minimumMB
+    ? ` Raise the target size to at least ${minimumMB.toFixed(1)} MB`
+    : ' Raise the target size';
+  if (maximumSec > 0) {
+    message += `, or trim the merged result to ${formatClipDuration(maximumSec)} or less`;
+  }
+  return `${message}.`;
+}
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
@@ -733,6 +762,22 @@ class Merger {
       ? path.join(dir, `${base}.convert.${ext}`)
       : targetPath;
 
+    /**
+     * Run a conversion step and remove its partial output on failure.
+     * convertPath is either the in-place `*.convert.*` temp or a unique
+     * attempt target owned by the caller, so unlinking it can never destroy
+     * the last good conversion. Without this, a failed or cancelled
+     * conversion left a half-written mp4/gif/webm next to the real file.
+     */
+    const convertWithCleanup = async (run) => {
+      try {
+        await run();
+      } catch (err) {
+        try { await fs.promises.unlink(convertPath); } catch (e) { /* no partial */ }
+        throw err;
+      }
+    };
+
     // Optional scale filter for a non-native resolution.
     let scaleFilter = null;
     if (resolution) {
@@ -758,10 +803,10 @@ class Merger {
         // fps=15 (with or without a scale filter), so the output stays at the
         // intended framerate instead of inheriting the source fps.
         const lavfi = `[0:v]${preFilter}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`;
-        await this._runProcess(
+        await convertWithCleanup(() => this._runProcess(
           ['-y', '-i', inputPath, '-i', palettePath, '-lavfi', lavfi, convertPath],
           0, onProgress
-        );
+        ));
       } finally {
         try {
           if (fs.promises?.unlink) await fs.promises.unlink(palettePath);
@@ -771,10 +816,10 @@ class Merger {
         }
       }
     } else if (format === 'mp3') {
-      await this._runProcess(
+      await convertWithCleanup(() => this._runProcess(
         ['-y', '-i', inputPath, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', convertPath],
         totalDurationSec, onProgress
-      );
+      ));
     } else {
       // Video re-encode for non-native resolution, an explicit target size,
       // an AV1/VP9 codec switch, or a WebM container.
@@ -787,7 +832,15 @@ class Merger {
       const enc = encoder || (isAv1 ? 'libaom-av1' : isVp9 ? 'libvpx-vp9' : 'libx264');
       let videoBitrateKbps = null;
       let audioBitrateKbps = 192;
-      if (targetSizeMB && totalDurationSec > 0) {
+      // A target without a duration silently fell through to a CRF encode,
+      // producing a file that ignored the cap. Refuse instead of guessing.
+      if (targetSizeMB && !(totalDurationSec > 0)) {
+        throw new Error(
+          'Cannot hit a size target without the merged duration. ' +
+          'Export again, or choose a quality preset instead of a target size.'
+        );
+      }
+      if (targetSizeMB) {
         // Same safety-margin + muxing-overhead math as the trim planner, so the
         // merged file lands *under* the cap instead of right on it. The naive
         // targetSizeMB-based bitrate has no headroom, and single-pass rate
@@ -797,8 +850,19 @@ class Merger {
         // hardcoded 192k: on a long merge into a small target 192k of audio
         // plus a 64k video floor blows straight through the size cap, because
         // the budget only ever accounted for the audio on paper.
+        //
+        // Below the planner's absolute video floor the output would be
+        // unwatchable, so refuse with the same numbers the trim planner gives
+        // instead of silently encoding a 64 kbps file that busts the cap.
         const budget = planSizeLimitBudget(targetSizeMB, totalDurationSec, 192);
-        videoBitrateKbps = Math.max(64, Math.round(budget.videoBitrateKbps));
+        if (budget.videoBitrateKbps < ABSOLUTE_MIN_VIDEO_BITRATE_KBPS) {
+          throw new Error(mergeSizeLimitRefusalMessage(
+            targetSizeMB,
+            totalDurationSec,
+            budget.totalBitrateKbps
+          ));
+        }
+        videoBitrateKbps = Math.round(budget.videoBitrateKbps);
         audioBitrateKbps = Math.max(32, Math.round(budget.audioBitrateKbps));
       }
 
@@ -813,6 +877,10 @@ class Merger {
           // to find the stats file written by pass 1.
           const passLogName = `clipsend-pass-${Date.now()}`;
           const nullOutput = process.platform === 'win32' ? 'NUL' : '/dev/null';
+          // Both passes share one cleanup wrapper: a pass-2 failure or cancel
+          // otherwise leaves the half-written `.convert.*` next to the real
+          // file, which matters most for ensureMergedFitsTarget (in-place).
+          await convertWithCleanup(async () => {
           try {
             // Pass 1: analysis only — no audio, discard the output.
             const pass1Args = ['-y', '-i', inputPath];
@@ -841,6 +909,7 @@ class Merger {
             try { await fs.promises.unlink(path.join(dir, `${passLogName}-0.log`)); } catch (e) { /* ignore */ }
             try { await fs.promises.unlink(path.join(dir, `${passLogName}-0.log.mbtree`)); } catch (e) { /* ignore */ }
           }
+          });
         } else {
           args.push(...buildVideoCodecArgs({ encoder: enc, videoBitrateKbps, maxQuality: false, pass: 0 }));
           args.push(
@@ -853,7 +922,7 @@ class Merger {
           // MP4 (H.264/AV1) benefits from faststart for fast playback.
           if (ext === 'mp4') args.push('-movflags', '+faststart');
           args.push(convertPath);
-          await this._runProcess(args, totalDurationSec, onProgress);
+          await convertWithCleanup(() => this._runProcess(args, totalDurationSec, onProgress));
         }
       } else {
         args.push(...buildVideoCodecArgs({
@@ -873,7 +942,7 @@ class Merger {
         // MP4 (H.264/AV1) benefits from faststart for fast playback.
         if (ext === 'mp4') args.push('-movflags', '+faststart');
         args.push(convertPath);
-        await this._runProcess(args, totalDurationSec, onProgress);
+        await convertWithCleanup(() => this._runProcess(args, totalDurationSec, onProgress));
       }
     }
 

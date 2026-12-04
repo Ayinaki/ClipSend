@@ -10,14 +10,15 @@ const {
   buildDiscountedPlan,
   sizeRetryTargets,
   resolveResolution,
+  applicableTierIndex,
+  scaleToTier,
   computeSeekTimes,
   QUALITY_FLOORS,
   SAFETY_MARGIN,
   MUXING_OVERHEAD,
   ABSOLUTE_MIN_VIDEO_BITRATE_KBPS,
   AUDIO_BUDGET_SHARE,
-  MIN_AUDIO_BITRATE_KBPS,
-  FAST_SEEK_RUNWAY_SECONDS
+  MIN_AUDIO_BITRATE_KBPS
 } = _internals;
 
 // ---------------------------------------------------------------------------
@@ -258,6 +259,69 @@ describe('resolveResolution', () => {
     const r = resolveResolution(2560, 1440, 3000);
     expect(r.width).toBe(2560);
     expect(r.height).toBe(1440);
+  });
+
+  // -------------------------------------------------------------------------
+  // Orientation (the tiers are landscape; sources are not always)
+  // -------------------------------------------------------------------------
+
+  test('portrait 1080x1920 gets the same tier as 1920x1080', () => {
+    // Short edge 1080 -> 1080p tier, so a comfortable bitrate keeps native.
+    const r = resolveResolution(1080, 1920, 2000);
+    expect(r.width).toBe(1080);
+    expect(r.height).toBe(1920);
+  });
+
+  test('portrait source downscales to a PORTRAIT frame, keeping aspect', () => {
+    // 1000 kbps is below the 1080p floor: this used to return 854x480 (the
+    // first tier whose width fit under 1080), i.e. a landscape frame with the
+    // portrait footage pillarboxed inside it.
+    const r = resolveResolution(1080, 1920, 1000);
+    expect(r.width).toBe(720);
+    expect(r.height).toBe(1280);
+    expect(r.width).toBeLessThan(r.height);
+    expect(r.width / r.height).toBeCloseTo(1080 / 1920, 3);
+  });
+
+  test('portrait source at the smallest tier stays portrait', () => {
+    const r = resolveResolution(1080, 1920, 200);
+    expect(r.height).toBeGreaterThan(r.width);
+    expect(r.width / r.height).toBeCloseTo(1080 / 1920, 3);
+    expect(r.warnings.map(w => w.id)).toContain('bitrate-too-low');
+  });
+
+  test('non-16:9 landscape keeps its aspect ratio when downscaled', () => {
+    // 1920x800 (2.4:1): the tier supplies the 480 short edge, the long edge
+    // follows the source ratio instead of the tier's 854.
+    const r = resolveResolution(1920, 800, 300);
+    expect(r.height).toBe(480);
+    expect(Math.abs(r.width - 1152)).toBeLessThanOrEqual(2);
+    expect(r.width / r.height).toBeCloseTo(1920 / 800, 2);
+  });
+
+  test('square source downscales to a square frame', () => {
+    const r = resolveResolution(1000, 1000, 300);
+    expect(r.width).toBe(r.height);
+    expect(r.width).toBe(480);
+  });
+
+  test('portrait source too small for any tier is left untouched', () => {
+    const r = resolveResolution(360, 640, 100);
+    expect(r.width).toBe(360);
+    expect(r.height).toBe(640);
+    expect(r.warnings).toHaveLength(0);
+  });
+
+  test('applicableTierIndex keys off the short edge', () => {
+    expect(applicableTierIndex(1920, 1080)).toBe(1);
+    expect(applicableTierIndex(1080, 1920)).toBe(1);
+    expect(applicableTierIndex(2560, 1440)).toBe(0);
+    expect(applicableTierIndex(640, 360)).toBe(-1);
+  });
+
+  test('scaleToTier reproduces the tier exactly for 16:9 landscape', () => {
+    expect(scaleToTier(2560, 1440, QUALITY_FLOORS[1])).toEqual({ width: 1920, height: 1080 });
+    expect(scaleToTier(2560, 1440, QUALITY_FLOORS[3])).toEqual({ width: 854, height: 480 });
   });
 });
 

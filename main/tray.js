@@ -6,7 +6,7 @@
 // the folder exports are written to.
 const { app, Tray, Menu, shell, nativeImage } = require('electron');
 const path = require('path');
-const Store = require('electron-store');
+const { getSettingsStore } = require('./store');
 
 /**
  * Create the tray icon. Returns null if the tray can't be created (e.g. the
@@ -41,12 +41,11 @@ function createTray(getWindow) {
       label: 'Open Last Export Folder',
       click: () => {
         showWindow();
-        // Read the settings store fresh on every click (read-only here — a
-        // long-lived second instance would serve a stale snapshot). A missing
-        // folder just focuses the window.
+        // Read-only settings access; the single-instance lock means there is
+        // no second writer to go stale against. A missing folder just focuses
+        // the window.
         try {
-          const readStore = new Store();
-          const dir = readStore.get('defaultExportDirectory');
+          const dir = getSettingsStore().get('defaultExportDirectory');
           if (typeof dir === 'string' && dir) {
             shell.openPath(dir);
           }

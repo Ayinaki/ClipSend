@@ -1,5 +1,18 @@
 window.changelogData = [
   {
+    "version": "v2.4.1: Security & Reliability",
+    "date": "December 2026",
+    "changes": [
+      "Security: The app now enforces a Content Security Policy, limits pasted clipboard images to PNG under a size cap, and restricts temp-file cleanup to files ClipSend created.",
+      "Security: Feedback submissions now go through a relay that rejects browser traffic and rate-limits repeat submissions, so one client cannot flood the channel.",
+      "Fix: Multi-segment merged exports now check the final file against the size target. If joining the segments runs over, ClipSend re-encodes once and tells you when it still cannot fit.",
+      "Fix: Merge exports whose target leaves too little bitrate for video now stop with the target size and duration that would work, instead of quietly encoding at 64 kbps.",
+      "Fix: Failed or cancelled conversions no longer leave partial files behind, and GIF exports clean up their frame dumps when an attempt fails.",
+      "Fix: Window size is no longer stored and restored for the fixed-size window. Position and maximized state still persist.",
+      "Enhancement: Faster, more reliable internals with Electron 45, esbuild 0.28 and electron-store 12, plus a new automated test pass that runs the real FFmpeg export pipeline."
+    ]
+  },
+  {
     "version": "v2.4.0: Live Estimates, Honest Audio & Tighten",
     "date": "October 2026",
     "changes": [

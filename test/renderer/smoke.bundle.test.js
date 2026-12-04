@@ -488,6 +488,57 @@ describe('built renderer bundle (smoke)', () => {
     expect(estimate.style.display).toBe('none');
   });
 
+  // The format-change handler used to hide the custom-size input on every
+  // format change, even while the Custom preset was still the selected one,
+  // so the field disappeared and the size could not be edited.
+  test('changing format keeps the custom size input while Custom is selected', () => {
+    const preset = document.getElementById('preset-select');
+    const format = document.getElementById('format-select');
+    const container = document.getElementById('custom-size-input-container');
+
+    preset.value = 'custom-size';
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(container.style.display).toBe('block');
+
+    format.value = 'webm';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(container.style.display).toBe('block');
+
+    preset.value = 'discord-free';
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(container.style.display).toBe('none');
+  });
+
+  // A merged GIF runs through the palette encoder, which has no size loop. The
+  // shared preset dropdown must not promise a cap that export will not chase,
+  // and the renderer must not send one.
+  test('merge GIF disables the size target and exports without one', async () => {
+    await loadMergeClips();
+    const format = document.getElementById('format-select');
+    format.value = 'gif';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    expect(document.getElementById('preset-select').disabled).toBe(true);
+    // The explanation is visible, not just a title on a hidden native select.
+    expect(document.getElementById('merge-estimate').style.display).toBe('flex');
+    expect(document.getElementById('merge-estimate-label').textContent).toBe('Merged GIF:');
+    expect(document.getElementById('merge-estimate-value').textContent).toBe('no size target');
+
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\merged.gif',
+      finalSizeMB: 1.2,
+      strategy: 'concat_demuxer + GIF convert'
+    });
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    const options = window.clipSend.startMerge.mock.calls.pop()[3];
+    expect(options.format).toBe('gif');
+    expect(options.targetSizeMB).toBeNull();
+  });
+
   test('merge sidebar no longer forces full height so export settings stay visible', () => {
     document.getElementById('mode-merge-btn').click();
     const mergeSidebar = document.getElementById('merge-sidebar');

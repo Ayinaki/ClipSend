@@ -1,6 +1,7 @@
 const { parentPort, workerData } = require('worker_threads');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const { toInt16Samples } = require('./pcm');
 
 const { ffmpegPath, filePath, trackIndex, numPoints } = workerData;
 
@@ -34,14 +35,13 @@ child.stdout.on('data', (chunk) => {
     leftoverBuffer = null;
   }
 
-  const sampleCount = Math.floor(data.length / 2);
   const remainder = data.length % 2;
 
   if (remainder > 0) {
     leftoverBuffer = data.subarray(data.length - remainder);
   }
 
-  const samples = new Int16Array(data.buffer, data.byteOffset, sampleCount);
+  const samples = toInt16Samples(data);
 
   for (let i = 0; i < samples.length; i++) {
     const val = Math.abs(samples[i]);

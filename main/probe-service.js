@@ -1,6 +1,7 @@
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 let ffprobePath = path.join(__dirname, '..', 'bin', 'ffprobe.exe');
 if (ffprobePath.includes('app.asar')) {
@@ -9,6 +10,34 @@ if (ffprobePath.includes('app.asar')) {
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
   ffmpegPath = ffmpegPath.replace('app.asar', 'app.asar.unpacked');
+}
+
+// ffprobe reports frame rates as rationals. 0/0 and N/A are common for broken
+// files, so every unusable value becomes 0 ("unknown").
+function parseFrameRate(value) {
+  if (typeof value !== 'string' || !value) return 0;
+  const parts = value.split('/');
+  if (parts.length === 2) {
+    const numerator = parseFloat(parts[0]);
+    const denominator = parseFloat(parts[1]);
+    if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return 0;
+    const rate = numerator / denominator;
+    return Number.isFinite(rate) && rate > 0 ? rate : 0;
+  }
+  const rate = parseFloat(value);
+  return Number.isFinite(rate) && rate > 0 ? rate : 0;
+}
+
+/**
+ * VFR heuristic: the average frame rate differs from the base rate by more
+ * than 1%. A 23.976/24 mix is 0.1% and stays CFR; a 30fps stream whose average
+ * is 24fps is VFR. Unknown values (0) never count as VFR.
+ */
+function isVariableFrameRate(avgValue, baseValue) {
+  const avg = parseFrameRate(avgValue);
+  const base = parseFrameRate(baseValue);
+  if (!avg || !base) return false;
+  return Math.abs(avg - base) / base > 0.01;
 }
 
 function runFfprobe(filePath) {
@@ -56,25 +85,13 @@ async function probeFile(filePath) {
     duration = parseFloat(videoStream.duration);
   }
 
-  // Parse frame rate and detect VFR
-  let frameRate = 0;
-  let isVFR = false;
-  if (videoStream.r_frame_rate) {
-    const parts = videoStream.r_frame_rate.split('/');
-    if (parts.length === 2) {
-      frameRate = parseInt(parts[0], 10) / parseInt(parts[1], 10);
-    } else {
-      frameRate = parseFloat(videoStream.r_frame_rate);
-    }
-    
-    // VFR detection: if average frame rate significantly differs from base frame rate
-    if (videoStream.avg_frame_rate && videoStream.avg_frame_rate !== videoStream.r_frame_rate) {
-      // 0/0 is common for some broken files, ignore that
-      if (videoStream.avg_frame_rate !== '0/0') {
-        isVFR = true;
-      }
-    }
-  }
+  // Parse frame rate and detect VFR. Both rates are rationals (`30000/1001`),
+  // and CFR files routinely report the same rate with different spellings
+  // (`30/1` vs `30/1`, or `30000/1001` vs `29.97`), so a string comparison
+  // flagged normal files as variable frame rate. Compare the numeric values
+  // with a small tolerance instead.
+  const frameRate = parseFrameRate(videoStream.r_frame_rate);
+  const isVFR = isVariableFrameRate(videoStream.avg_frame_rate, videoStream.r_frame_rate);
 
   // Video track length, which can be shorter than the container/audio
   // duration (music files with a short cover-art video). A trim that starts
@@ -139,7 +156,9 @@ async function extractThumbnail(filePath, tempDir) {
     execFile(ffmpegPath, args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (fs.existsSync(outputPath)) {
         createdThumbnails.add(outputPath);
-        resolve({ url: `file:///${outputPath.replace(/\\/g, '/')}`, tempPath: outputPath });
+        // pathToFileURL percent-encodes correctly; string concatenation would
+        // mis-handle a `#` or `%` in the (temp) name.
+        resolve({ url: pathToFileURL(outputPath).href, tempPath: outputPath });
       } else {
         const argsFallback = [
           '-y',
@@ -153,7 +172,7 @@ async function extractThumbnail(filePath, tempDir) {
         execFile(ffmpegPath, argsFallback, { maxBuffer: 10 * 1024 * 1024 }, (error2) => {
           if (fs.existsSync(outputPath)) {
             createdThumbnails.add(outputPath);
-            resolve({ url: `file:///${outputPath.replace(/\\/g, '/')}`, tempPath: outputPath });
+            resolve({ url: pathToFileURL(outputPath).href, tempPath: outputPath });
           } else {
             resolve(null);
           }
@@ -168,4 +187,11 @@ function getCreatedThumbnails() {
   return Array.from(createdThumbnails);
 }
 
-module.exports = { probeFile, extractThumbnail, getCreatedThumbnails };
+module.exports = {
+  probeFile,
+  extractThumbnail,
+  getCreatedThumbnails,
+  // Exported for unit tests (pure parsing helpers).
+  parseFrameRate,
+  isVariableFrameRate
+};
