@@ -463,6 +463,33 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(typeof result.sizeMB).toBe('number');
   });
 
+  test('a muted merge does not reserve audio bitrate and encodes with -an', async () => {
+    const runPromise = merger.postConvertMerged('C:\\merged.mp4', {
+      format: 'mp4',
+      targetSizeMB: 10,
+      totalDurationSec: 1200,
+      codec: 'h264',
+      encoder: 'libx264',
+      hasAudio: false
+    });
+
+    await flush();
+    expect(processes.length).toBe(1);
+    completeProcess(processes[0]);
+    await flush();
+    expect(processes.length).toBe(2);
+
+    const pass2Args = mockSpawn.mock.calls[1][1];
+    expect(pass2Args).toContain('-an');
+    expect(pass2Args).not.toContain('-c:a');
+    const videoBitrate = parseInt(pass2Args[pass2Args.indexOf('-b:v') + 1], 10);
+    expect(videoBitrate).toBeGreaterThan(50);
+
+    completeProcess(processes[1]);
+    await flush();
+    await expect(runPromise).resolves.toMatchObject({ path: 'C:\\merged.mp4' });
+  });
+
   test('a size target without a duration is refused instead of encoding at CRF', async () => {
     await expect(merger.postConvertMerged('C:\\merged.mp4', {
       format: 'mp4',

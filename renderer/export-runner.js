@@ -164,11 +164,14 @@ export function buildMergeDestination({ mediaInfo, plan } = {}) {
 }
 
 /** Options for the merge: segments are already final, so never reconvert. */
-export function buildMergeOptions({ outputFormat, codec, targetSizeMB, totalDurationSec } = {}) {
+export function buildMergeOptions({ outputFormat, codec, targetSizeMB, totalDurationSec, hasAudio } = {}) {
   return {
     skipConvert: true,
     format: outputFormat,
     codec,
+    // Segments are already encoded; whether any of them carry audio decides
+    // whether a final size re-encode reserves audio bitrate.
+    hasAudio: hasAudio !== false,
     // Carried through so main can verify the joined file against the cap the
     // segments were planned for. The duration travels with it because a
     // target-size re-encode needs a duration to derive a bitrate.
@@ -222,6 +225,30 @@ export function describeMergeStrategy(strategy) {
   if (rest.startsWith('(')) return `${label} ${rest}`;
   if (rest.startsWith('+')) return `${label} (${rest.slice(1).trim()})`;
   return `${label} ${rest}`;
+}
+
+/**
+ * Trim window to plan for the preview estimate.
+ *
+ * Merged video plans the whole selection. Separate multi-segment exports
+ * (video separate, plus GIF/MP3, which are always separate) write one file per
+ * segment, so planning the full span overstates the duration and can fail a
+ * GIF on its frame-dump limit even though each real segment fits. The longest
+ * segment is the honest single-file estimate and the best worst case.
+ */
+export function trimPlanWindow({ segments = [], selectedMode, outputFormat, trimIn, trimOut, totalDuration } = {}) {
+  const isMultiTrim = segments.length > 1;
+  if (!isMultiTrim) return { trimIn, trimOut };
+
+  const { exportMode } = resolveExportMode({ outputFormat, isMultiTrim, selectedMode });
+  if (exportMode === 'merged') return { trimIn: 0, trimOut: totalDuration };
+
+  const longest = segments.reduce((best, segment) => {
+    const duration = segment.out - segment.in;
+    const bestDuration = best.out - best.in;
+    return duration > bestDuration ? segment : best;
+  });
+  return { trimIn: longest.in, trimOut: longest.out };
 }
 
 /** Modal note for a separate multi-segment export. */

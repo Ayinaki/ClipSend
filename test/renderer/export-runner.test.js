@@ -7,6 +7,7 @@ const {
   buildMergeDestination,
   buildMergeOptions,
   describeMergeStrategy,
+  trimPlanWindow,
   summarizeResults,
   separateExportNote
 } = require('../../renderer/export-runner.js');
@@ -261,9 +262,9 @@ describe('buildMergeDestination', () => {
 });
 
 describe('buildMergeOptions', () => {
-  test('always skips conversion, carries the cap and the joined duration', () => {
-    expect(buildMergeOptions({ outputFormat: 'webm', codec: 'vp9', targetSizeMB: 20, totalDurationSec: 12.5 }))
-      .toEqual({ skipConvert: true, format: 'webm', codec: 'vp9', targetSizeMB: 20, totalDurationSec: 12.5 });
+  test('always skips conversion, carries the cap, duration and audio flag', () => {
+    expect(buildMergeOptions({ outputFormat: 'webm', codec: 'vp9', targetSizeMB: 20, totalDurationSec: 12.5, hasAudio: false }))
+      .toEqual({ skipConvert: true, format: 'webm', codec: 'vp9', hasAudio: false, targetSizeMB: 20, totalDurationSec: 12.5 });
   });
 
   test('normalizes a missing target and duration to null', () => {
@@ -289,6 +290,42 @@ describe('describeMergeStrategy', () => {
     expect(describeMergeStrategy('some_future_merge')).toBe('some_future_merge');
     expect(describeMergeStrategy('')).toBeNull();
     expect(describeMergeStrategy(null)).toBeNull();
+  });
+});
+
+describe('trimPlanWindow', () => {
+  const segments = [
+    { in: 2, out: 5 },
+    { in: 10, out: 22 },
+    { in: 30, out: 33 }
+  ];
+
+  test('uses the full selection for a merged multi-segment export', () => {
+    expect(trimPlanWindow({
+      segments, selectedMode: 'merged', outputFormat: 'mp4',
+      trimIn: 2, trimOut: 33, totalDuration: 18
+    })).toEqual({ trimIn: 0, trimOut: 18 });
+  });
+
+  test('uses the longest segment for separate output, including GIF and MP3', () => {
+    expect(trimPlanWindow({
+      segments, selectedMode: 'separate', outputFormat: 'mp4',
+      trimIn: 2, trimOut: 33, totalDuration: 18
+    })).toEqual({ trimIn: 10, trimOut: 22 });
+
+    for (const outputFormat of ['gif', 'mp3']) {
+      expect(trimPlanWindow({
+        segments, selectedMode: 'merged', outputFormat,
+        trimIn: 2, trimOut: 33, totalDuration: 18
+      })).toEqual({ trimIn: 10, trimOut: 22 });
+    }
+  });
+
+  test('leaves a single segment unchanged', () => {
+    expect(trimPlanWindow({
+      segments: [{ in: 4, out: 9 }], selectedMode: 'merged', outputFormat: 'mp4',
+      trimIn: 4, trimOut: 9, totalDuration: 5
+    })).toEqual({ trimIn: 4, trimOut: 9 });
   });
 });
 

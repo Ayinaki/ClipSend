@@ -21,9 +21,10 @@ const {
  * Explain a merge conversion whose target cannot clear the video floor, using
  * the same act-on-these numbers as the trim planner's refusal.
  */
-function mergeSizeLimitRefusalMessage(targetSizeMB, durationSec, totalBitrateKbps) {
-  const minimumMB = minimumTargetSizeMB(durationSec, 192);
-  const maximumSec = maximumClipDurationSec(targetSizeMB, 192);
+function mergeSizeLimitRefusalMessage(targetSizeMB, durationSec, totalBitrateKbps, hasAudio = true) {
+  const audioKbps = hasAudio ? 192 : 0;
+  const minimumMB = minimumTargetSizeMB(durationSec, audioKbps);
+  const maximumSec = maximumClipDurationSec(targetSizeMB, audioKbps);
   let message =
     `A ${formatClipDuration(durationSec)} merge does not fit in ${targetSizeMB} MB: the size budget ` +
     `is only ${Math.round(totalBitrateKbps)} kbps, below the minimum of ` +
@@ -744,7 +745,7 @@ class Merger {
    * than the default MP4 + native + no-size-cap output. Returns the final path
    * and size; the intermediate MP4 is removed.
    */
-  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, onProgress } = {}) {
+  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, onProgress } = {}) {
     const isAv1 = codec === 'av1';
     const isVp9 = codec === 'vp9';
     // The container follows the format picker: mp4/webm for video (WebM+H.264
@@ -831,7 +832,7 @@ class Merger {
       // branch hardcoded libx264, silently dropping hardware acceleration.
       const enc = encoder || (isAv1 ? 'libaom-av1' : isVp9 ? 'libvpx-vp9' : 'libx264');
       let videoBitrateKbps = null;
-      let audioBitrateKbps = 192;
+      let audioBitrateKbps = hasAudio ? 192 : 0;
       // A target without a duration silently fell through to a CRF encode,
       // producing a file that ignored the cap. Refuse instead of guessing.
       if (targetSizeMB && !(totalDurationSec > 0)) {
@@ -854,16 +855,20 @@ class Merger {
         // Below the planner's absolute video floor the output would be
         // unwatchable, so refuse with the same numbers the trim planner gives
         // instead of silently encoding a 64 kbps file that busts the cap.
-        const budget = planSizeLimitBudget(targetSizeMB, totalDurationSec, 192);
+        // A muted merge has no audio stream to reserve space for; passing zero
+        // keeps the whole budget available to video and avoids refusing a
+        // target that actually fits.
+        const budget = planSizeLimitBudget(targetSizeMB, totalDurationSec, hasAudio ? 192 : 0);
         if (budget.videoBitrateKbps < ABSOLUTE_MIN_VIDEO_BITRATE_KBPS) {
           throw new Error(mergeSizeLimitRefusalMessage(
             targetSizeMB,
             totalDurationSec,
-            budget.totalBitrateKbps
+            budget.totalBitrateKbps,
+            hasAudio
           ));
         }
         videoBitrateKbps = Math.round(budget.videoBitrateKbps);
-        audioBitrateKbps = Math.max(32, Math.round(budget.audioBitrateKbps));
+        audioBitrateKbps = hasAudio ? Math.max(32, Math.round(budget.audioBitrateKbps)) : 0;
       }
 
       if (videoBitrateKbps) {
@@ -897,11 +902,13 @@ class Merger {
             pass2Args.push(
               ...buildVideoCodecArgs({ encoder: enc, videoBitrateKbps, maxQuality: false, pass: 2 }),
               '-pix_fmt', 'yuv420p',
-              '-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`
+              ...(hasAudio
+                ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
+                : ['-an'])
             );
             // Native opus (WebM audio) is marked experimental; -strict -2 is
             // required or the encoder refuses to open.
-            if (ext === 'webm') pass2Args.push('-strict', '-2');
+            if (hasAudio && ext === 'webm') pass2Args.push('-strict', '-2');
             if (ext === 'mp4') pass2Args.push('-movflags', '+faststart');
             pass2Args.push('-passlogfile', passLogName, convertPath);
             await this._runProcess(pass2Args, totalDurationSec, onProgress, dir);
@@ -914,11 +921,13 @@ class Merger {
           args.push(...buildVideoCodecArgs({ encoder: enc, videoBitrateKbps, maxQuality: false, pass: 0 }));
           args.push(
             '-pix_fmt', 'yuv420p',
-            '-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`
+            ...(hasAudio
+              ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
+              : ['-an'])
           );
           // Native opus (WebM audio) is marked experimental; -strict -2 is
           // required or the encoder refuses to open.
-          if (ext === 'webm') args.push('-strict', '-2');
+          if (hasAudio && ext === 'webm') args.push('-strict', '-2');
           // MP4 (H.264/AV1) benefits from faststart for fast playback.
           if (ext === 'mp4') args.push('-movflags', '+faststart');
           args.push(convertPath);
@@ -934,11 +943,13 @@ class Merger {
         }));
         args.push(
           '-pix_fmt', 'yuv420p',
-          '-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`
+          ...(hasAudio
+            ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
+            : ['-an'])
         );
         // Native opus (WebM audio) is marked experimental; -strict -2 is
         // required or the encoder refuses to open.
-        if (ext === 'webm') args.push('-strict', '-2');
+        if (hasAudio && ext === 'webm') args.push('-strict', '-2');
         // MP4 (H.264/AV1) benefits from faststart for fast playback.
         if (ext === 'mp4') args.push('-movflags', '+faststart');
         args.push(convertPath);

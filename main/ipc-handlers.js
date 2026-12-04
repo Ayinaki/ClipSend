@@ -658,7 +658,10 @@ async function registerIpcHandlers() {
     // is preserved unless one of these asks for a post-conversion. AV1 still
     // forces a post-conversion, but the container always follows the format
     // picker — AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
-    const plan = planMergePostConvert({ ...options, codec: videoCodec });
+    const mergeHasAudio = options.hasAudio !== undefined
+      ? options.hasAudio !== false
+      : (options.skipConvert ? true : options.muted !== true);
+    const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
     const {
       postFormat,
       postCodec,

@@ -48,6 +48,9 @@ function planMergePostConvert(options = {}) {
   const postResolution = options.resolution && options.resolution !== 'native' ? options.resolution : null;
   const numericTarget = Number(options.targetSizeMB);
   const postTargetSizeMB = Number.isFinite(numericTarget) && numericTarget > 0 ? numericTarget : null;
+  // A muted merge has no audio stream; the size budget must not reserve room
+  // for one. Defaults to true for callers that do not know.
+  const hasAudio = options.hasAudio !== false;
 
   // GIF/MP3 conversions are not bitrate-driven, so they never retry.
   const sizeRetryable = !!postTargetSizeMB && (postFormat === 'mp4' || postFormat === 'webm');
@@ -70,6 +73,7 @@ function planMergePostConvert(options = {}) {
     wantsAv1,
     postResolution,
     postTargetSizeMB,
+    hasAudio,
     sizeRetryable,
     isWebmRetry,
     needsPostConvert
@@ -135,6 +139,7 @@ function createMergeConverter({
           totalDurationSec,
           codec: plan.postCodec,
           encoder,
+          hasAudio: plan.hasAudio,
           finalPath: attemptFinal,
           onProgress: onProgress
             ? (pct) => onProgress(Math.round(pct), `Converting to ${convertLabel}...`)
@@ -275,6 +280,7 @@ function createMergeConverter({
       totalDurationSec,
       codec: plan.postCodec,
       encoder: shrinkEncoder,
+      hasAudio: plan.hasAudio,
       finalPath: result.filePath,
       onProgress: onProgress
         ? (pct) => onProgress(Math.round(pct), `Re-encoding to fit ${plan.postTargetSizeMB} MB...`)

@@ -17,6 +17,7 @@ import {
   buildMergeOptions,
   summarizeResults,
   describeMergeStrategy,
+  trimPlanWindow,
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
@@ -712,16 +713,19 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const exportModeSelect = document.getElementById('export-mode-select');
-    const exportMode = exportModeSelect ? exportModeSelect.value : 'separate';
     const segments = timeline.getSegments();
 
-    let calcTrimIn = timeline.getTrimIn();
-    let calcTrimOut = timeline.getTrimOut();
-
-    if (segments.length > 1 && exportMode === 'merged') {
-      calcTrimIn = 0;
-      calcTrimOut = timeline.getTrimDuration();
-    }
+    // Plan the same window the export will write. GIF and MP3 are always
+    // separate, and separate multi-segment exports write one file per segment,
+    // so planning their full span can fail a limit that each segment fits.
+    const { trimIn: calcTrimIn, trimOut: calcTrimOut } = trimPlanWindow({
+      segments,
+      selectedMode: exportModeSelect ? exportModeSelect.value : 'separate',
+      outputFormat: selectedFormat,
+      trimIn: timeline.getTrimIn(),
+      trimOut: timeline.getTrimOut(),
+      totalDuration: timeline.getTrimDuration()
+    });
 
     return { settings, isMp3, calcTrimIn, calcTrimOut };
   }
@@ -984,7 +988,8 @@ document.addEventListener('DOMContentLoaded', () => {
             outputFormat: segPlan.outputFormat,
             codec: segPlan.codec,
             targetSizeMB: basePlan.targetSizeMB,
-            totalDurationSec: totalSegmentDurationSec
+            totalDurationSec: totalSegmentDurationSec,
+            hasAudio: Number(segPlan.audioBitrateKbps) > 0
           }));
         } finally {
           // A rejected IPC call must not leave the cancel button routed at a
