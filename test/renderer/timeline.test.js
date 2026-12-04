@@ -37,6 +37,45 @@ function setup() {
   return { timeline, onZoomChange };
 }
 
+describe('Timeline waveform timing', () => {
+  beforeAll(() => {
+    window.HTMLCanvasElement.prototype.getContext = () => makeFakeCtx();
+  });
+
+  test('does not show a timed waveform until a duration is known', () => {
+    const { timeline } = setup();
+    timeline.setDuration(0);
+    timeline.setWaveformData(new Float32Array(100).fill(0.5), {
+      startSec: 0,
+      durationSec: 5
+    });
+    expect(timeline.waveformPeaks).toBeNull();
+
+    timeline.setDuration(10);
+    expect(timeline.waveformPeaks[49]).toBe(0.5);
+    expect(timeline.waveformPeaks[50]).toBe(0);
+  });
+
+  test('re-places a late waveform when the timeline duration changes', () => {
+    const { timeline } = setup();
+    timeline.setDuration(10);
+    timeline.setWaveformData(new Float32Array(100).fill(0.5), {
+      startSec: 2,
+      durationSec: 5
+    });
+    expect(timeline.waveformPeaks[19]).toBe(0);
+    expect(timeline.waveformPeaks[20]).toBe(0.5);
+    expect(timeline.waveformPeaks[69]).toBe(0.5);
+    expect(timeline.waveformPeaks[70]).toBe(0);
+
+    timeline.setDuration(20);
+    expect(timeline.waveformPeaks[9]).toBe(0);
+    expect(timeline.waveformPeaks[10]).toBe(0.5);
+    expect(timeline.waveformPeaks[34]).toBe(0.5);
+    expect(timeline.waveformPeaks[35]).toBe(0);
+  });
+});
+
 describe('Timeline zoom', () => {
   beforeAll(() => {
     // jsdom has no rAF by default; Timeline's resize path schedules redraws.

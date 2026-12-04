@@ -29,7 +29,43 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Resolve FFmpeg build cache key
+        id: ffmpeg-cache
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Tie the bin cache to the exact slim-FFmpeg run and attempt. The
+          # artifact follows the workflow, not just scripts/build-ffmpeg.sh: a
+          # rerun can replace the binary while the script hash stays put.
+          $key = "fallback-$env:GITHUB_RUN_ID"
+          try {
+            $runs = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/workflows/build-ffmpeg.yml/runs?status=success&per_page=1" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+            $run = $runs.workflow_runs | Select-Object -First 1
+            if ($run) { $key = "$($run.id)-$($run.run_attempt)" }
+          } catch {
+            Write-Host "Could not resolve the slim FFmpeg run; using a per-run cache key: $_"
+          }
+          "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Cache FFmpeg and Gifski binaries
+        id: cache-bin
+        uses: actions/cache@v4
+        with:
+          path: bin
+          # Bump the gifski suffix when the workflow's pinned version changes.
+          key: windows-bin-${{ steps.ffmpeg-cache.outputs.key }}-gifski-1.32.0
+
+      - name: Verify cached binaries
+        if: steps.cache-bin.outputs.cache-hit == 'true'
+        shell: powershell
+        run: |
+          foreach ($name in @('ffmpeg.exe', 'ffprobe.exe', 'gifski.exe')) {
+            if (!(Test-Path "bin/$name")) { throw "Cached bin/$name is missing." }
+          }
+
       - name: Fetch FFmpeg, FFprobe & Gifski Binaries
+        if: steps.cache-bin.outputs.cache-hit != 'true'
         shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

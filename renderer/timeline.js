@@ -15,6 +15,8 @@
  *   The trimmed region is visually highlighted; areas outside are dimmed.
  */
 
+import { alignWaveformToClip } from './utils/waveform.js';
+
 // --- Layout constants (px) ---
 const HANDLE_HEIGHT = 14;
 const TRACK_HEIGHT = 28;
@@ -114,8 +116,12 @@ export class Timeline {
     this._dragging = null;  // null | 'playhead' | { type: 'in'/'out', id } 
     this._animFrame = null;
 
-    // Waveform state
+    // Waveform state. Keep the raw track peaks and timing so a duration that
+    // arrives after the waveform can re-place the bars instead of leaving them
+    // aligned to a stale container duration.
     this.waveformPeaks = null;
+    this._waveformSource = null;
+    this._waveformTiming = null;
     this.showWaveform = true;
 
     // Overlay state
@@ -193,6 +199,7 @@ export class Timeline {
   /** Call once when media duration is known. */
   setDuration(duration) {
     this.duration = duration;
+    this._applyWaveform();
     this.segments = [{
       id: this.nextSegmentId++,
       in: 0,
@@ -322,9 +329,29 @@ export class Timeline {
     return this.segments.reduce((total, s) => total + (s.out - s.in), 0);
   }
 
-  setWaveformData(peaks) {
-    this.waveformPeaks = peaks;
+  setWaveformData(peaks, timing = null) {
+    this._waveformSource = peaks;
+    this._waveformTiming = timing;
+    this._applyWaveform();
     this._draw();
+  }
+
+  /** Place the raw audio peaks on the timeline's current duration. */
+  _applyWaveform() {
+    if (!this._waveformSource) {
+      this.waveformPeaks = null;
+      return;
+    }
+    if (!this._waveformTiming || !(this.duration > 0)) {
+      this.waveformPeaks = this._waveformTiming ? null : this._waveformSource;
+      return;
+    }
+    this.waveformPeaks = alignWaveformToClip(
+      this._waveformSource,
+      this.duration,
+      this._waveformTiming.startSec,
+      this._waveformTiming.durationSec
+    );
   }
 
   setShowWaveform(show) {

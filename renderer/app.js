@@ -305,23 +305,44 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const waveformLoadingOverlay = document.getElementById('waveform-loading-overlay');
+  let waveformRequestToken = 0;
 
   async function loadWaveform(filePath, audioIndex) {
     if (!timeline) return;
+    const token = ++waveformRequestToken;
     const showWaveformSetting = document.getElementById('setting-show-waveform');
     if (showWaveformSetting && !showWaveformSetting.checked) {
       timeline.setWaveformData(null);
+      if (waveformLoadingOverlay) waveformLoadingOverlay.style.display = 'none';
       return;
     }
+
+    const info = currentMediaInfo;
+    const track = info && Array.isArray(info.audioTracks)
+      ? info.audioTracks.find(t => t.audioOrdinal === audioIndex)
+      : null;
+
     if (waveformLoadingOverlay) waveformLoadingOverlay.style.display = 'flex';
     try {
       const data = await window.clipSend.getWaveformData(filePath, audioIndex);
-      timeline.setWaveformData(data);
+      // A slower earlier request must not paint over the clip or track the
+      // user has since selected.
+      if (token !== waveformRequestToken) return;
+      // The timeline owns the final duration (the video element can disagree
+      // with the container), so hand it the raw peaks and the timing instead
+      // of aligning against a duration that may change a moment later.
+      timeline.setWaveformData(data, track ? {
+        startSec: Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0,
+        durationSec: track.durationSec
+      } : null);
     } catch (err) {
+      if (token !== waveformRequestToken) return;
       console.error('Waveform load error:', err);
       timeline.setWaveformData(null);
     } finally {
-      if (waveformLoadingOverlay) waveformLoadingOverlay.style.display = 'none';
+      if (token === waveformRequestToken && waveformLoadingOverlay) {
+        waveformLoadingOverlay.style.display = 'none';
+      }
     }
   }
 
@@ -520,7 +541,10 @@ document.addEventListener('DOMContentLoaded', () => {
       format: formatSelect ? formatSelect.value : 'mp4',
       mergeMode: currentMergeMode,
       audioIndex: exportState.selectedAudioTrackIndex,
-      audioStartSec: track ? track.startSec : undefined,
+      // A track with no start time still starts at zero. Sending that default
+      // lets the main process distinguish it from "no audio track" and refuse
+      // a missing duration instead of stretching the waveform over the clip.
+      audioStartSec: track ? (Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0) : undefined,
       audioDurationSec: track ? track.durationSec : undefined,
       trimIn: timeline ? timeline.getTrimIn() : 0,
       trimOut: timeline ? timeline.getTrimOut() : 0
