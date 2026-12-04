@@ -254,11 +254,11 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
  * Place an audio-only waveform on the clip timeline.
  *
  * extractWaveform decodes just the selected audio stream, so its first peak is
- * the first audio sample, not the first video frame. A track that starts late
- * or ends early would otherwise be stretched across the whole container and a
- * silent bucket could overlap real audio. Outside the audio span we fill with
- * 1 (audible) so Remove Dead Air preserves video that has no matching audio
- * instead of cutting it away.
+ * the first audio sample, not the first video frame. A track that starts late,
+ * starts before the video (negative start_time), or ends early would otherwise
+ * be stretched across the whole container and a silent bucket could overlap
+ * real audio. Outside the audio span we fill with 1 (audible) so Remove Dead
+ * Air preserves video that has no matching audio instead of cutting it away.
  *
  * @param {ArrayLike<number>} peaks
  * @param {number} clipDurationSec
@@ -269,7 +269,9 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
 function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurationSec = clipDurationSec) {
   if (!peaks || !peaks.length || !(clipDurationSec > 0)) return peaks;
 
-  const start = Math.min(clipDurationSec, Math.max(0, numberOr(audioStartSec, 0)));
+  // Keep a negative start_time: the stream begins before the video, so the
+  // first video frame maps partway into the decoded peaks, not to peaks[0].
+  const start = Math.min(clipDurationSec, numberOr(audioStartSec, 0));
   const declaredDuration = Math.max(0, numberOr(audioDurationSec, clipDurationSec - start));
   const end = Math.min(clipDurationSec, start + declaredDuration);
 
@@ -277,7 +279,7 @@ function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurati
   // A track longer than the clip is not full coverage: the source still has
   // more samples than fit in the clip, and using the clipped end would squeeze
   // them into the visible span.
-  if (start <= 0.001 && Math.abs(declaredDuration - clipDurationSec) <= 0.001) return peaks;
+  if (Math.abs(start) <= 0.001 && Math.abs(declaredDuration - clipDurationSec) <= 0.001) return peaks;
 
   const points = Math.max(1, Math.ceil(clipDurationSec * DEAD_AIR_POINTS_PER_SEC));
   const aligned = new Float32Array(points);

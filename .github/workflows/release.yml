@@ -34,29 +34,6 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify FFmpeg can decode AV1 (libdav1d present)
-        shell: powershell
-        run: |
-          # The release fetches the *latest successful* slim-ffmpeg artifact, which
-          # may predate the dav1d fix. Without libdav1d (the only software AV1
-          # decode path - the native 'av1' decoder is HW-only), AV1 clips silently
-          # fail everywhere: merge thumbnails, trims, and re-encodes. Fail the
-          # release here instead of shipping a stale pre-dav1d binary.
-          $decoders = & .\bin\ffmpeg.exe -hide_banner -decoders 2>&1 | Out-String
-          if ($decoders -notmatch 'libdav1d') {
-            throw "Fetched bin\ffmpeg.exe has no libdav1d decoder - AV1 clips would silently fail (merge thumbnails, trims, re-encodes). Re-run the 'Build Minimal FFmpeg' workflow so the release picks up a dav1d-capable artifact."
-          }
-          Write-Host "OK: bin\ffmpeg.exe has libdav1d (software AV1 decode)"
-
-          # Parity with build.yml: the export audio gain needs the volume filter,
-          # and a release built on a stale slim artifact would fail every export
-          # with a reduced volume. Fail here rather than shipping it.
-          $filters = & .\bin\ffmpeg.exe -hide_banner -filters 2>&1 | Out-String
-          if ($filters -notmatch '\svolume\s') {
-            throw "Fetched bin\ffmpeg.exe has no volume filter - exports with a reduced volume would fail. Re-run the 'Build Minimal FFmpeg' workflow so the release picks up a volume-capable artifact."
-          }
-          Write-Host "OK: bin\ffmpeg.exe has the volume filter (export audio gain)"
-
       - name: Run Unit Tests
         run: npm test
 

@@ -138,6 +138,31 @@ runs:
           Remove-Item -Recurse -Force "gifski_dl.zip", "gifski_temp" -ErrorAction SilentlyContinue
         }
 
+    - name: Verify FFmpeg can decode AV1
+      shell: powershell
+      run: |
+        # The slim artifact may predate the dav1d fix. Without libdav1d (the
+        # only software AV1 decode path; the native decoder is HW-only), AV1
+        # clips fail in merge thumbnails, trims, and re-encodes. Fail before the
+        # cache save so a bad artifact is not reused.
+        $decoders = & .\bin\ffmpeg.exe -hide_banner -decoders 2>&1 | Out-String
+        if ($decoders -notmatch 'libdav1d') {
+          throw "Fetched bin\ffmpeg.exe has no libdav1d decoder - AV1 clips would silently fail. Re-run the 'Build Minimal FFmpeg' workflow so the build picks up a dav1d-capable artifact."
+        }
+        Write-Host "OK: bin\ffmpeg.exe has libdav1d (software AV1 decode)"
+
+    - name: Verify FFmpeg has the volume filter
+      shell: powershell
+      run: |
+        # Exports with a reduced transport volume need the built-in volume
+        # filter. Fail before the cache save rather than caching a build that
+        # cannot honor the setting.
+        $filters = & .\bin\ffmpeg.exe -hide_banner -filters 2>&1 | Out-String
+        if ($filters -notmatch '\svolume\s') {
+          throw "Fetched bin\ffmpeg.exe has no volume filter - exports with a reduced volume would fail. Re-run the 'Build Minimal FFmpeg' workflow so the build picks up a volume-capable artifact."
+        }
+        Write-Host "OK: bin\ffmpeg.exe has the volume filter (export audio gain)"
+
     - name: Save slim binaries
       if: steps.restore.outputs.cache-hit != 'true' && steps.resolve.outputs.artifact-id != ''
       uses: actions/cache/save@v4

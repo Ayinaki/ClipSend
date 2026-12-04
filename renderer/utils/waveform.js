@@ -2,10 +2,11 @@
  * Put an audio-only waveform on the clip timeline for display.
  *
  * The decoder produces peaks for the selected audio stream only. A track that
- * starts late or ends early is not laid out from the first video frame, so
- * drawing those peaks across the whole clip shows sound where there is none.
- * Keep the peaks on the audio track's real span and leave the rest blank; the
- * analyzer already cuts against this same timing.
+ * starts late, starts before the video (negative start_time), or ends early is
+ * not laid out from the first video frame, so drawing those peaks across the
+ * whole clip shows sound where there is none. Keep the peaks on the audio
+ * track's real span and leave the rest blank; the analyzer already cuts
+ * against this same timing.
  *
  * @param {ArrayLike<number>} peaks normalized amplitudes from the audio track
  * @param {number} clipDurationSec full clip duration
@@ -25,8 +26,10 @@ export function alignWaveformToClip(peaks, clipDurationSec, audioStartSec, audio
   const duration = Number(audioDurationSec);
   if (!Number.isFinite(duration) || duration <= 0) return new Float32Array(0);
 
-  const start = Math.min(clipDurationSec, Math.max(0, Number(audioStartSec) || 0));
-  if (start <= 0.001 && Math.abs(duration - clipDurationSec) <= 0.001) return peaks;
+  // Keep a negative start_time: the stream begins before the video, so the
+  // first video frame maps partway into the decoded peaks, not to peaks[0].
+  const start = Math.min(clipDurationSec, Number(audioStartSec) || 0);
+  if (Math.abs(start) <= 0.001 && Math.abs(duration - clipDurationSec) <= 0.001) return peaks;
 
   const end = Math.min(clipDurationSec, start + duration);
   const aligned = new Float32Array(peaks.length);

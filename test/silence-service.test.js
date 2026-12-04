@@ -307,6 +307,20 @@ describe('dead air detection', () => {
     expect(aligned[160]).toBe(1);
   });
 
+  test('aligns a track that starts before the video', () => {
+    const peaks = new Float32Array(100);
+    for (let i = 0; i < peaks.length; i++) peaks[i] = i / 100;
+    const aligned = alignPeaksToClip(peaks, 10, -2, 10);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    // At t=0 the stream is already two seconds in, so the first visible bucket
+    // comes from peaks[20], not peaks[0].
+    expect(aligned[0]).toBeCloseTo(0.2, 5);
+    expect(aligned[159]).toBeCloseTo(0.99, 5);
+    // The track ends at t=8; the last two seconds keep the audible fill so
+    // Remove Dead Air does not cut video with no matching audio.
+    expect(aligned[160]).toBe(1);
+  });
+
   test('detects a gap that falls between bucket boundaries', () => {
     // 15 full silent buckets represent a 0.8s pause whose edges sit inside
     // the adjacent audible buckets. Without one bucket of tolerance it would

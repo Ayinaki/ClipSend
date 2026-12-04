@@ -21,6 +21,18 @@ describe('alignWaveformToClip', () => {
     expect(aligned[70]).toBe(0);
   });
 
+  test('places a track that starts before the video partway into its peaks', () => {
+    const peaks = new Float32Array(100);
+    for (let i = 0; i < peaks.length; i++) peaks[i] = i / 100;
+    const aligned = alignWaveformToClip(peaks, 10, -2, 10);
+    expect(aligned.length).toBe(100);
+    // At t=0 the stream is already two seconds in, so the first visible bucket
+    // comes from peaks[20], not peaks[0].
+    expect(aligned[0]).toBeCloseTo(0.2, 5);
+    expect(aligned[79]).toBeCloseTo(0.99, 5);
+    expect(aligned[80]).toBe(0);
+  });
+
   test('leaves video after a short track blank instead of stretching sound into it', () => {
     const peaks = new Float32Array(100).fill(0.5);
     const aligned = alignWaveformToClip(peaks, 10, 0, 5);
