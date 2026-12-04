@@ -148,12 +148,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // lookups, and an audio scan can complete inside that window.
   let exportStarting = false;
 
-  /** True while an export is using the current edit. */
+  /**
+   * True while a trim export is using the current edit. Merge exports are not
+   * included: their edits stay undoable, and the merge pipeline captures the
+   * clip list it needs before starting.
+   */
   function exportInProgress() {
-    return exportStarting || !!(exportProgressState && exportProgressState.isActive) || mergeExportActive;
+    return exportStarting || !!(exportProgressState && exportProgressState.isActive);
   }
 
-  /** Push a snapshot captured before an edit, unless an export is active. */
+  /** Push a snapshot captured before an edit, unless a trim export is active. */
   function pushUndoSnapshot(snapshot) {
     if (exportInProgress()) return;
     activeUndo().push(snapshot);

@@ -394,6 +394,56 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.detectDeadAir).toHaveBeenCalled();
   });
 
+  test('a dead-air result that lands after export startup is discarded', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: 20,
+        videoBitrateKbps: 1000, audioBitrateKbps: 128,
+        clipDuration: 10, estimatedSizeMB: 1
+      }
+    }));
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    expect(document.getElementById('export-estimate-bar').style.display).not.toBe('none');
+
+    let resolveDetection;
+    window.clipSend.detectDeadAir.mockReturnValue(new Promise((resolve) => {
+      resolveDetection = resolve;
+    }));
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    let resolveExport;
+    window.clipSend.startExport = jest.fn(() => new Promise((resolve) => {
+      resolveExport = resolve;
+    }));
+    document.getElementById('export-btn').click();
+    await flushAsync();
+    expect(window.clipSend.startExport).toHaveBeenCalled();
+
+    resolveDetection({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 10 }],
+        removedSec: 5,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    await flushAsync();
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    expect(document.querySelector('.toast').textContent).toContain('export started while scanning');
+
+    resolveExport({ success: true, filePath: 'out.mp4', finalSizeMB: '1.0' });
+    await flushAsync();
+  });
+
   test('Remove Dead Air applies audible spans as multi-trim segments', async () => {
     await loadTrimForDeadAir();
     window.clipSend.detectDeadAir.mockResolvedValue({
@@ -863,6 +913,33 @@ describe('built renderer bundle (smoke)', () => {
     });
     return strip;
   }
+
+  test('removing a merge clip during a merge export stays undoable', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    let resolveMerge;
+    window.clipSend.startMerge = jest.fn(() => new Promise((resolve) => {
+      resolveMerge = resolve;
+    }));
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+    expect(window.clipSend.startMerge).toHaveBeenCalled();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(2);
+
+    document.querySelector('.merge-clip-remove').click();
+    await flushAsync();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(1);
+
+    document.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true
+    }));
+    await flushAsync();
+    expect(document.querySelectorAll('.merge-clip-remove').length).toBe(2);
+
+    resolveMerge({ success: false, error: 'stop' });
+    await flushAsync();
+  });
 
   test('merge blocks: a plain click seeks to the exact position clicked', async () => {
     await loadMergeClips();
