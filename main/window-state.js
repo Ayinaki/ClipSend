@@ -2,8 +2,9 @@
  * Window bounds persistence.
  *
  * Remembers the window's position and maximized state across restarts via
- * electron-store. The window is a fixed 1500x800, so size is never restored
- * (an older save may still contain one; it is ignored). A position is dropped
+ * electron-store. The layout is a fixed 1500x800 design, but the actual window
+ * is scaled to fit the current display, so size is never restored (an older
+ * save may still contain one; it is ignored). A position is dropped
  * (recentered by the OS) when it falls outside every connected display, so an
  * unplugged monitor never strands the window off-screen.
  *
@@ -57,9 +58,11 @@ function createWindowStateManager(store, screen, defaultSize = { width: 1500, he
     if (!saved || typeof saved !== 'object') return null;
 
     const { x, y, isMaximized } = saved;
-    // Size is always the fixed window size. Older saves can still carry
-    // width/height; restoring them into a non-resizable window only made the
-    // stored state disagree with what the user saw.
+    // Use the design size for the off-screen visibility check. The real window
+    // may be smaller because it is scaled to the display, but a design-sized
+    // rect is the conservative test: an unplugged monitor still gets dropped.
+    // Older saves can carry width/height; keeping them would restore a size the
+    // fixed-layout window no longer uses.
     const bounds = { x, y, width: defaultSize.width, height: defaultSize.height };
     const screenRef = getScreen();
     if (Number.isFinite(x) && Number.isFinite(y) && screenRef && typeof screenRef.getAllDisplays === 'function') {
@@ -81,8 +84,9 @@ function createWindowStateManager(store, screen, defaultSize = { width: 1500, he
 
   function save(bounds, isMaximized) {
     try {
-      // Position + maximized only. Persisting width/height for a non-resizable
-      // window only invited stale sizes to disagree with the real fixed size.
+      // Position + maximized only. The window size is derived from the display
+      // fit at launch; persisting it would go stale when the user changes
+      // monitors or Windows display scaling.
       const state = { isMaximized: Boolean(isMaximized) };
       if (Number.isFinite(bounds.x)) state.x = bounds.x;
       if (Number.isFinite(bounds.y)) state.y = bounds.y;
