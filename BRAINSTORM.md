@@ -430,13 +430,13 @@ The remaining weak spots worth attacking:
 - **Where:** `test/pipeline.integration.test.js` or a new integration suite; skip loudly when bundled binaries are absent, matching the existing policy.
 - **Why:** The unit tests mock the waveform and probe. This is the exact class of bug that reached review, and only a real fixture proves the plumbing end to end.
 
-### 9. Waveform display alignment (S, Med, started here)
+### 9. Waveform display alignment (S, Med, implemented)
 - **What:** Draw the selected track at its real start and duration instead of stretching it across the clip.
 - **Where:** `renderer/utils/waveform.js`, `renderer/app.js` `loadWaveform`, timeline peak drawing.
 - **Why:** The cuts are now timing-correct, but a late track still looked full-length on the timeline. The display should not contradict the edit.
 
-### 10. CI binary cache (S, Med, started here)
-- **What:** Cache `bin/` for the slim FFmpeg and Gifski download steps in both CI and release workflows, keyed by the FFmpeg build script and Gifski version.
+### 10. CI binary cache (S, Med, implemented)
+- **What:** Cache `bin/` for the slim FFmpeg and Gifski download steps in both CI and release workflows, keyed by the exact FFmpeg artifact id and the pinned Gifski version.
 - **Where:** `.github/workflows/build.yml`, `.github/workflows/release.yml`.
 - **Why:** The last Windows run failed in the download step before tests started. A cache removes a network dependency from every normal run.
 
@@ -447,7 +447,7 @@ The remaining weak spots worth attacking:
 
 ### 12. One-click undo in the result toast (S, Low-Med)
 - **What:** Add an Undo action to the toast after Remove Dead Air or Tighten.
-- **Where:** `renderer/utils/toast.js` already supports actions; the edit handlers already push snapshots.
+- **Where:** `renderer/utils/toast.js` is text-only today, so this needs either an action API or a small confirm bar; the edit handlers already push snapshots.
 - **Why:** Ctrl+Z works, but the moment after a destructive edit is exactly when a visible recovery affordance matters.
 
 ### 13. Remember the last dead-air settings (S, Low-Med)
@@ -477,8 +477,8 @@ The remaining weak spots worth attacking:
 | 6 | Missing-duration fallback from waveform | M | Med-High | Next |
 | 7 | Analyze only the selected range | M | Med | Later |
 | 8 | Real delayed-audio regression test | S-M | Med-High | Next |
-| 9 | Waveform display alignment | S | Med | Started |
-| 10 | CI binary cache | S | Med | Started |
+| 9 | Waveform display alignment | S | Med | Implemented |
+| 10 | CI binary cache | S | Med | Implemented |
 | 11 | Scan progress and cancel | S-M | Med | Later |
 | 12 | Undo action in the result toast | S | Low-Med | Later |
 | 13 | Remember dead-air settings | S | Low-Med | After settings exist |

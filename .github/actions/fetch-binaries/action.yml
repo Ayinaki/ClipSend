@@ -1,0 +1,146 @@
+name: Fetch Windows media binaries
+description: Install the exact slim FFmpeg artifact and the pinned Gifski build, reusing a cache keyed by the artifact.
+
+inputs:
+  github-token:
+    description: Token with actions:read access, used to resolve and download the build-ffmpeg artifact.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve slim FFmpeg artifact
+      id: resolve
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        # Resolve one artifact and carry its id through the cache key and the
+        # download. Never let those two steps look up the latest run separately:
+        # a new run or rerun in between would key one binary and install another.
+        $artifactId = ''
+        $cacheKey = "fallback-$env:GITHUB_RUN_ID"
+        try {
+          $runs = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/workflows/build-ffmpeg.yml/runs?status=success&per_page=1" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $run = $runs.workflow_runs | Select-Object -First 1
+          if ($run) {
+            $artifacts = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($run.id)/artifacts" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+            $artifact = $artifacts.artifacts | Where-Object { $_.name -eq 'ffmpeg-minimal-win64' -and !$_.expired } | Select-Object -First 1
+            if ($artifact) {
+              $artifactId = "$($artifact.id)"
+              $cacheKey = "slim-$artifactId"
+              Write-Host "Using slim FFmpeg artifact $artifactId from run $($run.id) attempt $($run.run_attempt)."
+            } else {
+              Write-Host "Run $($run.id) has no unexpired ffmpeg-minimal-win64 artifact; the gyan fallback will not be cached."
+            }
+          }
+        } catch {
+          Write-Host "Could not resolve the slim FFmpeg artifact; the gyan fallback will not be cached: $_"
+        }
+        "artifact-id=$artifactId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        "cache-key=$cacheKey" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+    - name: Restore cached binaries
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: bin
+        # Bump the gifski suffix when the pinned Gifski version changes.
+        key: windows-bin-${{ steps.resolve.outputs.cache-key }}-gifski-1.32.0
+
+    - name: Verify cached binaries
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: powershell
+      run: |
+        foreach ($name in @('ffmpeg.exe', 'ffprobe.exe', 'gifski.exe')) {
+          if (!(Test-Path "bin/$name")) { throw "Cached bin/$name is missing." }
+        }
+        $expected = "slim:${{ steps.resolve.outputs.artifact-id }}"
+        $source = (Get-Content "bin/.source" -Raw).Trim()
+        if ($source -ne $expected) {
+          throw "Cached binaries came from '$source', expected '$expected'."
+        }
+
+    - name: Fetch FFmpeg, FFprobe and Gifski binaries
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ARTIFACT_ID: ${{ steps.resolve.outputs.artifact-id }}
+      run: |
+        if (!(Test-Path "bin")) { New-Item -ItemType Directory -Path "bin" | Out-Null }
+
+        if ($env:ARTIFACT_ID) {
+          # The id was resolved once above. Download that exact artifact; if it
+          # has expired, fail instead of silently caching a gyan build under
+          # the slim artifact's cache key.
+          $zip = Join-Path $env:RUNNER_TEMP "slim-ffmpeg-$env:ARTIFACT_ID.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "slim-ffmpeg-$env:ARTIFACT_ID"
+          try {
+            Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT_ID/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $extract -Force
+            $slimFfmpeg = Get-ChildItem -Path $extract -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+            $slimFfprobe = Get-ChildItem -Path $extract -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
+            if (!$slimFfmpeg -or !$slimFfprobe) {
+              throw "Artifact $env:ARTIFACT_ID is missing ffmpeg.exe or ffprobe.exe."
+            }
+            Copy-Item $slimFfmpeg.FullName -Destination "bin/ffmpeg.exe" -Force
+            Copy-Item $slimFfprobe.FullName -Destination "bin/ffprobe.exe" -Force
+            "slim:$env:ARTIFACT_ID" | Out-File -FilePath "bin/.source" -Encoding ascii
+            Write-Host "Installed minimal FFmpeg binaries from artifact $env:ARTIFACT_ID."
+          } finally {
+            Remove-Item -Recurse -Force $zip, $extract -ErrorAction SilentlyContinue
+          }
+        } else {
+          Write-Host "Downloading FFmpeg release binaries (fallback; not cached)..."
+          $urls = @(
+            "https://github.com/GyanD/codexffmpeg/releases/download/7.0/ffmpeg-7.0-essentials_build.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2024-04-30-12-50/ffmpeg-n7.0-latest-win64-gpl-7.0.zip"
+          )
+          $downloadSuccess = $false
+          foreach ($url in $urls) {
+            try {
+              Write-Host "Attempting download from ${url}..."
+              Invoke-WebRequest -Uri $url -OutFile "ffmpeg.zip" -TimeoutSec 120
+              $downloadSuccess = $true
+              break
+            } catch {
+              Write-Host "Download failed from ${url}"
+            }
+          }
+          if (!$downloadSuccess) {
+            throw "Failed to download FFmpeg from all mirror URLs."
+          }
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_temp"
+          $ffmpeg = Get-ChildItem -Path "ffmpeg_temp" -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path "ffmpeg_temp" -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
+          if (!$ffmpeg -or !$ffprobe) {
+            throw "Fallback FFmpeg archive is missing ffmpeg.exe or ffprobe.exe."
+          }
+          Copy-Item $ffmpeg.FullName -Destination "bin/ffmpeg.exe" -Force
+          Copy-Item $ffprobe.FullName -Destination "bin/ffprobe.exe" -Force
+          "fallback:gyan" | Out-File -FilePath "bin/.source" -Encoding ascii
+          Remove-Item -Recurse -Force "ffmpeg.zip", "ffmpeg_temp"
+          Write-Host "FFmpeg binaries installed successfully to bin/."
+        }
+
+        if (!(Test-Path "bin/gifski.exe")) {
+          Write-Host "Downloading Gifski binary..."
+          Invoke-WebRequest -Uri "https://gif.ski/gifski-1.32.0.zip" -OutFile "gifski_dl.zip" -TimeoutSec 120
+          Expand-Archive -Path "gifski_dl.zip" -DestinationPath "gifski_temp" -Force
+          $gifskiExe = Get-ChildItem -Path "gifski_temp" -Filter "gifski.exe" -Recurse | Select-Object -First 1
+          if (!$gifskiExe) {
+            throw "gifski.exe not found inside downloaded zip. CI cannot proceed without gifski."
+          }
+          Copy-Item $gifskiExe.FullName -Destination "bin/gifski.exe" -Force
+          Write-Host "Gifski binary installed successfully to bin/gifski.exe."
+          Remove-Item -Recurse -Force "gifski_dl.zip", "gifski_temp" -ErrorAction SilentlyContinue
+        }
+
+    - name: Save slim binaries
+      if: steps.restore.outputs.cache-hit != 'true' && steps.resolve.outputs.artifact-id != ''
+      uses: actions/cache/save@v4
+      with:
+        path: bin
+        key: windows-bin-${{ steps.resolve.outputs.cache-key }}-gifski-1.32.0
