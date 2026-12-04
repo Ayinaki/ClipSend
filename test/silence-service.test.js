@@ -2,7 +2,8 @@
 // waveform-service.test.js), so it is mocked here: these tests are about the
 // silence math and the "fail quietly" contract of detectSilence.
 jest.mock('../main/waveform-service', () => ({
-  extractWaveform: jest.fn()
+  extractWaveform: jest.fn(),
+  MAX_WAVEFORM_POINTS: 500000
 }));
 
 const { extractWaveform } = require('../main/waveform-service');
@@ -10,8 +11,10 @@ const {
   DEFAULT_SILENCE_OPTIONS,
   DEFAULT_DEAD_AIR_OPTIONS,
   MAX_DEAD_AIR_SEGMENTS,
+  DEAD_AIR_POINTS_PER_SEC,
   detectSilenceBounds,
   detectDeadAirSegments,
+  alignPeaksToClip,
   detectSilence,
   detectDeadAir
 } = require('../main/silence-service');
@@ -129,6 +132,24 @@ describe('silence-service detection', () => {
     expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1);
     expect(result.startSec).toBe(2);
     expect(result.hasSilence).toBe(true);
+  });
+
+  test('detectSilence keeps video before a late, short audio track instead of trimming it', async () => {
+    // The track starts at 2s and has no leading silence of its own. Without
+    // alignment, the first raw peak (0) is treated as two seconds of lead-in
+    // and Tighten cuts into the clip before any audio has played.
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0.5, 0.5, 0.5, 0.5]));
+    const result = await detectSilence('clip.mp4', 0, 10, {
+      audioStartSec: 2,
+      audioDurationSec: 5
+    });
+    expect(result.hasSilence).toBe(false);
+    expect(result.startSec).toBe(0);
+  });
+
+  test('detectSilence refuses a track whose duration is unavailable', async () => {
+    await expect(detectSilence('clip.mp4', 0, 10, { audioStartSec: 0 }))
+      .rejects.toThrow('no readable duration');
   });
 });
 
@@ -271,8 +292,58 @@ describe('dead air detection', () => {
     extractWaveform.mockResolvedValue(new Float32Array([0, 0, 0.8, 0.8]));
     const result = await detectDeadAir('clip.mp4', 1, 4, { minSilenceSec: 0.5 });
     expect(extractWaveform).toHaveBeenCalledTimes(1);
-    expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1);
+    expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1, 100);
     expect(result.segments).toEqual([{ startSec: 2, endSec: 4 }]);
     expect(result.removedSec).toBe(2);
+  });
+
+  test('aligns a late audio track to the clip and preserves video outside it', () => {
+    const aligned = alignPeaksToClip(new Float32Array([0, 0.5, 0.5, 0.5, 0]), 10, 2, 5);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    expect(aligned[0]).toBe(1);
+    expect(aligned[39]).toBe(1);
+    expect(aligned[40]).toBe(0);
+    expect(aligned[89]).toBe(0.5);
+    expect(aligned[160]).toBe(1);
+  });
+
+  test('detects a gap that falls between bucket boundaries', () => {
+    // 15 full silent buckets represent a 0.8s pause whose edges sit inside
+    // the adjacent audible buckets. Without one bucket of tolerance it would
+    // look like 0.75s and be missed.
+    const peaks = new Float32Array(200).fill(0.5);
+    for (let i = 41; i <= 55; i++) peaks[i] = 0;
+    const result = detectDeadAirSegments(peaks, 10);
+    expect(result.gaps).toEqual([{ startSec: 2.05, endSec: 2.8 }]);
+    expect(result.segments).toEqual([{ startSec: 0, endSec: 2.05 }, { startSec: 2.8, endSec: 10 }]);
+    expect(result.removedSec).toBe(0.75);
+  });
+
+  test('does not cut the lead-in before a late audio track starts', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array([0, 0, 0.5, 0.5, 0]));
+    const result = await detectDeadAir('clip.mp4', 0, 10, {
+      audioStartSec: 2,
+      audioDurationSec: 5
+    });
+    expect(result.segments[0]).toEqual({ startSec: 0, endSec: 2 });
+    expect(result.gaps).not.toContainEqual({ startSec: 0, endSec: 2 });
+  });
+
+  test('resamples an audio track that is longer than the clip', () => {
+    const aligned = alignPeaksToClip(new Float32Array(120).fill(0.5), 10, 0, 12);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    expect(aligned[99]).toBe(0.5);
+  });
+
+  test('refuses a track whose duration is unavailable instead of guessing', async () => {
+    await expect(detectDeadAir('clip.mp4', 0, 10, { audioStartSec: 0 }))
+      .rejects.toThrow('no readable duration');
+    expect(extractWaveform).not.toHaveBeenCalled();
+  });
+
+  test('requests enough detail for a long recording', async () => {
+    extractWaveform.mockResolvedValue(new Float32Array(72000).fill(0.5));
+    await detectDeadAir('long.mp4', 0, 3600);
+    expect(extractWaveform).toHaveBeenCalledWith('long.mp4', 0, 3600 * DEAD_AIR_POINTS_PER_SEC);
   });
 });

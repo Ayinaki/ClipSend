@@ -320,7 +320,16 @@ describe('built renderer bundle (smoke)', () => {
         duration: 10,
         frameRate: 30,
         videoDuration: 10,
-        audioTracks: []
+        audioTracks: [{
+          audioOrdinal: 0,
+          streamIndex: 1,
+          codec: 'aac',
+          channels: 2,
+          language: 'und',
+          title: '',
+          startSec: 0,
+          durationSec: 10
+        }]
       }
     }));
     document.getElementById('open-file-btn').click();
@@ -331,6 +340,59 @@ describe('built renderer bundle (smoke)', () => {
     video.dispatchEvent(new window.Event('loadedmetadata'));
     await flushAsync();
   }
+
+  test('export startup blocks Tighten and Remove Dead Air until it finishes', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4',
+        encoder: 'libx264',
+        codec: 'h264',
+        width: 1280,
+        height: 720,
+        targetSizeMB: 20,
+        videoBitrateKbps: 1000,
+        audioBitrateKbps: 128,
+        clipDuration: 10,
+        estimatedSizeMB: 1
+      }
+    }));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    expect(document.getElementById('export-estimate-bar').style.display).not.toBe('none');
+
+    let resolveExport;
+    window.clipSend.startExport = jest.fn(() => new Promise((resolve) => {
+      resolveExport = resolve;
+    }));
+
+    const deadAir = document.getElementById('remove-dead-air-btn');
+    const tighten = document.getElementById('tighten-btn');
+    document.getElementById('export-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.startExport).toHaveBeenCalled();
+    deadAir.click();
+    tighten.click();
+    await flushAsync();
+    expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
+    expect(window.clipSend.detectSilence).not.toHaveBeenCalled();
+
+    resolveExport({ success: true, filePath: 'out.mp4', finalSizeMB: '1.0' });
+    await flushAsync();
+
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: { segments: [], gaps: [], removedSec: 0, hasSilence: false, allSilent: false }
+    });
+    deadAir.click();
+    await flushAsync();
+    expect(window.clipSend.detectDeadAir).toHaveBeenCalled();
+  });
 
   test('Remove Dead Air applies audible spans as multi-trim segments', async () => {
     await loadTrimForDeadAir();
@@ -352,6 +414,12 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('multi-trim-enable').checked).toBe(true);
     expect(document.getElementById('trim-segment-indicator').textContent).toBe('Segment 1 / 2');
     expect(document.querySelector('.toast').textContent).toContain('from 0:00-0:10');
+    expect(window.clipSend.detectDeadAir).toHaveBeenCalledWith(
+      'dead-air-source.mp4',
+      0,
+      10,
+      expect.objectContaining({ startSec: 0, endSec: 10, audioStartSec: 0, audioDurationSec: 10 })
+    );
     // A second scan and Tighten both make no sense while the edit is segmented.
     expect(button.disabled).toBe(true);
     expect(document.getElementById('tighten-btn').disabled).toBe(true);
@@ -423,6 +491,12 @@ describe('built renderer bundle (smoke)', () => {
 
     expect(tighten.disabled).toBe(true);
     expect(deadAir.disabled).toBe(true);
+    expect(window.clipSend.detectSilence).toHaveBeenCalledWith(
+      'dead-air-source.mp4',
+      0,
+      10,
+      { audioStartSec: 0, audioDurationSec: 10 }
+    );
     deadAir.click();
     expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
 

@@ -488,9 +488,12 @@ async function registerIpcHandlers() {
   // Reuses the waveform extraction's PCM analysis, so finding the first and
   // last audible moment costs no extra FFmpeg pass and shares the peaks cache.
   // `bounds` is null when there is nothing worth trimming.
-  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration }) => {
+  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec }) => {
     try {
-      const bounds = await detectSilence(filePath, audioIndex, clipDuration, {});
+      const options = {};
+      if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
+      if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
+      const bounds = await detectSilence(filePath, audioIndex, clipDuration, options);
       if (!bounds || !bounds.hasSilence) return { success: true, bounds: null };
       return { success: true, bounds };
     } catch (error) {
@@ -502,13 +505,15 @@ async function registerIpcHandlers() {
   // returns the audible spans between them, so the renderer can replace that
   // trim with multi-trim segments. The 0.8s floor keeps natural pauses between
   // sentences from being treated as dead air.
-  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec }) => {
+  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec }) => {
     try {
       // Optional In/Out range keeps the scan inside the current edit. Older
       // callers that omit it still get a whole-clip scan.
       const options = { minSilenceSec: 0.8 };
       if (Number.isFinite(startSec)) options.startSec = startSec;
       if (Number.isFinite(endSec)) options.endSec = endSec;
+      if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
+      if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
       const result = await detectDeadAir(filePath, audioIndex, clipDuration, options);
       return { success: true, result };
     } catch (error) {

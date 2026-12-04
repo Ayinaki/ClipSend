@@ -45,7 +45,7 @@ const os = require('os');
 const path = require('path');
 
 const { registerIpcHandlers, _internals: { isSafeTempPath } } = require('../main/ipc-handlers');
-const { detectDeadAir } = require('../main/silence-service');
+const { detectDeadAir, detectSilence } = require('../main/silence-service');
 
 const tempRoot = path.resolve(os.tmpdir());
 const handler = (channel) => mockHandlers.get(channel);
@@ -116,6 +116,23 @@ describe('registered IPC handlers', () => {
     }
   });
 
+  test('trim:detectSilence forwards the selected audio track timing', async () => {
+    detectSilence.mockResolvedValueOnce(null);
+    const response = await handler('trim:detectSilence')(null, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 10,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+
+    expect(response).toEqual({ success: true, bounds: null });
+    expect(detectSilence).toHaveBeenCalledWith('clip.mp4', 0, 10, {
+      audioStartSec: 1.5,
+      audioDurationSec: 4
+    });
+  });
+
   test('trim:detectDeadAir forwards the clip and the 0.8s floor', async () => {
     const result = {
       segments: [{ startSec: 2, endSec: 5 }],
@@ -131,14 +148,18 @@ describe('registered IPC handlers', () => {
       audioIndex: 0,
       clipDuration: 7,
       startSec: 2,
-      endSec: 5
+      endSec: 5,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
     });
 
     expect(response).toEqual({ success: true, result });
     expect(detectDeadAir).toHaveBeenCalledWith('clip.mp4', 0, 7, {
       minSilenceSec: 0.8,
       startSec: 2,
-      endSec: 5
+      endSec: 5,
+      audioStartSec: 1.5,
+      audioDurationSec: 4
     });
   });
 

@@ -18,7 +18,7 @@
  * a plain array, matching the module split the rest of main/ follows.
  */
 
-const { extractWaveform } = require('./waveform-service');
+const { extractWaveform, MAX_WAVEFORM_POINTS } = require('./waveform-service');
 
 /**
  * Defaults chosen to be conservative: 0.02 of full scale (~-34 dBFS) ignores
@@ -36,6 +36,11 @@ const DEFAULT_SILENCE_OPTIONS = { threshold: 0.02, minSilenceSec: 0.35 };
  * export segment.
  */
 const DEFAULT_DEAD_AIR_OPTIONS = { threshold: 0.02, minSilenceSec: 0.8, minSegmentSec: 0.2 };
+
+// A 0.8s gap must span several buckets for a reliable cut boundary. At 20
+// points per second a one-hour recording asks for 72k peaks, far more than the
+// 2,000 used to draw the timeline but still only 288 KB.
+const DEAD_AIR_POINTS_PER_SEC = 20;
 
 /**
  * A multi-trim export encodes one temp file per segment. A podcast with
@@ -179,7 +184,15 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
     if (runStart !== null) {
       const startSec = Math.max(scanStartSec, runStart * bucketSec);
       const endSec = Math.min(scanEndSec, i * bucketSec);
-      if (endSec - startSec >= minSilenceSec) runs.push({ startSec, endSec });
+      // A real pause rarely lines up with a bucket edge: its first and last
+      // partial buckets can both contain enough sound to be non-silent, so a
+      // 0.8s gap can leave only 15 full 0.05s buckets. Allow one bucket of
+      // grid slack so the default catches it. The cut still lands on bucket
+      // edges, so the extra tolerance can only include silence, never clip
+      // into the audible bucket beside it.
+      if (endSec - startSec >= Math.max(0, minSilenceSec - bucketSec)) {
+        runs.push({ startSec, endSec });
+      }
       runStart = null;
     }
   }
@@ -238,55 +251,136 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
 }
 
 /**
+ * Place an audio-only waveform on the clip timeline.
+ *
+ * extractWaveform decodes just the selected audio stream, so its first peak is
+ * the first audio sample, not the first video frame. A track that starts late
+ * or ends early would otherwise be stretched across the whole container and a
+ * silent bucket could overlap real audio. Outside the audio span we fill with
+ * 1 (audible) so Remove Dead Air preserves video that has no matching audio
+ * instead of cutting it away.
+ *
+ * @param {ArrayLike<number>} peaks
+ * @param {number} clipDurationSec
+ * @param {number} [audioStartSec]
+ * @param {number} [audioDurationSec]
+ * @returns {ArrayLike<number>}
+ */
+function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurationSec = clipDurationSec) {
+  if (!peaks || !peaks.length || !(clipDurationSec > 0)) return peaks;
+
+  const start = Math.min(clipDurationSec, Math.max(0, numberOr(audioStartSec, 0)));
+  const declaredDuration = Math.max(0, numberOr(audioDurationSec, clipDurationSec - start));
+  const end = Math.min(clipDurationSec, start + declaredDuration);
+
+  // Only skip the resample when the declared track is exactly the clip span.
+  // A track longer than the clip is not full coverage: the source still has
+  // more samples than fit in the clip, and using the clipped end would squeeze
+  // them into the visible span.
+  if (start <= 0.001 && Math.abs(declaredDuration - clipDurationSec) <= 0.001) return peaks;
+
+  const points = Math.max(1, Math.ceil(clipDurationSec * DEAD_AIR_POINTS_PER_SEC));
+  const aligned = new Float32Array(points);
+  aligned.fill(1);
+  if (end <= start) return aligned;
+
+  // Map by the declared track duration, not the clipped end. The decoded
+  // waveform covers the whole track even when the last part sits beyond the
+  // video, so every sample keeps its real time position.
+  const sourceBucketSec = declaredDuration / peaks.length;
+  for (let i = 0; i < points; i++) {
+    const timeSec = (i + 0.5) / DEAD_AIR_POINTS_PER_SEC;
+    if (timeSec < start || timeSec >= end) continue;
+    const sourceIndex = Math.min(peaks.length - 1, Math.floor((timeSec - start) / sourceBucketSec));
+    aligned[i] = peaks[sourceIndex];
+  }
+  return aligned;
+}
+
+/**
  * Detect dead air for a file by reusing its waveform envelope.
  *
- * Resolves to null (never rejects) when the peaks can't be produced, matching
- * the quiet-failure contract of detectSilence.
+ * Resolves to null when the peaks can't be produced, matching the quiet-failure
+ * contract of detectSilence. Throws when track timing was supplied without a
+ * usable duration, rather than guessing a span that could cut real audio.
  *
  * @param {string} filePath
  * @param {number} [audioIndex]
  * @param {number} clipDurationSec
  * @param {Object} [options] - see detectDeadAirSegments
+ * @param {number} [options.audioStartSec] - selected track's start on the clip timeline
+ * @param {number} [options.audioDurationSec] - selected track's encoded duration
  */
 async function detectDeadAir(filePath, audioIndex, clipDurationSec, options = {}) {
+  const hasTrackTiming = options.audioStartSec !== undefined || options.audioDurationSec !== undefined;
+  const hasDuration = Number.isFinite(Number(options.audioDurationSec)) && Number(options.audioDurationSec) > 0;
+  if (hasTrackTiming && !hasDuration) {
+    throw new Error('The selected audio track has no readable duration, so Remove Dead Air was not applied.');
+  }
+  const audioStartSec = numberOr(options.audioStartSec, 0);
+  const audioDurationSec = hasTrackTiming ? Number(options.audioDurationSec) : clipDurationSec;
+  const points = Math.max(100, Math.min(
+    MAX_WAVEFORM_POINTS,
+    Math.ceil(Math.max(0, audioDurationSec) * DEAD_AIR_POINTS_PER_SEC)
+  ));
+
   let peaks = null;
   try {
-    peaks = await extractWaveform(filePath, audioIndex);
+    peaks = await extractWaveform(filePath, audioIndex, points);
   } catch (e) {
     peaks = null;
   }
-  return detectDeadAirSegments(peaks, clipDurationSec, options);
+  if (!peaks) return null;
+  return detectDeadAirSegments(alignPeaksToClip(peaks, clipDurationSec, audioStartSec, audioDurationSec), clipDurationSec, options);
 }
 
 /**
  * Detect silence for a file by reusing its waveform envelope.
  *
- * Resolves to null (never rejects) when the peaks can't be produced — no audio
- * track, an unreadable file, a missing FFmpeg — because "Tighten" should simply
- * do nothing in those cases rather than raising an error dialog over a
- * convenience action.
+ * Resolves to null when the peaks can't be produced — no audio track, an
+ * unreadable file, a missing FFmpeg — because "Tighten" should simply do
+ * nothing in those cases rather than raising an error dialog over a
+ * convenience action. Throws when track timing was supplied without a usable
+ * duration, rather than guessing a span that could cut real audio.
  *
  * @param {string} filePath
  * @param {number} [audioIndex]
  * @param {number} clipDurationSec
  * @param {Object} [options] - see detectSilenceBounds
+ * @param {number} [options.audioStartSec] - selected track's start on the clip timeline
+ * @param {number} [options.audioDurationSec] - selected track's encoded duration
  */
 async function detectSilence(filePath, audioIndex, clipDurationSec, options = {}) {
+  const hasTrackTiming = options.audioStartSec !== undefined || options.audioDurationSec !== undefined;
+  const hasDuration = Number.isFinite(Number(options.audioDurationSec)) && Number(options.audioDurationSec) > 0;
+  if (hasTrackTiming && !hasDuration) {
+    throw new Error('The selected audio track has no readable duration, so Tighten was not applied.');
+  }
+  const audioStartSec = numberOr(options.audioStartSec, 0);
+  const audioDurationSec = hasTrackTiming ? Number(options.audioDurationSec) : clipDurationSec;
+
   let peaks = null;
   try {
     peaks = await extractWaveform(filePath, audioIndex);
   } catch (e) {
     peaks = null;
   }
-  return detectSilenceBounds(peaks, clipDurationSec, options);
+  if (!peaks) return null;
+  return detectSilenceBounds(
+    alignPeaksToClip(peaks, clipDurationSec, audioStartSec, audioDurationSec),
+    clipDurationSec,
+    options
+  );
 }
 
 module.exports = {
   DEFAULT_SILENCE_OPTIONS,
   DEFAULT_DEAD_AIR_OPTIONS,
   MAX_DEAD_AIR_SEGMENTS,
+  DEAD_AIR_POINTS_PER_SEC,
   detectSilenceBounds,
   detectDeadAirSegments,
+  alignPeaksToClip,
   detectSilence,
   detectDeadAir
 };

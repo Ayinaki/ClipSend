@@ -84,6 +84,35 @@ describe('probeFile', () => {
     expect(info.fileSize).toBe(1048576);
   });
 
+  test('reports audio start and duration for waveform alignment', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        {
+          codec_type: 'video',
+          codec_name: 'h264',
+          width: 1920,
+          height: 1080,
+          r_frame_rate: '30/1'
+        },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          start_time: '1.5',
+          duration: '5.25'
+        }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\delayed-audio.mp4');
+    expect(info.audioTracks[0].startSec).toBe(1.5);
+    expect(info.audioTracks[0].durationSec).toBe(5.25);
+  });
+
   test('leaves videoDuration undefined when the stream has no duration field', async () => {
     const PROBE_JSON = JSON.stringify({
       format: { duration: '10.0', size: '1048576' },

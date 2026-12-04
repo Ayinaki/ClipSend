@@ -143,9 +143,19 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  // Set synchronously when Start Export is clicked, before the first await.
+  // exportProgressState.isActive only flips after settings/merge destination
+  // lookups, and an audio scan can complete inside that window.
+  let exportStarting = false;
+
+  /** True while an export is using the current edit. */
+  function exportInProgress() {
+    return exportStarting || !!(exportProgressState && exportProgressState.isActive) || mergeExportActive;
+  }
+
   /** Push a snapshot captured before an edit, unless an export is active. */
   function pushUndoSnapshot(snapshot) {
-    if (exportProgressState && exportProgressState.isActive) return;
+    if (exportInProgress()) return;
     activeUndo().push(snapshot);
   }
 
@@ -496,12 +506,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /** Capture the edit that an async audio analysis belongs to. */
   function captureAudioEdit() {
+    const tracks = currentMediaInfo && Array.isArray(currentMediaInfo.audioTracks)
+      ? currentMediaInfo.audioTracks
+      : [];
+    const track = tracks.find(t => t.audioOrdinal === exportState.selectedAudioTrackIndex);
     return {
       info: currentMediaInfo,
       timeline,
       format: formatSelect ? formatSelect.value : 'mp4',
       mergeMode: currentMergeMode,
       audioIndex: exportState.selectedAudioTrackIndex,
+      audioStartSec: track ? track.startSec : undefined,
+      audioDurationSec: track ? track.durationSec : undefined,
       trimIn: timeline ? timeline.getTrimIn() : 0,
       trimOut: timeline ? timeline.getTrimOut() : 0
     };
@@ -1235,6 +1251,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      exportStarting = true;
       exportBtn.disabled = true;
       calculateBtn.disabled = true;
       presetSelect.disabled = true;
@@ -1244,7 +1261,11 @@ document.addEventListener('DOMContentLoaded', () => {
       progressUI.show();
       progressUI.setPercent(0);
 
-      await executeExportWithRetry(currentPlan);
+      try {
+        await executeExportWithRetry(currentPlan);
+      } finally {
+        exportStarting = false;
+      }
     },
     onCancel: () => {
       progressUI.disableCancel();
@@ -3162,6 +3183,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const tightenBtn = document.getElementById('tighten-btn');
   tightenBtn?.addEventListener('click', async () => {
     if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
+    if (exportInProgress()) {
+      toast('Wait for the current export to finish before editing.');
+      return;
+    }
     if (timeline.isMultiTrim && timeline.getSegments().length > 1) return;
     const duration = currentMediaInfo.duration || 0;
     if (!(duration > 0)) return;
@@ -3176,8 +3201,16 @@ document.addEventListener('DOMContentLoaded', () => {
       const res = await window.clipSend.detectSilence(
         source.info.filePath,
         source.audioIndex,
-        duration
+        duration,
+        {
+          audioStartSec: source.audioStartSec,
+          audioDurationSec: source.audioDurationSec
+        }
       );
+      if (exportInProgress()) {
+        toast('The export started while analysing, so Tighten was not applied.');
+        return;
+      }
       if (audioEditChanged(source)) {
         toast('The clip changed while analysing, so Tighten was not applied.');
         return;
@@ -3214,6 +3247,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const removeDeadAirBtn = document.getElementById('remove-dead-air-btn');
   removeDeadAirBtn?.addEventListener('click', async () => {
     if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
+    if (exportInProgress()) {
+      toast('Wait for the current export to finish before removing dead air.');
+      return;
+    }
     // The button is disabled for these formats, but a programmatic click or a
     // format change mid-analysis must not start a one-file-per-segment export.
     if (formatSelect && (formatSelect.value === 'mp3' || formatSelect.value === 'gif')) return;
@@ -3237,9 +3274,21 @@ document.addEventListener('DOMContentLoaded', () => {
         source.info.filePath,
         source.audioIndex,
         duration,
-        { startSec: source.trimIn, endSec: source.trimOut }
+        {
+          startSec: source.trimIn,
+          endSec: source.trimOut,
+          audioStartSec: source.audioStartSec,
+          audioDurationSec: source.audioDurationSec
+        }
       );
 
+      // The scan is async. If an export claimed this edit while it ran, the
+      // renderer is deliberately not recording undo snapshots. Applying now
+      // would replace the trim with no way back, so drop the result instead.
+      if (exportInProgress()) {
+        toast('The export started while scanning, so dead air was not applied.');
+        return;
+      }
       if (audioEditChanged(source)) {
         toast('The clip changed while scanning, so dead air was not applied.');
         return;
