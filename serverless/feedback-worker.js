@@ -13,22 +13,107 @@
  *   wrangler deploy
  *   echo "https://discord.com/api/webhooks/..." | wrangler secret put DISCORD_WEBHOOK_URL
  *
- * Rate limiting is intentionally minimal: Discord's own webhook rate limits
- * (5 req/2s per webhook) apply, and the app itself throttles to one
- * submission per 15 seconds. Add KV-based rate limiting here if abuse ever
- * becomes a problem.
+ * Abuse protection, in order of application:
+ *   1. Browser requests are rejected (an Origin header means a web page, not
+ *      the desktop app, which posts from the Electron main process).
+ *   2. A per-IP rate limit: the FEEDBACK_RATE_LIMITER binding when deployed
+ *      with wrangler.toml (5/min per Cloudflare location), plus an in-isolate
+ *      fallback so local dev and unbound deploys still throttle.
+ *   3. A hard body-size cap and the existing field validation.
+ * None of this is a security boundary (the worker URL is public by design);
+ * it keeps a single client from flooding the Discord webhook.
  */
 
 // Accept requests only from the ClipSend app's public feedback form.
 const ALLOWED_TYPES = new Set(['bug', 'feature', 'general']);
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_CONTACT_LENGTH = 100;
+const MAX_BODY_BYTES = 8 * 1024;
+const RATE_LIMIT_MAX = 5;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
-function json(body, status = 200) {
+// Last-resort throttle when the rate-limit binding is absent (local dev, or a
+// deploy from an older wrangler config). Isolate-local, so approximate.
+const recentByClient = new Map();
+
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' }
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      ...extraHeaders
+    }
   });
+}
+
+async function isRateLimited(request, env) {
+  const key = request.headers.get('CF-Connecting-IP') || 'unknown';
+
+  const limiter = env && env.FEEDBACK_RATE_LIMITER;
+  if (limiter && typeof limiter.limit === 'function') {
+    try {
+      const { success } = await limiter.limit({ key });
+      return !success;
+    } catch (e) {
+      console.error('Rate limiter failed, using local fallback:', e);
+    }
+  }
+
+  const now = Date.now();
+  const hits = (recentByClient.get(key) || []).filter(t => now - t < RATE_LIMIT_WINDOW_MS);
+  // Keep only the first RATE_LIMIT_MAX hits in the window: once a client is
+  // over, there is nothing to gain by remembering every further request, and
+  // an unbounded array would grow for the rest of the window.
+  const blocked = hits.length >= RATE_LIMIT_MAX;
+  if (!blocked) hits.push(now);
+  recentByClient.set(key, hits);
+
+  // Bound the map so a long-lived isolate cannot grow it without limit.
+  // Stale entries go first; if more than 500 clients are active inside one
+  // window, evict the oldest key so the map still has a hard ceiling.
+  if (recentByClient.size > 500) {
+    for (const [client, times] of recentByClient) {
+      if (!times.some(t => now - t < RATE_LIMIT_WINDOW_MS)) recentByClient.delete(client);
+    }
+    while (recentByClient.size > 500) {
+      recentByClient.delete(recentByClient.keys().next().value);
+    }
+  }
+
+  return blocked;
+}
+
+async function readBodyWithCap(request) {
+  const declaredLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) return null;
+  if (!request.body) return '';
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        try { await reader.cancel(); } catch (e) { /* already gone */ }
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function buildEmbed({ type, message, contact, version }) {
@@ -73,6 +158,20 @@ export default {
       return json({ success: false, error: 'Method not allowed.' }, 405);
     }
 
+    // Browsers always attach Origin to a cross-origin POST; the desktop app
+    // posts from main and sends none. This alone stops drive-by page spam.
+    if (request.headers.get('Origin')) {
+      return json({ success: false, error: 'Browser requests are not accepted.' }, 403);
+    }
+
+    if (await isRateLimited(request, env)) {
+      return json(
+        { success: false, error: 'Too many submissions. Please wait a minute and try again.' },
+        429,
+        { 'Retry-After': '60' }
+      );
+    }
+
     // Trim in case a trailing space/newline slipped into the secret during
     // `wrangler secret put` (common on Windows when pasting).
     const webhookUrl = (env.DISCORD_WEBHOOK_URL || '').trim();
@@ -81,9 +180,20 @@ export default {
       return json({ success: false, error: 'Feedback service is not configured.' }, 500);
     }
 
+    // Read with a running cap so a chunked request cannot make the worker
+    // buffer an unbounded body just to reject it afterwards.
+    let rawBody;
+    try {
+      rawBody = await readBodyWithCap(request);
+    } catch (e) {
+      return json({ success: false, error: 'Could not read the request body.' }, 400);
+    }
+    if (rawBody === null) {
+      return json({ success: false, error: 'Feedback is too large.' }, 413);
+    }
     let payload;
     try {
-      payload = await request.json();
+      payload = JSON.parse(rawBody);
     } catch (e) {
       return json({ success: false, error: 'Invalid JSON payload.' }, 400);
     }

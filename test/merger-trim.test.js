@@ -387,10 +387,10 @@ describe('Merger.postConvertMerged size targeting', () => {
     return { stderr: { on: jest.fn() }, on: jest.fn(), kill: jest.fn() };
   }
 
-  function completeProcess(p) {
+  function completeProcess(p, code = 0) {
     const closeHandler = p.on.mock.calls.find(c => c[0] === 'close')?.[1];
     expect(closeHandler).toBeDefined();
-    closeHandler(0);
+    closeHandler(code);
   }
 
   const flush = () => new Promise(r => setTimeout(r, 0));
@@ -463,6 +463,66 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(typeof result.sizeMB).toBe('number');
   });
 
+  test('a muted merge does not reserve audio bitrate and encodes with -an', async () => {
+    const runPromise = merger.postConvertMerged('C:\\merged.mp4', {
+      format: 'mp4',
+      targetSizeMB: 10,
+      totalDurationSec: 1200,
+      codec: 'h264',
+      encoder: 'libx264',
+      hasAudio: false
+    });
+
+    await flush();
+    expect(processes.length).toBe(1);
+    completeProcess(processes[0]);
+    await flush();
+    expect(processes.length).toBe(2);
+
+    const pass2Args = mockSpawn.mock.calls[1][1];
+    expect(pass2Args).toContain('-an');
+    expect(pass2Args).not.toContain('-c:a');
+    const videoBitrate = parseInt(pass2Args[pass2Args.indexOf('-b:v') + 1], 10);
+    expect(videoBitrate).toBeGreaterThan(50);
+
+    completeProcess(processes[1]);
+    await flush();
+    await expect(runPromise).resolves.toMatchObject({ path: 'C:\\merged.mp4' });
+  });
+
+  test('a size target without a duration is refused instead of encoding at CRF', async () => {
+    await expect(merger.postConvertMerged('C:\\merged.mp4', {
+      format: 'mp4',
+      targetSizeMB: 10,
+      totalDurationSec: 0,
+      codec: 'h264',
+      encoder: 'libx264'
+    })).rejects.toThrow(/without the merged duration/);
+
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  test('a failed pass 2 removes the in-place conversion partial', async () => {
+    const runPromise = merger.postConvertMerged('C:\\out\\merged.mp4', {
+      format: 'mp4',
+      targetSizeMB: 10,
+      totalDurationSec: 60,
+      codec: 'h264',
+      encoder: 'libx264',
+      finalPath: 'C:\\out\\merged.mp4'
+    });
+
+    await flush();
+    completeProcess(processes[0]);
+    await flush();
+    expect(processes.length).toBe(2);
+
+    completeProcess(processes[1], 1);
+    await expect(runPromise).rejects.toThrow();
+
+    expect(fs.promises.unlink).toHaveBeenCalledWith('C:\\out\\merged.convert.mp4');
+  });
+
   test('AV1 CPU encode (the reported merge scenario) is also 2-pass into MP4 with AAC', async () => {
     const runPromise = merger.postConvertMerged('C:\\merged.mp4', {
       format: 'mp4',
@@ -513,31 +573,21 @@ describe('Merger.postConvertMerged size targeting', () => {
     await runPromise;
   });
 
-  // A long merge into a small target cannot afford the FULL audio rate. The
-  // conversion used to encode 192k audio regardless of the budget the video
-  // bitrate was derived from, so the finished file blew past the size cap it
-  // was supposed to hit.
-  test('a merge that cannot afford the default audio rate squeezes it instead', async () => {
-    const runPromise = merger.postConvertMerged('C:\\merged.mp4', {
+  // A long merge into a small target cannot afford the FULL audio rate, but
+  // the video side has a hard floor. This used to clamp video to 64 kbps and
+  // encode anyway, busting the cap the user picked; it now refuses with the
+  // same numbers the trim planner gives.
+  test('a merge far below the video floor is refused instead of clamped', async () => {
+    await expect(merger.postConvertMerged('C:\\merged.mp4', {
       format: 'mp4',
       targetSizeMB: 10,
       totalDurationSec: 1800,
       codec: 'h264',
       encoder: 'libx264'
-    });
+    })).rejects.toThrow(/does not fit in 10 MB/);
 
-    await flush();
-    completeProcess(processes[0]);
-    await flush();
-
-    const pass2Args = mockSpawn.mock.calls[1][1];
-    expect(pass2Args[pass2Args.indexOf('-b:a') + 1]).toBe('32k');
-    // The video side is pinned by the merge path's own floor rather than the
-    // planner's, so it does not go lower than this.
-    expect(pass2Args[pass2Args.indexOf('-b:v') + 1]).toBe('64k');
-
-    completeProcess(processes[1]);
-    await runPromise;
+    // The refusal happens before any FFmpeg process is spawned.
+    expect(processes.length).toBe(0);
   });
 
   // x264-on-Windows passlog regression: the 2-pass re-encode must pass a

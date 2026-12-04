@@ -27,6 +27,11 @@ const path = require('path');
 
 let mainWindowRef = null;
 let lastCheckState = null; // 'available' | 'not-available'
+// Wiring is process-wide (one autoUpdater, one set of IPC handlers), so a
+// second window must not register the same listeners/handlers again —
+// ipcMain.handle throws on a duplicate channel.
+let updaterWired = false;
+let updaterIpcRegistered = false;
 
 // electron-updater is required lazily so this module can be loaded (and unit
 // tested) in environments where the packaged electron runtime is absent.
@@ -250,12 +255,29 @@ async function downloadAndInstallUpdate() {
 
 function initUpdater(mainWindow) {
   mainWindowRef = mainWindow;
-  wireUpdaterEvents();
-  processUpdateAttemptMarker();
+  if (!updaterWired) {
+    wireUpdaterEvents();
+    updaterWired = true;
+  }
+
+  // The marker reports how the last install attempt went. It must reach the
+  // renderer's `updater:installedResult` listener, and initUpdater runs right
+  // after loadFile() — before that listener necessarily exists. Wait for the
+  // page to finish loading, otherwise the one-shot report is consumed and lost.
+  const reportAttempt = () => processUpdateAttemptMarker();
+  const contents = mainWindow && mainWindow.webContents;
+  if (contents && typeof contents.isLoading === 'function' && contents.isLoading()) {
+    contents.once('did-finish-load', reportAttempt);
+  } else {
+    reportAttempt();
+  }
 
   // Keep the IPC surface the renderer already uses.
-  ipcMain.handle('updater:check', async () => checkForUpdates());
-  ipcMain.handle('updater:downloadAndInstall', async () => downloadAndInstallUpdate());
+  if (!updaterIpcRegistered) {
+    ipcMain.handle('updater:check', async () => checkForUpdates());
+    ipcMain.handle('updater:downloadAndInstall', async () => downloadAndInstallUpdate());
+    updaterIpcRegistered = true;
+  }
 
   // Automatic background update check shortly after startup.
   setTimeout(() => {

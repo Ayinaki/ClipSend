@@ -1,25 +1,24 @@
 const { ipcMain, BrowserWindow, app, shell } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { openFileDialog, openMultipleFilesDialog, showSaveDialog, pickDirectoryDialog, openImageDialog } = require('./file-manager');
 const { probeFile, extractThumbnail, getCreatedThumbnails } = require('./probe-service');
 const {
   calculatePlan,
-  MAX_SIZE_RETRIES,
-  SIZE_RETRY_FACTOR,
-  sizeRetryTargets,
   estimateRequiredBytes,
   _internals: { normalizeSpeed }
 } = require('./export-planner');
+const { planMergePostConvert, createMergeConverter } = require('./merge-export');
 const { updateTaskbarProgress, clearTaskbarProgress, setTaskbarError, notifyExportComplete } = require('./taskbar');
 const { Encoder } = require('./encoder');
 const { Merger } = require('./merger');
-const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders, codecForFormat } = require('./encoder-profiles');
+const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
 const { extractWaveform, configureDiskCache } = require('./waveform-service');
 const { detectSilence } = require('./silence-service');
 const { collectDiagnostics } = require('./diagnostics');
 const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
-const Store = require('electron-store');
+const { decodePngBase64 } = require('./image-data');
+const { initStores, getSettingsStore } = require('./store');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -30,11 +29,24 @@ const path = require('path');
 const DEFAULT_TEMPLATE_TRIM = '{name} - Trimmed';
 const DEFAULT_TEMPLATE_MERGE = 'Merged Video - {date}';
 
-const store = new Store({
-  defaults: {
-    maxQuality: true
-  }
-});
+/**
+ * True only for a real path inside the OS temp directory. Used by
+ * `util:cleanupFiles`, the one IPC channel that deletes by path, so a renderer
+ * bug (or compromise) cannot unlink arbitrary user files. The temp root itself,
+ * any `..` escape, and anything not named `clipsend-*` are rejected.
+ */
+function isSafeTempPath(filePath, tempRoot) {
+  const resolved = path.resolve(String(filePath || ''));
+  const relative = path.relative(path.resolve(tempRoot), resolved);
+  return Boolean(relative) &&
+    !relative.startsWith('..') &&
+    !path.isAbsolute(relative) &&
+    path.basename(resolved).startsWith('clipsend-');
+}
+
+// The store instance is created asynchronously in registerIpcHandlers (the
+// ESM electron-store is loaded with a dynamic import); always read it through
+// getSettingsStore() rather than caching a module-level instance.
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
   ffmpegPath = ffmpegPath.replace('app.asar', 'app.asar.unpacked');
@@ -84,7 +96,13 @@ function getEncoderCapabilities() {
   if (!encoderCapsPromise) {
     encoderCapsPromise = detectAvailableEncoders(ffmpegPath).catch(() => null);
   }
-  return encoderCapsPromise;
+  // A failed probe (antivirus briefly locking ffmpeg.exe, a transient spawn
+  // error) must not disable hardware encoding for the rest of the session:
+  // drop the cached null so the next caller retries.
+  return encoderCapsPromise.then((caps) => {
+    if (!caps) encoderCapsPromise = null;
+    return caps;
+  });
 }
 
 app.on('will-quit', () => {
@@ -111,6 +129,9 @@ function sweepOrphanedTempFiles() {
     const now = Date.now();
     for (const entry of entries) {
       if (!/^(clipsend-|thumb-)/.test(entry)) continue;
+      // Diagnostics reports are written here for the user to attach to a bug
+      // report; the sweep is for leaked encode temp files, so leave them alone.
+      if (entry.startsWith('clipsend-diagnostics-')) continue;
       const fullPath = path.join(tempDir, entry);
       fs.stat(fullPath, (statErr, stats) => {
         if (statErr || !stats.isFile()) return;
@@ -150,7 +171,7 @@ const RECENT_FILES_MAX = 10;
 
 function recordRecentFile(filePath) {
   if (typeof filePath !== 'string' || !filePath) return;
-  const current = store.get('recentFiles') || [];
+  const current = getSettingsStore().get('recentFiles') || [];
   // Re-recording a known file must not wipe the resume state attached to it:
   // reopening the same clip has to keep the trim you left on it.
   const existing = current.find(e => e && e.path === filePath);
@@ -161,7 +182,7 @@ function recordRecentFile(filePath) {
     openedAt: Date.now(),
     state: (existing && existing.state) || null
   });
-  store.set('recentFiles', list.slice(0, RECENT_FILES_MAX));
+  getSettingsStore().set('recentFiles', list.slice(0, RECENT_FILES_MAX));
 }
 
 /**
@@ -172,18 +193,18 @@ function recordRecentFile(filePath) {
 function saveRecentState(filePath, state) {
   if (typeof filePath !== 'string' || !filePath) return false;
   if (!state || typeof state !== 'object') return false;
-  const list = store.get('recentFiles') || [];
+  const list = getSettingsStore().get('recentFiles') || [];
   const entry = list.find(e => e && e.path === filePath);
   if (!entry) return false;
   entry.state = state;
-  store.set('recentFiles', list);
+  getSettingsStore().set('recentFiles', list);
   return true;
 }
 
 function readRecentFiles() {
-  const list = (store.get('recentFiles') || []).filter(e => e && typeof e.path === 'string');
+  const list = (getSettingsStore().get('recentFiles') || []).filter(e => e && typeof e.path === 'string');
   const kept = list.filter(e => fs.existsSync(e.path));
-  if (kept.length !== list.length) store.set('recentFiles', kept);
+  if (kept.length !== list.length) getSettingsStore().set('recentFiles', kept);
   return kept;
 }
 
@@ -271,7 +292,8 @@ async function limitConcurrentSettled(items, concurrencyLimit, fn) {
   return results;
 }
 
-function registerIpcHandlers() {
+async function registerIpcHandlers() {
+  await initStores();
   sweepOrphanedTempFiles();
 
   // Waveform peaks persist across sessions under userData, so reopening a clip
@@ -391,16 +413,24 @@ function registerIpcHandlers() {
 
       const ffmpeg = spawn(ffmpegPath, args);
 
+      // A failed remux can leave a partial file next to every other preview
+      // temp; remove it so a broken source cannot slowly fill %TEMP%.
+      const discardPartial = () => {
+        fs.promises.unlink(tempPath).catch(() => {});
+      };
+
       ffmpeg.on('close', (code) => {
         if (code === 0) {
           activePreviews.add(tempPath);
           resolve({ success: true, tempPath });
         } else {
+          discardPartial();
           resolve({ success: false, error: `FFmpeg exited with code ${code}` });
         }
       });
 
       ffmpeg.on('error', (err) => {
+        discardPartial();
         resolve({ success: false, error: err.message });
       });
     });
@@ -421,11 +451,22 @@ function registerIpcHandlers() {
 
   ipcMain.handle('util:getTempPath', () => app.getPath('temp'));
 
+  // Deletes renderer-supplied temp files (intermediate merge segments).
+  // Confined to the OS temp directory on purpose: this is the one IPC channel
+  // that removes files by path, and without the guard a bug (or a compromised
+  // renderer) could unlink anything the user can write. Every legitimate
+  // caller passes clipsend-* files created in app.getPath('temp').
   ipcMain.handle('util:cleanupFiles', (event, filePaths) => {
     if (!Array.isArray(filePaths)) return;
+    const tempRoot = path.resolve(app.getPath('temp'));
     for (const p of filePaths) {
       try {
-        if (fs.existsSync(p)) fs.unlinkSync(p);
+        const resolved = path.resolve(String(p || ''));
+        if (!isSafeTempPath(resolved, tempRoot)) {
+          console.warn('[cleanupFiles] Refusing to delete outside the temp directory:', resolved);
+          continue;
+        }
+        if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
       } catch (err) {
         console.error('Failed to cleanup file:', p, err);
       }
@@ -481,7 +522,7 @@ function registerIpcHandlers() {
       // The plan carries codec/resolution/size, so all tokens are available
       // at naming time — even when the save dialog is bypassed by a default
       // export directory.
-      const template = store.get('filenameTemplateTrim') || DEFAULT_TEMPLATE_TRIM;
+      const template = getSettingsStore().get('filenameTemplateTrim') || DEFAULT_TEMPLATE_TRIM;
       const vars = buildTemplateVars({
         name: parsedInput.name,
         codec: plan.codec,
@@ -489,7 +530,7 @@ function registerIpcHandlers() {
         sizeMB: plan.targetSizeMB != null ? plan.targetSizeMB : plan.estimatedSizeMB
       });
       const standardizedName = `${renderFilenameTemplate(template, vars)}${ext}`;
-      const defaultExportDir = store.get('defaultExportDirectory');
+      const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
 
       if (defaultExportDir && fs.existsSync(defaultExportDir)) {
         const targetPath = path.join(defaultExportDir, standardizedName);
@@ -559,7 +600,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('settings:get', (event, key) => store.get(key));
+  ipcMain.handle('settings:get', (event, key) => getSettingsStore().get(key));
 
   // --- Merge handlers ---
 
@@ -583,11 +624,11 @@ function registerIpcHandlers() {
   // source clip, not "Merged Video"), plus the picked format so the
   // extension matches (segments are pre-encoded in the final container).
   ipcMain.handle('merge:resolveDestination', async (event, vars = {}) => {
-    const template = store.get('filenameTemplateTrim') || DEFAULT_TEMPLATE_TRIM;
+    const template = getSettingsStore().get('filenameTemplateTrim') || DEFAULT_TEMPLATE_TRIM;
     const base = renderFilenameTemplate(template, buildTemplateVars(vars));
     const fmt = vars.format === 'webm' ? 'webm' : vars.format === 'gif' ? 'gif' : vars.format === 'mp3' ? 'mp3' : 'mp4';
     const defaultName = `${base}.${fmt}`;
-    const defaultExportDir = store.get('defaultExportDirectory');
+    const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
 
     if (defaultExportDir && fs.existsSync(defaultExportDir)) {
       const targetPath = path.join(defaultExportDir, defaultName);
@@ -610,20 +651,25 @@ function registerIpcHandlers() {
     // path pre-encodes each segment in the final codec and only needs a pure
     // concat), otherwise the persisted setting applies. WebM cannot carry
     // H.264, so an H.264 request is remapped to VP9 for the final encode.
-    const videoCodec = options.codec || store.get('videoCodec') || 'h264';
+    const videoCodec = options.codec || getSettingsStore().get('videoCodec') || 'h264';
 
     // Shared export settings: format (mp4/webm/gif/mp3), non-native
     // resolution, and an explicit target size. The fast lossless merge path
     // is preserved unless one of these asks for a post-conversion. AV1 still
     // forces a post-conversion, but the container always follows the format
     // picker — AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
-    const postFormat = options.format === 'gif' || options.format === 'mp3' || options.format === 'webm'
-      ? options.format
-      : 'mp4';
-    const postCodec = codecForFormat(postFormat, videoCodec);
-    const wantsAv1 = postCodec === 'av1' && !options.skipConvert;
-    const postResolution = options.resolution && options.resolution !== 'native' ? options.resolution : null;
-    const postTargetSizeMB = options.targetSizeMB && options.targetSizeMB > 0 ? options.targetSizeMB : null;
+    const mergeHasAudio = options.hasAudio !== undefined
+      ? options.hasAudio !== false
+      : (options.skipConvert ? true : (options.muted !== true && options.volume !== 0));
+    const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
+    const {
+      postFormat,
+      postCodec,
+      wantsAv1,
+      postTargetSizeMB,
+      isWebmRetry,
+      needsPostConvert
+    } = plan;
 
     // Playback speed: the merge retimes the joined output (setpts/atempo) and
     // every duration below moves to the OUTPUT clock once speed is not 1. The
@@ -634,47 +680,31 @@ function registerIpcHandlers() {
     // Export audio (transport volume slider / mute). The multi-segment trim
     // flow (skipConvert) already applied both per segment, so the merge step
     // must not apply them a second time.
+    const mergeVolume = typeof options.volume === 'number' ? options.volume : 1;
     const mergeAudio = options.skipConvert
       ? { muted: false, volume: 1 }
       : {
-          muted: options.muted === true,
-          volume: typeof options.volume === 'number' ? options.volume : 1
+          // At zero volume the track is silent, so drop it instead of paying
+          // for an audio stream that contributes nothing to the file.
+          muted: options.muted === true || mergeVolume === 0,
+          volume: mergeVolume
         };
 
     // Resolve the concrete encoders for the merge re-encode paths. The
     // intermediate merged MP4 always uses the H.264 family (fast, container-
     // consistent); the final container is produced by the post-convert step
     // with the codec-aware encoder (VP9 for WebM+H.264, AV1 when selected).
-    const hwAccel = store.get('hwAccel') || 'auto';
+    const hwAccel = getSettingsStore().get('hwAccel') || 'auto';
     const caps = (await getEncoderCapabilities()) || {};
     const encoder = pickEncoder({ hwAccel, videoCodec: postCodec, encoders: caps });
     const mergeEncoder = pickEncoder({ hwAccel, videoCodec: 'h264', encoders: caps });
     const convertLabel = wantsAv1 ? `AV1 (${postFormat.toUpperCase()})` : postFormat.toUpperCase();
 
-    // Convert the merged file to the final container/codec/size, retrying
-    // with discounted size targets when the first conversion overshoots (the
-    // same bitrate retry as the trim encoder, but for the merge post-convert
-    // step). postConvertMerged deletes its input on success, so when the
-    // input is a disposable intermediate (webm merges write one) each attempt
-    // converts from a fresh copy of the original merge output — otherwise a
-    // retry would find no input. The mp4 in-place case needs no copy: each
-    // attempt re-encodes the previous attempt's output at a lower bitrate.
-    // GIF/MP3 conversions are not bitrate-driven, so they never retry.
-    const sizeRetryable = !!postTargetSizeMB && (postFormat === 'mp4' || postFormat === 'webm');
-    // WebM conversions need two temp-file accommodations that mp4 does not:
-    // the conversion input (the disposable intermediate is deleted on success,
-    // so retries convert from a fresh copy), and the conversion output (WebM
-    // writes straight to the destination with no separate temp, so a failed
-    // or cancelled retry would overwrite the previous good conversion with a
-    // partial file — each attempt targets a sibling temp renamed into place
-    // only on success, same as the trim encoder's retry loop).
-    const isWebmRetry = sizeRetryable && postFormat === 'webm';
-
     // Resolve the output destination BEFORE anything reads outputPath
     // (path.extname below): merge mode passes outputPath=undefined and picks
     // the destination here, via save dialog or the default export dir.
     if (!outputPath) {
-      const mergeTemplate = store.get('filenameTemplateMerge') || DEFAULT_TEMPLATE_MERGE;
+      const mergeTemplate = getSettingsStore().get('filenameTemplateMerge') || DEFAULT_TEMPLATE_MERGE;
       const mergeVars = buildTemplateVars({
         name: options.name || 'Merged Video',
         codec: postCodec,
@@ -682,7 +712,7 @@ function registerIpcHandlers() {
         sizeMB: options.targetSizeMB || null
       });
       const defaultName = `${renderFilenameTemplate(mergeTemplate, mergeVars)}.${postFormat}`;
-      const defaultExportDir = store.get('defaultExportDirectory');
+      const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
       if (defaultExportDir && fs.existsSync(defaultExportDir)) {
         const targetPath = path.join(defaultExportDir, defaultName);
         outputPath = await getUniqueFilePath(targetPath);
@@ -693,101 +723,14 @@ function registerIpcHandlers() {
     }
 
     const outputExt = path.extname(outputPath);
-    const runConvertWithSizeRetry = async (enc) => {
-      const targets = sizeRetryable
-        ? sizeRetryTargets(postTargetSizeMB, MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR)
-        : [postTargetSizeMB];
-      let converted = null;
-      for (let i = 0; i < targets.length; i++) {
-        let attemptInput = mergeOutputPath;
-        let attemptFinal = outputPath;
-        if (isWebmRetry) {
-          attemptInput = path.join(os.tmpdir(), `clipsend-merge-src-${Date.now()}-${i}.mp4`);
-          await fs.promises.copyFile(mergeOutputPath, attemptInput);
-          attemptFinal = `${outputPath.slice(0, -outputExt.length)}.attempt${i}${outputExt}`;
-        }
-        try {
-          // converted is only assigned AFTER the attempt is fully promoted, so
-          // a failed encode or a failed rename leaves it pointing at the last
-          // good conversion (whose file is still at outputPath) — never at an
-          // attempt temp that cleanup is about to delete.
-          const attemptResult = await merger.postConvertMerged(attemptInput, {
-            format: postFormat,
-            resolution: postResolution,
-            targetSizeMB: targets[i],
-            totalDurationSec: (options.totalDurationSec || 0) / mergeSpeed,
-            codec: postCodec,
-            encoder: enc,
-            finalPath: attemptFinal,
-            onProgress: (pct) => sendMergeProgress(Math.round(pct), `Converting to ${convertLabel}...`)
-          });
-          if (isWebmRetry) {
-            await fs.promises.rename(attemptFinal, outputPath);
-            attemptResult.path = outputPath;
-          }
-          converted = attemptResult;
-          // Fits the target, or the last attempt, or no target to chase.
-          if (!postTargetSizeMB || converted.sizeMB <= postTargetSizeMB || i === targets.length - 1) break;
-        } catch (err) {
-          // A cancel anywhere aborts the loop so the caller's cancel handling
-          // runs; the last good conversion is still safe at outputPath because
-          // attempts never wrote there directly.
-          if (/cancell/i.test(String(err.message))) throw err;
-          // First-attempt failures propagate (hardware init, real errors)
-          // exactly as before; a failed retry keeps the previous conversion
-          // instead of losing it.
-          if (i === 0) throw err;
-          break;
-        } finally {
-          if (isWebmRetry) {
-            try { await fs.promises.unlink(attemptInput); } catch (e) { /* ignore */ }
-            try { await fs.promises.unlink(attemptFinal); } catch (e) { /* ignore */ }
-          }
-        }
-      }
-      return converted;
-    };
-
-    const applyPostConvert = async (result) => {
-      if (result.success && (wantsAv1 || postFormat !== 'mp4' || postResolution || postTargetSizeMB)) {
-        const attach = (converted, strategySuffix) => {
-          result.filePath = converted.path;
-          result.finalSizeMB = converted.sizeMB;
-          result.strategy = `${result.strategy} + ${convertLabel} convert${strategySuffix}`;
-          if (sizeRetryable && converted.sizeMB > postTargetSizeMB) {
-            result.warning = `The merged export finished at ${converted.sizeMB} MB, over the ${postTargetSizeMB} MB target. ClipSend re-encoded it at a lower bitrate, but it still could not fit. Try trimming the clips or choosing a smaller target.`;
-          }
-        };
-        try {
-          attach(await runConvertWithSizeRetry(encoder), '');
-        } catch (err) {
-          // Cancelled mid-conversion: the merged file still exists, so surface
-          // the merge as done rather than reporting a failure.
-          if (/cancell/i.test(String(err.message))) return result;
-          // The codec-aware encoder (e.g. av1_nvenc) is listed by every build
-          // but can fail to initialize on GPUs that don't support it (pre-Ada
-          // cards, older iGPUs). Fall back to the CPU encoder for this codec
-          // — resolveCpuEncoder picks the one this FFmpeg actually ships
-          // (libaom-av1 in the bundled build, or libsvtav1 if present).
-          if (isHardwareEncoderFailure(encoder, err && err.ffmpegStderr)) {
-            attach(await runConvertWithSizeRetry(resolveCpuEncoder(postCodec, caps)), ' (CPU)');
-            return result;
-          }
-          throw err;
-        }
-      }
-      return result;
-    };
-
-    // When a post-conversion re-encodes into a non-MP4 container, the merge
-    // itself must write an intermediate MP4 first: the concat output muxer is
-    // chosen by the output extension, and the webm/gif/mp3 muxers reject
-    // H.264/AAC streams (the merge always runs H.264 for speed). The
-    // intermediate is converted to the final container below. The multi-
-    // segment trim flow (skipConvert) pre-encodes segments in the final
-    // codec/container already, so no post-conversion is scheduled there.
-    const needsPostConvert = !options.skipConvert &&
-      (wantsAv1 || postFormat !== 'mp4' || postResolution || postTargetSizeMB);
+    const mergeConverter = createMergeConverter({
+      merger,
+      fs,
+      path,
+      os,
+      isHardwareEncoderFailure,
+      resolveCpuEncoder
+    });
 
     // Disk-space preflight (merge): the intermediate merge output and the
     // final converted file coexist while post-converting (WebM retries keep a
@@ -847,7 +790,30 @@ function registerIpcHandlers() {
 
     try {
       const result = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: mergeEncoderFor, trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
-      const final = await cleanupMergeTemp(await applyPostConvert(result));
+      const final = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
+        result,
+        plan,
+        encoder,
+        caps,
+        convertLabel,
+        mergeOutputPath,
+        outputPath,
+        outputExt,
+        totalDurationSec: (options.totalDurationSec || 0) / mergeSpeed,
+        onProgress: sendMergeProgress
+      }));
+      // The multi-segment trim flow pre-encoded each segment to the target, but
+      // a concatenation can still finish over it. Check the joined file once.
+      if (options.skipConvert) {
+        await mergeConverter.ensureMergedFitsTarget({
+          result: final,
+          plan,
+          encoder: mergeEncoderFor,
+          caps,
+          totalDurationSec: options.totalDurationSec || 0,
+          onProgress: sendMergeProgress
+        });
+      }
       finishExport(win, final, 'Merged video');
       return final;
     } catch (error) {
@@ -855,7 +821,28 @@ function registerIpcHandlers() {
       if (isHardwareEncoderFailure(mergeEncoderFor, error && error.ffmpegStderr)) {
         try {
           const retryResult = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: options.skipConvert ? resolveCpuEncoder(postCodec, caps) : 'libx264', trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
-          const retryFinal = await cleanupMergeTemp(await applyPostConvert(retryResult));
+          const retryFinal = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
+            result: retryResult,
+            plan,
+            encoder,
+            caps,
+            convertLabel,
+            mergeOutputPath,
+            outputPath,
+            outputExt,
+            totalDurationSec: (options.totalDurationSec || 0) / mergeSpeed,
+            onProgress: sendMergeProgress
+          }));
+          if (options.skipConvert) {
+            await mergeConverter.ensureMergedFitsTarget({
+              result: retryFinal,
+              plan,
+              encoder: options.skipConvert ? resolveCpuEncoder(postCodec, caps) : mergeEncoderFor,
+              caps,
+              totalDurationSec: options.totalDurationSec || 0,
+              onProgress: sendMergeProgress
+            });
+          }
           finishExport(win, retryFinal, 'Merged video');
           return retryFinal;
         } catch (retryError) {
@@ -878,11 +865,11 @@ function registerIpcHandlers() {
   });
   
   ipcMain.handle('settings:set', (event, key, value) => {
-    store.set(key, value);
+    getSettingsStore().set(key, value);
     return true;
   });
   
-  ipcMain.handle('settings:getAll', () => store.store);
+  ipcMain.handle('settings:getAll', () => getSettingsStore().store);
 
   // --- Recent files ---
   ipcMain.handle('recent:list', () => readRecentFiles());
@@ -893,7 +880,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('recent:remove', (event, filePath) => {
-    store.set('recentFiles', (store.get('recentFiles') || []).filter(e => e && e.path !== filePath));
+    getSettingsStore().set('recentFiles', (getSettingsStore().get('recentFiles') || []).filter(e => e && e.path !== filePath));
     return true;
   });
 
@@ -902,7 +889,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('recent:clear', () => {
-    store.set('recentFiles', []);
+    getSettingsStore().set('recentFiles', []);
     return true;
   });
 
@@ -915,14 +902,16 @@ function registerIpcHandlers() {
   // to a clipsend-* temp file so FFmpeg can read it by path. The startup sweep
   // owns the lifecycle: baked files are disposable by design.
   ipcMain.handle('util:writeTempImage', async (event, base64Png) => {
+    // Bounded + signature-checked before anything is allocated or written:
+    // this channel takes a renderer-supplied string and creates a file.
+    const decoded = decodePngBase64(base64Png);
+    if (!decoded.success) return decoded;
     try {
-      const data = Buffer.from(String(base64Png || ''), 'base64');
-      if (data.length === 0) return { success: false, error: 'No image data' };
       const filePath = path.join(
         app.getPath('temp'),
         'clipsend-wm-' + Date.now() + '-' + Math.floor(Math.random() * 10000) + '.png'
       );
-      await fs.promises.writeFile(filePath, data);
+      await fs.promises.writeFile(filePath, decoded.data);
       return { success: true, filePath };
     } catch (error) {
       return { success: false, error: error.message };
@@ -985,19 +974,23 @@ function registerIpcHandlers() {
 
   ipcMain.handle('clipboard:copyFile', async (event, filePath) => {
     try {
-      const { exec } = require('child_process');
-      const resolvedPath = path.resolve(filePath);
-      
-      const escapedPath = resolvedPath.replace(/'/g, "''");
-      const psCommand = `Set-Clipboard -LiteralPath '${escapedPath}'`;
-      
+      const resolvedPath = path.resolve(String(filePath || ''));
+
+      // Windows stores a copied file as CF_HDROP, which Electron's clipboard
+      // API cannot write, so PowerShell does it. Pass the path through the
+      // environment and execFile instead of interpolating it into a
+      // "powershell -command" string: no shell parses the path at all, so a
+      // quote/ampersand/backtick in a file name can never become PowerShell
+      // syntax.
       await new Promise((resolve, reject) => {
-        exec(`powershell -command "${psCommand}"`, (error) => {
-          if (error) reject(error);
-          else resolve();
-        });
+        execFile(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:CLIPSEND_CLIP_PATH'],
+          { env: { ...process.env, CLIPSEND_CLIP_PATH: resolvedPath }, windowsHide: true },
+          (error) => (error ? reject(error) : resolve())
+        );
       });
-      
+
       return { success: true };
     } catch (error) {
       console.error('Failed to copy file to clipboard:', error);
@@ -1063,7 +1056,7 @@ function registerIpcHandlers() {
     const caps = await getEncoderCapabilities().catch(() => null);
     return await collectDiagnostics({
       ffmpegPath,
-      store,
+      store: getSettingsStore(),
       app,
       logPath,
       encoderCaps: caps,
@@ -1103,4 +1096,4 @@ function registerIpcHandlers() {
   });
 }
 
-module.exports = { registerIpcHandlers };
+module.exports = { registerIpcHandlers, _internals: { isSafeTempPath } };

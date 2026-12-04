@@ -1,4 +1,5 @@
 const { spawn } = require('child_process');
+const { toInt16Samples } = require('./pcm');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -328,14 +329,15 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
         leftoverBuffer = null;
       }
 
-      const sampleCount = Math.floor(data.length / 2);
       const remainder = data.length % 2;
 
       if (remainder > 0) {
         leftoverBuffer = data.subarray(data.length - remainder);
       }
 
-      const samples = new Int16Array(data.buffer, data.byteOffset, sampleCount);
+      // Shared helper keeps the fast zero-copy view and the rare unaligned
+      // copy path identical to the worker thread's.
+      const samples = toInt16Samples(data);
 
       for (let i = 0; i < samples.length; i++) {
         const val = Math.abs(samples[i]);

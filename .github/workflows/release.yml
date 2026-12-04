@@ -120,6 +120,15 @@ jobs:
           }
           Write-Host "OK: bin\ffmpeg.exe has libdav1d (software AV1 decode)"
 
+          # Parity with build.yml: the export audio gain needs the volume filter,
+          # and a release built on a stale slim artifact would fail every export
+          # with a reduced volume. Fail here rather than shipping it.
+          $filters = & .\bin\ffmpeg.exe -hide_banner -filters 2>&1 | Out-String
+          if ($filters -notmatch '\svolume\s') {
+            throw "Fetched bin\ffmpeg.exe has no volume filter - exports with a reduced volume would fail. Re-run the 'Build Minimal FFmpeg' workflow so the release picks up a volume-capable artifact."
+          }
+          Write-Host "OK: bin\ffmpeg.exe has the volume filter (export audio gain)"
+
       - name: Run Unit Tests
         run: npm test
 

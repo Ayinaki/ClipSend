@@ -43,67 +43,64 @@ describe('window state manager', () => {
     expect(mgr.load()).toBeNull();
   });
 
-  test('load restores saved bounds and maximized flag', () => {
+  test('load restores saved position and maximized flag at the fixed size', () => {
     const store = fakeStore({
-      windowState: { x: 120, y: 60, width: 1280, height: 720, isMaximized: true }
+      windowState: { x: 120, y: 60, isMaximized: true }
     });
     const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
     expect(mgr.load()).toEqual({
-      bounds: { x: 120, y: 60, width: 1280, height: 720 },
+      bounds: { x: 120, y: 60, width: 1500, height: 800 },
       isMaximized: true
     });
   });
 
-  test('drops off-screen coordinates but keeps size', () => {
+  test('drops off-screen coordinates but keeps the fixed size', () => {
     const store = fakeStore({
-      windowState: { x: 9999, y: 9999, width: 1280, height: 720, isMaximized: false }
+      windowState: { x: 9999, y: 9999, isMaximized: false }
     });
     const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
     const loaded = mgr.load();
     expect(loaded.bounds.x).toBeUndefined();
     expect(loaded.bounds.y).toBeUndefined();
-    expect(loaded.bounds.width).toBe(1280);
-    expect(loaded.bounds.height).toBe(720);
+    expect(loaded.bounds.width).toBe(1500);
+    expect(loaded.bounds.height).toBe(800);
   });
 
-  test('drops a mostly-off-screen position (sliver) but keeps size', () => {
+  test('drops a mostly-off-screen position (sliver) but keeps the fixed size', () => {
     const store = fakeStore({
-      windowState: { x: 1919, y: 100, width: 1280, height: 720, isMaximized: false }
+      windowState: { x: 1919, y: 100, isMaximized: false }
     });
     const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
     const loaded = mgr.load();
     expect(loaded.bounds.x).toBeUndefined();
-    expect(loaded.bounds.width).toBe(1280);
+    expect(loaded.bounds.width).toBe(1500);
   });
 
-  test('rejects degenerate saved sizes', () => {
-    const store = fakeStore({ windowState: { x: 0, y: 0, width: 100, height: 100, isMaximized: false } });
-    const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
-    expect(mgr.load()).toBeNull();
-  });
-
-  test('rejects non-numeric saved sizes', () => {
-    const store = fakeStore({ windowState: { width: 'wide', height: 720 } });
-    const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
-    expect(mgr.load()).toBeNull();
-  });
-
-  test('save persists bounds and maximized state', () => {
+  test('save persists position and maximized state only', () => {
     const store = fakeStore();
     const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
     mgr.save({ x: 10, y: 20, width: 1500, height: 800 }, false);
-    expect(store.get('windowState')).toEqual({
-      x: 10, y: 20, width: 1500, height: 800, isMaximized: false
+    expect(store.get('windowState')).toEqual({ x: 10, y: 20, isMaximized: false });
+  });
+
+  test('round-trips a position, applying the fixed window size', () => {
+    const store = fakeStore();
+    const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
+    mgr.save({ x: 300, y: 150 }, true);
+    expect(mgr.load()).toEqual({
+      bounds: { x: 300, y: 150, width: 1500, height: 800 },
+      isMaximized: true
     });
   });
 
-  test('round-trips a full lifecycle', () => {
-    const store = fakeStore();
+  test('ignores a legacy saved size and applies the fixed size', () => {
+    const store = fakeStore({
+      windowState: { x: 300, y: 150, width: 1440, height: 900, isMaximized: false }
+    });
     const mgr = createWindowStateManager(store, fakeScreen(SINGLE_1080P));
-    mgr.save({ x: 300, y: 150, width: 1440, height: 900 }, true);
     expect(mgr.load()).toEqual({
-      bounds: { x: 300, y: 150, width: 1440, height: 900 },
-      isMaximized: true
+      bounds: { x: 300, y: 150, width: 1500, height: 800 },
+      isMaximized: false
     });
   });
 });

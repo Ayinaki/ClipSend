@@ -2,6 +2,8 @@
  * Video Preview Module
  */
 
+import { toFileUrl } from './utils/file-url.js';
+
 export class VideoPreview {
   constructor(videoElement, onTimeUpdate, onDurationChange) {
     this.video = videoElement;
@@ -21,7 +23,9 @@ export class VideoPreview {
   }
 
   load(filePath) {
-    this.video.src = `file://${filePath}`;
+    // Paths go through toFileUrl, not string concatenation: a `#` or `%` in
+    // the file name would otherwise be read as URL syntax and load nothing.
+    this.video.src = toFileUrl(filePath);
     this.video.load();
   }
 

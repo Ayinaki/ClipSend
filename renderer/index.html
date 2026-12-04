@@ -2,6 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <!-- Local-only document: no network fetches, no inline scripts, no frames.
+       file: is spelled out because a file:// document's 'self' origin does not
+       reliably match sibling files. 'unsafe-inline' is limited to styles: the
+       UI sets many style attributes, but scripts get no inline exception. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: blob: data:; font-src 'self' file:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ClipSend</title>
   <link rel="stylesheet" href="styles/index.css">
@@ -155,7 +160,7 @@
 
             <button id="export-merged-btn" class="primary-btn full-width" disabled>Export Merged Video</button>
             <div id="merge-estimate" class="merge-estimate" style="display: none;">
-              <span>Estimated size:</span>
+              <span id="merge-estimate-label">Estimated size:</span>
               <span id="merge-estimate-value" class="merge-estimate-value">&mdash;</span>
             </div>
           </div>

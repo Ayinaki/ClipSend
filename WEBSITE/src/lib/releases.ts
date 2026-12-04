@@ -9,20 +9,27 @@ export type Releases = { entries: ReleaseEntry[]; latestTag: string; installer: 
    Kept current to the last release so the page never renders empty or broken. */
 export const FALLBACK: Releases = {
   entries: [
-    { tag: "v2.2.6", latest: true, notes: [{ text: "Fix missing gifski binary, add existence checks and harden CI", pr: 19 }] },
+    { tag: "v2.4.0", latest: true, notes: [
+      { text: "Live export estimates that update as you change trim, preset, format, resolution or speed" },
+      { text: "Trim to fit in one click, export audio that matches the volume slider, and Tighten for silent lead-ins" },
+      { text: "Watermarks, merge playback speed, seven platform size presets, and free-space checks" },
+      { text: "Waveforms cached between sessions, Open Recent restores your last settings, and a plain-text diagnostics report" },
+      { text: "Fixed muted clips exporting with sound, and long clips refusing to fit a size target" },
+    ] },
+    { tag: "v2.2.7", notes: [{ text: "Fix merge exports failing on a missing destination path", pr: 26 }] },
+    { tag: "v2.2.6", notes: [{ text: "Fix missing gifski binary, add existence checks and harden CI", pr: 19 }] },
     { tag: "v2.2.5", notes: [{ text: "Add post-encode size retry to video exports", pr: 16 }, { text: "Fix multi-trim readout overlap, polish the transport and settings UI", pr: 17 }, { text: "Drop the SignPath signing plan", pr: 12 }] },
     { tag: "v2.2.4", notes: [{ text: "Fix multi-trim merged exports: segPlan is not defined", pr: 9 }] },
     { tag: "v2.2.3", notes: [{ text: "Add WebM export support, VP9 and AV1 with Opus audio", pr: 6 }, { text: "Fix AV1 size-limit exports and the libvpx cross-compile", pr: 7 }] },
     { tag: "v2.2.0", notes: [{ text: "Remappable shortcuts, undo and redo, playback speed, new icon", pr: 2 }] },
-    { tag: "v2.1.1", notes: [{ text: "AV1 in any format, unified progress, tray, encoder profiles", pr: 1 }] },
     { tag: "v2.0.0", notes: [{ text: "UI and workflow overhaul: onboarding, timeline zoom, taskbar progress, window state" }] },
   ],
-  latestTag: "v2.2.6",
+  latestTag: "v2.4.0",
   installer: {
-    filename: "ClipSend.Setup.2.2.6.exe",
-    sizeMB: 111.6,
-    sha256: "d23795bf780e5cd0ac33b8fa03dd44760420d4466664f8931638806cf673c575",
-    url: "https://github.com/Ayinaki/ClipSend/releases/download/v2.2.6/ClipSend.Setup.2.2.6.exe",
+    filename: "ClipSend.Setup.2.4.0.exe",
+    sizeMB: 111.7,
+    sha256: "3c37b576a1f4882cd212d148393479255b99a6ec9a2050dfe44b9c9c52316825",
+    url: "https://github.com/Ayinaki/ClipSend/releases/download/v2.4.0/ClipSend.Setup.2.4.0.exe",
   },
 };
 

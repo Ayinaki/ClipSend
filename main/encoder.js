@@ -322,18 +322,20 @@ class Encoder {
    * Async cleanup of ffmpeg passlog files.
    */
   async _cleanupLogs(logDir, logPrefix) {
-    const log0 = path.join(logDir, `${logPrefix}-0.log`);
-    const logMbtree = path.join(logDir, `${logPrefix}-0.log.mbtree`);
-    
+    // x264 writes more than `<prefix>-0.log`: the .mbtree sidecar and, while a
+    // pass is writing, `.log.temp` / `.log.mbtree.temp` files. A cancelled or
+    // killed 2-pass encode skipped the rename, so those .temp files were left
+    // in the user's export folder for good. The prefix carries a timestamp,
+    // so removing everything that starts with it cannot touch another export.
+    let names;
     try {
-      if (fs.promises?.unlink) await fs.promises.unlink(log0);
-      else if (fs.unlinkSync) fs.unlinkSync(log0);
-    } catch (e) {}
-
-    try {
-      if (fs.promises?.unlink) await fs.promises.unlink(logMbtree);
-      else if (fs.unlinkSync) fs.unlinkSync(logMbtree);
-    } catch (e) {}
+      names = await fs.promises.readdir(logDir);
+    } catch (e) {
+      return;
+    }
+    await Promise.all(names
+      .filter(name => name.startsWith(logPrefix))
+      .map(name => fs.promises.unlink(path.join(logDir, name)).catch(() => {})));
   }
 }
 

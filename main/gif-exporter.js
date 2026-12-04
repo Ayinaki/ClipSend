@@ -37,99 +37,109 @@ class GifExporter {
 
     // 1. Run FFmpeg to extract Y4M
     const y4mPath = outputPath + '.temp.y4m';
-    if (onProgress) onProgress(0, 'Extracting frames...');
-    
-    // Add output path to singlePassArgs (which was built by export-planner)
-    const extractArgs = [...singlePassArgs, '-y', y4mPath];
-    
-    await this._runFfmpeg(extractArgs, clipDuration, (pct) => {
-      if (onProgress) onProgress(pct * 0.3, 'Extracting frames...');
-    });
-
-    if (this.cancelled) {
-      if (fs.existsSync(y4mPath)) fs.unlinkSync(y4mPath);
-      throw new Error('Export cancelled by user');
-    }
-
-    // 2. Descension Loop for Gifski
-    let fps = 30;
-    let quality = 90;
-    let scale = 1.0;
-    const maxBytes = (targetSizeMB || 10) * 1024 * 1024 * 0.95; // 5% safety margin
-
-    let attempt = 1;
+    // Descension-loop state, declared here so the finally block below can
+    // remove whichever attempt file happens to be in flight.
+    let attemptOutputPath = null;
     let finalSize = 0;
-    let success = false;
 
-    while (attempt <= 8) {
-      if (this.cancelled) break;
-      if (onProgress) onProgress(-attempt, `Encoding GIF (Attempt ${attempt})...`);
-      
-      const attemptOutputPath = outputPath + `.attempt${attempt}.gif`;
-      
-      // Calculate scaled dimensions
-      const targetWidth = Math.max(320, Math.round(plan.width * scale));
-      
-      const gifskiArgs = [
-        '-o', attemptOutputPath,
-        '-r', fps.toString(),
-        '-Q', quality.toString(),
-        '-W', targetWidth.toString(),
-        y4mPath
-      ];
+    // Every exit (success, cancel, encode failure, disk error) removes the
+    // raw Y4M and any attempt file. The extraction pipe is usually larger
+    // than the GIF itself, so leaking it on failure used to leave hundreds of
+    // megabytes in the export folder until the next startup sweep (which only
+    // covers %TEMP%, not a user-chosen destination).
+    try {
+      if (onProgress) onProgress(0, 'Extracting frames...');
 
-      await this._runGifski(gifskiArgs);
-      
+      // Add output path to singlePassArgs (which was built by export-planner)
+      const extractArgs = [...singlePassArgs, '-y', y4mPath];
+
+      await this._runFfmpeg(extractArgs, clipDuration, (pct) => {
+        if (onProgress) onProgress(pct * 0.3, 'Extracting frames...');
+      });
+
       if (this.cancelled) {
-        if (fs.existsSync(attemptOutputPath)) fs.unlinkSync(attemptOutputPath);
-        break;
+        throw new Error('Export cancelled by user');
       }
 
-      const stats = fs.statSync(attemptOutputPath);
-      finalSize = stats.size;
-      
-      if (finalSize <= maxBytes || attempt === 8) {
-        // Success or best effort! Rename to final
-        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
-        fs.renameSync(attemptOutputPath, outputPath);
-        success = true;
-        break;
-      } else {
+      // 2. Descension Loop for Gifski
+      let fps = 30;
+      let quality = 90;
+      let scale = 1.0;
+      const maxBytes = (targetSizeMB || 10) * 1024 * 1024 * 0.95; // 5% safety margin
+
+      let attempt = 1;
+
+      while (attempt <= 8) {
+        if (this.cancelled) break;
+        if (onProgress) onProgress(-attempt, `Encoding GIF (Attempt ${attempt})...`);
+
+        attemptOutputPath = outputPath + `.attempt${attempt}.gif`;
+
+        // Calculate scaled dimensions
+        const targetWidth = Math.max(320, Math.round(plan.width * scale));
+
+        const gifskiArgs = [
+          '-o', attemptOutputPath,
+          '-r', fps.toString(),
+          '-Q', quality.toString(),
+          '-W', targetWidth.toString(),
+          y4mPath
+        ];
+
+        await this._runGifski(gifskiArgs);
+
+        if (this.cancelled) break;
+
+        const stats = fs.statSync(attemptOutputPath);
+        finalSize = stats.size;
+
+        if (finalSize <= maxBytes || attempt === 8) {
+          // Success or best effort! Rename to final
+          if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+          fs.renameSync(attemptOutputPath, outputPath);
+          attemptOutputPath = null; // promoted; nothing left to clean up
+          break;
+        }
+
         // Failed, reduce params and loop
         fs.unlinkSync(attemptOutputPath);
-        
+        attemptOutputPath = null;
+
         if (fps > 25) fps = 25;
         else if (fps > 24) fps = 24;
         else if (scale > 0.6) scale -= 0.15;
         else if (quality > 60) quality -= 15;
         else scale -= 0.1;
+        attempt++;
       }
-      attempt++;
+    } finally {
+      for (const tempPath of [y4mPath, attemptOutputPath]) {
+        if (!tempPath) continue;
+        try {
+          if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        } catch (e) { /* best-effort cleanup */ }
+      }
     }
-
-    // Cleanup Y4M
-    if (fs.existsSync(y4mPath)) fs.unlinkSync(y4mPath);
 
     if (this.cancelled) throw new Error('Export cancelled by user');
 
-    const finalSizeMBString = (finalSize / (1024 * 1024)).toFixed(2);
-    
-    if (finalSize > maxBytes) {
-      // We do not throw an error, we just return it with a warning property, 
-      // but wait, `ipcMain.handle('export:start')` expects { success: true, warning: '...' }.
-      // Let's return it like this so the caller knows it succeeded but with a warning.
+    // Numbers, matching the Encoder/Merger result contract (the renderer and
+    // the export modal both treat finalSizeMB as a number).
+    const finalSizeMB = parseFloat((finalSize / (1024 * 1024)).toFixed(2));
+
+    if (finalSize > (targetSizeMB || 10) * 1024 * 1024 * 0.95) {
       return {
         success: true,
         filePath: outputPath,
-        finalSizeMB: finalSizeMBString,
-        warning: `Could not reach target size. Exported at best-effort settings. Final size: ${finalSizeMBString} MB.`
+        finalSizeMB,
+        warning: `Could not reach target size. Exported at best-effort settings. Final size: ${finalSizeMB} MB.`
       };
     }
 
     return {
       success: true,
       filePath: outputPath,
-      finalSizeMB: finalSizeMBString
+      finalSizeMB
     };
   }
 

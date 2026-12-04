@@ -106,12 +106,6 @@ const AUDIO_BUDGET_SHARE = 0.25;
  */
 const MIN_AUDIO_BITRATE_KBPS = 32;
 
-/**
- * How many seconds before the in-point we place the fast (input) seek.
- * The remaining gap is covered by accurate (output) seeking.
- */
-const FAST_SEEK_RUNWAY_SECONDS = 30;
-
 // ---------------------------------------------------------------------------
 // Encoder selection
 // ---------------------------------------------------------------------------
@@ -325,11 +319,9 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
         width = sourceWidth;
         height = sourceHeight;
         
-        const applicableTierIndex = QUALITY_FLOORS.findIndex(
-          t => t.w <= width && t.h <= height
-        );
-        if (applicableTierIndex !== -1) {
-          const tier = QUALITY_FLOORS[applicableTierIndex];
+        const tierIndex = applicableTierIndex(width, height);
+        if (tierIndex !== -1) {
+          const tier = QUALITY_FLOORS[tierIndex];
           if (videoBitrateKbps < tier.minBitrateKbps) {
             warnings.push({
               id: 'bitrate-low-native',
@@ -899,48 +891,89 @@ function sizeLimitFloorError(clipDuration, targetSizeMB, requestedAudioKbps, tot
   return err;
 }
 
+/** Short edge of a quality tier (the tiers are stored landscape). */
+function tierShortEdge(tier) {
+  return Math.min(tier.w, tier.h);
+}
+
+/**
+ * Index of the first quality tier at or below the source's SHORT edge.
+ *
+ * Tiers used to be matched with `t.w <= width && t.h <= height`, which only
+ * makes sense for landscape sources. A portrait 1080x1920 clip matched no
+ * tier until 854x480 (the first tier whose width fits under 1080), so it was
+ * treated as a 480p source and, once the bitrate dropped below the 480p floor,
+ * was downscaled to a LANDSCAPE 854x480 frame with the footage pillarboxed
+ * inside it. Keying off the short edge is what the renderer's own Resolution
+ * list already does, and it gives portrait and landscape sources the same
+ * quality tier for the same number of pixels.
+ */
+function applicableTierIndex(width, height) {
+  const shortEdge = Math.min(width, height);
+  return QUALITY_FLOORS.findIndex(t => tierShortEdge(t) <= shortEdge);
+}
+
+/**
+ * Output dimensions for a tier, preserving the source's orientation and
+ * aspect ratio (long edge rounded to the nearest even pixel).
+ *
+ * Returning the tier's literal 1920x1080 for a portrait source would rotate
+ * the export to landscape and letterbox it, so the tier only supplies the
+ * short edge; the long edge is derived from the source's own ratio. For a
+ * landscape 16:9 source this reproduces the tier's exact dimensions.
+ */
+function scaleToTier(sourceWidth, sourceHeight, tier) {
+  const shortEdge = Math.min(sourceWidth, sourceHeight);
+  const longEdge = Math.max(sourceWidth, sourceHeight);
+  const targetShort = tierShortEdge(tier);
+  const targetLong = Math.max(2, Math.round((longEdge * targetShort / shortEdge) / 2) * 2);
+  return sourceHeight > sourceWidth
+    ? { width: targetShort, height: targetLong }
+    : { width: targetLong, height: targetShort };
+}
+
 /**
  * Decide output resolution.
  */
 function resolveResolution(sourceWidth, sourceHeight, videoBitrateKbps) {
   const warnings = [];
-  const applicableTierIndex = QUALITY_FLOORS.findIndex(
-    t => t.w <= sourceWidth && t.h <= sourceHeight
-  );
+  const sourceTierIndex = applicableTierIndex(sourceWidth, sourceHeight);
 
-  if (applicableTierIndex === -1) {
+  if (sourceTierIndex === -1) {
     return { width: sourceWidth, height: sourceHeight, warnings };
   }
 
-  const sourceTier = QUALITY_FLOORS[applicableTierIndex];
+  const sourceTier = QUALITY_FLOORS[sourceTierIndex];
   if (videoBitrateKbps >= sourceTier.minBitrateKbps) {
     return { width: sourceWidth, height: sourceHeight, warnings };
   }
 
-  for (let i = applicableTierIndex + 1; i < QUALITY_FLOORS.length; i++) {
+  for (let i = sourceTierIndex + 1; i < QUALITY_FLOORS.length; i++) {
     const tier = QUALITY_FLOORS[i];
     if (videoBitrateKbps >= tier.minBitrateKbps) {
+      const dims = scaleToTier(sourceWidth, sourceHeight, tier);
       warnings.push({
         id: 'auto-downscaled',
         title: 'Resolution downscaled',
-        body: `Your ${sourceWidth}x${sourceHeight} source was reduced to ${tier.w}x${tier.h} because the selected file size doesn't allow enough bitrate to maintain full resolution quality.`
+        body: `Your ${sourceWidth}x${sourceHeight} source was reduced to ${dims.width}x${dims.height} because the selected file size doesn't allow enough bitrate to maintain full resolution quality.`
       });
-      return { width: tier.w, height: tier.h, warnings };
+      return { width: dims.width, height: dims.height, warnings };
     }
   }
 
   const smallest = QUALITY_FLOORS[QUALITY_FLOORS.length - 1];
+  const dims = scaleToTier(sourceWidth, sourceHeight, smallest);
   warnings.push({
     id: 'auto-downscaled',
     title: 'Resolution downscaled',
-    body: `Your ${sourceWidth}x${sourceHeight} source was reduced to ${smallest.w}x${smallest.h} because the selected file size doesn't allow enough bitrate to maintain full resolution quality.`
+    body: `Your ${sourceWidth}x${sourceHeight} source was reduced to ${dims.width}x${dims.height} because the selected file size doesn't allow enough bitrate to maintain full resolution quality.`
   });
   warnings.push({
     id: 'bitrate-too-low',
     title: 'Bitrate below quality floor',
-    body: `Video bitrate is ${Math.round(videoBitrateKbps)} kbps, even at the reduced ${smallest.w}x${smallest.h} resolution. Expect visible quality loss in the exported file.`
+    body: `Video bitrate is ${Math.round(videoBitrateKbps)} kbps, even at the reduced ${dims.width}x${dims.height} resolution. Expect visible quality loss in the exported file.`
   });
-  return { width: smallest.w, height: smallest.h, warnings };
+  return { width: dims.width, height: dims.height, warnings };
 }
 
 /**
@@ -1397,6 +1430,8 @@ module.exports = {
     buildDiscountedPlan,
     sizeRetryTargets,
     resolveResolution,
+    applicableTierIndex,
+    scaleToTier,
     computeSeekTimes,
     buildPassArgs,
     normalizeSpeed,
@@ -1409,7 +1444,6 @@ module.exports = {
     QUALITY_FLOORS,
     SAFETY_MARGIN,
     MUXING_OVERHEAD,
-    ABSOLUTE_MIN_VIDEO_BITRATE_KBPS,
-    FAST_SEEK_RUNWAY_SECONDS
+    ABSOLUTE_MIN_VIDEO_BITRATE_KBPS
   }
 };

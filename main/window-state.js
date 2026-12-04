@@ -1,10 +1,11 @@
 /**
  * Window bounds persistence.
  *
- * Remembers the window's position/size and maximized state across restarts
- * via electron-store. A position is dropped (recentered by the OS) when it
- * falls outside every connected display, so an unplugged monitor never
- * strands the window off-screen.
+ * Remembers the window's position and maximized state across restarts via
+ * electron-store. The window is a fixed 1500x800, so size is never restored
+ * (an older save may still contain one; it is ignored). A position is dropped
+ * (recentered by the OS) when it falls outside every connected display, so an
+ * unplugged monitor never strands the window off-screen.
  *
  * The electron store and the screen module are injected for tests (plain
  * Node has neither); the app calls createWindowStateManager() with no args.
@@ -22,14 +23,15 @@ function isOnAnyDisplay(bounds, displays) {
   });
 }
 
-function createWindowStateManager(store, screen) {
+function createWindowStateManager(store, screen, defaultSize = { width: 1500, height: 800 }) {
   // NOTE: the real store must use a name distinct from the settings store in
   // ipc-handlers.js ('config'). conf rewrites the entire config file from an
   // in-memory snapshot on every set, so two default-named stores would
   // silently clobber each other's keys (saving window state would wipe the
   // user's export settings and vice versa). Tests inject a fake store.
-  const stateStore =
-    store || new (require('electron-store'))({ name: 'window-state', defaults: { windowState: null } });
+  // The app passes the shared window-state store (main/store.js); tests inject
+  // a fake. The lazy require keeps this module loadable in plain Node.
+  const stateStore = store || require('./store').getWindowStateStore();
 
   // Resolved lazily inside load() — never at construction, which runs at
   // module load before the app is ready (the electron screen module is only
@@ -54,10 +56,11 @@ function createWindowStateManager(store, screen) {
     }
     if (!saved || typeof saved !== 'object') return null;
 
-    const { x, y, width, height, isMaximized } = saved;
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 400 || height < 300) return null;
-
-    const bounds = { x, y, width, height };
+    const { x, y, isMaximized } = saved;
+    // Size is always the fixed window size. Older saves can still carry
+    // width/height; restoring them into a non-resizable window only made the
+    // stored state disagree with what the user saw.
+    const bounds = { x, y, width: defaultSize.width, height: defaultSize.height };
     const screenRef = getScreen();
     if (Number.isFinite(x) && Number.isFinite(y) && screenRef && typeof screenRef.getAllDisplays === 'function') {
       let displays = [];
@@ -68,7 +71,7 @@ function createWindowStateManager(store, screen) {
       }
       if (!isOnAnyDisplay(bounds, displays)) {
         // Monitor was disconnected or bounds are otherwise unreachable:
-        // keep the size, let the window manager re-center.
+        // let the window manager re-center at the fixed size.
         bounds.x = undefined;
         bounds.y = undefined;
       }
@@ -78,7 +81,12 @@ function createWindowStateManager(store, screen) {
 
   function save(bounds, isMaximized) {
     try {
-      stateStore.set('windowState', { ...bounds, isMaximized: Boolean(isMaximized) });
+      // Position + maximized only. Persisting width/height for a non-resizable
+      // window only invited stale sizes to disagree with the real fixed size.
+      const state = { isMaximized: Boolean(isMaximized) };
+      if (Number.isFinite(bounds.x)) state.x = bounds.x;
+      if (Number.isFinite(bounds.y)) state.y = bounds.y;
+      stateStore.set('windowState', state);
     } catch (e) {
       // A failing write (e.g. disk full) must never break window close.
     }
