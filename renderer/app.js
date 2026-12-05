@@ -1490,6 +1490,119 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Delete the export this panel points at. Deleting is destructive, so the
+  // first click opens an in-panel confirmation that names the file and its
+  // folder; nothing touches disk until the second press. The loaded source is
+  // never a candidate, and the reply carries the real reason on failure.
+  const exportDeleteBtn = document.getElementById('export-delete-btn');
+  const exportDeleteConfirm = document.getElementById('export-delete-confirm');
+  const exportDeleteName = document.getElementById('export-delete-name');
+  const exportDeleteFolder = document.getElementById('export-delete-folder');
+  const exportDeleteConfirmBtn = document.getElementById('export-delete-confirm-btn');
+  const exportDeleteCancelBtn = document.getElementById('export-delete-cancel-btn');
+  const exportDeleteStatus = document.getElementById('export-delete-status');
+  let exportDeleted = false;
+
+  /** File name and folder of a path, for the confirmation and the result line. */
+  function splitExportPath(filePath) {
+    const full = String(filePath || '');
+    const cut = Math.max(full.lastIndexOf('\\'), full.lastIndexOf('/'));
+    return cut > 0 && cut < full.length - 1
+      ? { name: full.slice(cut + 1), folder: full.slice(0, cut) }
+      : { name: full, folder: full };
+  }
+
+  function hideDeleteConfirm() {
+    if (exportDeleteConfirm) exportDeleteConfirm.style.display = 'none';
+  }
+
+  /** One line of result inside the panel. Never claims a delete it did not do. */
+  function setDeleteStatus(message, failed) {
+    if (!exportDeleteStatus) return;
+    exportDeleteStatus.textContent = message || '';
+    exportDeleteStatus.style.display = message ? 'block' : 'none';
+    exportDeleteStatus.style.color = failed ? 'var(--error-color)' : 'var(--text-secondary)';
+  }
+
+  /** Fresh panel: delete offered again, nothing claimed about the last file. */
+  function resetDeleteState() {
+    exportDeleted = false;
+    hideDeleteConfirm();
+    setDeleteStatus('', false);
+    if (exportDeleteBtn) {
+      exportDeleteBtn.style.display = '';
+      exportDeleteBtn.disabled = false;
+    }
+    if (exportOpenFolderBtn) exportOpenFolderBtn.disabled = false;
+    if (exportCopyClipboardBtn) exportCopyClipboardBtn.disabled = false;
+    if (exportDragTarget) {
+      exportDragTarget.classList.remove('deleted');
+      exportDragTarget.draggable = !!currentExportFilePath;
+    }
+  }
+
+  function openDeleteConfirm() {
+    if (!currentExportFilePath || exportDeleted) return;
+    const { name, folder } = splitExportPath(currentExportFilePath);
+    if (exportDeleteName) exportDeleteName.textContent = name;
+    if (exportDeleteFolder) exportDeleteFolder.textContent = `in ${folder}`;
+    setDeleteStatus('', false);
+    if (exportDeleteConfirm) exportDeleteConfirm.style.display = 'flex';
+    if (exportDeleteConfirmBtn) exportDeleteConfirmBtn.focus();
+  }
+
+  async function deleteExportedFile() {
+    const filePath = currentExportFilePath;
+    if (!filePath || exportDeleted) return;
+    const { name, folder } = splitExportPath(filePath);
+    // Saving an export over the loaded clip would make one path both files, and
+    // the source video is the one thing this panel must never remove.
+    if (currentMediaInfo && currentMediaInfo.filePath === filePath) {
+      hideDeleteConfirm();
+      setDeleteStatus('That path is the video you have open, so it was not deleted.', true);
+      return;
+    }
+    if (exportDeleteConfirmBtn) {
+      exportDeleteConfirmBtn.disabled = true;
+      exportDeleteConfirmBtn.textContent = 'Deleting...';
+    }
+    if (exportDeleteBtn) exportDeleteBtn.disabled = true;
+    try {
+      const res = await window.clipSend.deleteExportedFile(filePath);
+      if (!res || !res.success) {
+        hideDeleteConfirm();
+        setDeleteStatus(`Could not delete ${name}: ${(res && res.error) || 'the file is still there.'}`, true);
+        if (exportDeleteBtn) exportDeleteBtn.disabled = false;
+        return;
+      }
+      exportDeleted = true;
+      hideDeleteConfirm();
+      // The file is gone, so the rest of the panel would fail if pressed.
+      if (exportDeleteBtn) exportDeleteBtn.style.display = 'none';
+      if (exportOpenFolderBtn) exportOpenFolderBtn.disabled = true;
+      if (exportCopyClipboardBtn) exportCopyClipboardBtn.disabled = true;
+      if (exportDragTarget) {
+        exportDragTarget.draggable = false;
+        exportDragTarget.classList.add('deleted');
+      }
+      setDeleteStatus(`Deleted ${name} from ${folder}.`, false);
+      toast('Export deleted', 'success');
+    } catch (err) {
+      hideDeleteConfirm();
+      setDeleteStatus(`Could not delete ${name}: ${err.message}`, true);
+      if (exportDeleteBtn) exportDeleteBtn.disabled = false;
+    } finally {
+      if (exportDeleteConfirmBtn) {
+        exportDeleteConfirmBtn.disabled = false;
+        exportDeleteConfirmBtn.textContent = 'Delete File';
+      }
+    }
+  }
+
+  exportDeleteBtn?.addEventListener('click', openDeleteConfirm);
+  exportDeleteCancelBtn?.addEventListener('click', hideDeleteConfirm);
+  exportDeleteConfirmBtn?.addEventListener('click', deleteExportedFile);
+
   if (exportDragTarget) {
     exportDragTarget.addEventListener('dragstart', (e) => {
       e.preventDefault();
@@ -1543,6 +1656,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function showExportModal(filePath, sizeMB, mergeStrategy = null, withCopyButton = false, warnings = []) {
     currentExportFilePath = filePath;
+    resetDeleteState();
     if (exportDragTarget) exportDragTarget.draggable = !!filePath;
     if (exportSavedTo) exportSavedTo.textContent = `Saved to: ${filePath}`;
     if (exportFinalSize) exportFinalSize.textContent = `Final size: ${sizeMB} MB`;

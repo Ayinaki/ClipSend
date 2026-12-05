@@ -653,6 +653,58 @@ select option:disabled {
   margin: 0;
 }
 
+/* Export-complete delete confirmation. Kept inside the panel rather than in a
+   second dialog: the file name and folder have to stay readable while the
+   user decides. */
+.export-delete-confirm {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-1);
+}
+.export-delete-confirm-name {
+  font-size: 12px;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+.export-delete-confirm-folder {
+  font-size: 11px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+.export-delete-confirm-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.export-delete-confirm-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+.export-delete-danger {
+  border-color: var(--error-color);
+  color: var(--error-color);
+}
+#export-delete-status {
+  display: none;
+  font-size: 12px;
+  line-height: 1.4;
+}
+/* Once the export is gone the drag handle has no file left to carry. */
+.export-drag-target.deleted {
+  opacity: 0.45;
+  cursor: default;
+}
+.export-drag-target.deleted:hover {
+  border-color: var(--border-strong);
+  background: var(--hover-bg-soft);
+}
+
 /* --- Custom dropdown (replaces native <select> popups) ---
    Windows draws the open <select> popup as an OS widget that CSS can't
    reach, so utils/dropdown.js swaps each select for a styled button + a

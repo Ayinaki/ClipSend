@@ -56,6 +56,7 @@ function makeClipSendStub() {
     closeWindow: jest.fn(),
     onOpenFiles: jest.fn((callback) => { openFilesHandler = callback; return () => {}; }),
     startFileDrag: jest.fn(),
+    deleteExportedFile: jest.fn(fn),
     pickDirectory: fn,
     checkMergeCompat: jest.fn(async () => ({})),
     startMerge: jest.fn(async () => ({})),
@@ -1046,6 +1047,80 @@ describe('built renderer bundle (smoke)', () => {
 
     document.getElementById('close-export-btn').click();
     expect(dragTarget.draggable).toBe(false);
+  });
+
+  test('export panel deletes the export only after an inline confirmation', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\Exports\\clip.mp4',
+      finalSizeMB: 2.5,
+      strategy: 'concat_demuxer'
+    });
+    window.clipSend.deleteExportedFile.mockResolvedValue({ success: true });
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    const deleteBtn = document.getElementById('export-delete-btn');
+    const confirm = document.getElementById('export-delete-confirm');
+    expect(confirm.style.display).toBe('none');
+
+    // First press only asks, and the question names the file and its folder.
+    deleteBtn.click();
+    expect(confirm.style.display).toBe('flex');
+    expect(document.getElementById('export-delete-name').textContent).toBe('clip.mp4');
+    expect(document.getElementById('export-delete-folder').textContent).toBe('in C:\\Exports');
+    expect(window.clipSend.deleteExportedFile).not.toHaveBeenCalled();
+
+    document.getElementById('export-delete-confirm-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.deleteExportedFile).toHaveBeenCalledWith('C:\\Exports\\clip.mp4');
+    // The panel says the file is gone and stops offering actions that would fail.
+    expect(deleteBtn.style.display).toBe('none');
+    expect(document.getElementById('export-open-folder-btn').disabled).toBe(true);
+    expect(document.getElementById('export-drag-target').draggable).toBe(false);
+    expect(document.getElementById('export-delete-status').textContent)
+      .toBe('Deleted clip.mp4 from C:\\Exports.');
+
+    document.getElementById('close-export-btn').click();
+  });
+
+  test('a locked export stays put and the panel shows the reason', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\Exports\\locked.mp4',
+      finalSizeMB: 2.5,
+      strategy: 'concat_demuxer'
+    });
+    window.clipSend.deleteExportedFile.mockResolvedValue({
+      success: false,
+      error: 'The file is open in another app. Close it, then try again.'
+    });
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    document.getElementById('export-delete-btn').click();
+    document.getElementById('export-delete-confirm-btn').click();
+    await flushAsync();
+
+    const deleteBtn = document.getElementById('export-delete-btn');
+    const status = document.getElementById('export-delete-status');
+    // Not deleted: the button stays, the other actions stay usable, and the
+    // reason is on screen instead of a silent no-op.
+    expect(deleteBtn.style.display).toBe('');
+    expect(deleteBtn.disabled).toBe(false);
+    expect(document.getElementById('export-open-folder-btn').disabled).toBe(false);
+    expect(status.style.display).toBe('block');
+    expect(status.textContent).toContain('Could not delete locked.mp4');
+    expect(status.textContent).toContain('The file is open in another app.');
+
+    document.getElementById('close-export-btn').click();
   });
 
   test('merge sidebar no longer forces full height so export settings stay visible', () => {

@@ -60,6 +60,10 @@ contextBridge.exposeInMainWorld('clipSend', {
   pickDirectory: () => ipcRenderer.invoke('dialog:pickDirectory'),
   detectEncoders: () => ipcRenderer.invoke('encoder:detect'),
   showItemInFolder: (filePath) => ipcRenderer.invoke('shell:showItemInFolder', filePath),
+  // Removes the exported file the complete panel is showing. Only that one
+  // file: main refuses anything that is not a regular file and reports the
+  // real reason when Windows will not let go of it.
+  deleteExportedFile: (filePath) => ipcRenderer.invoke('export:deleteFile', filePath),
   copyFileToClipboard: (filePath) => ipcRenderer.invoke('clipboard:copyFile', filePath),
   // Fallback for Explorer's CF_HDROP paste, which has no path in renderer File
   // objects. Main reads the Windows file-drop list with PowerShell.

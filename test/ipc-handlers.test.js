@@ -148,6 +148,38 @@ describe('registered IPC handlers', () => {
     expect(startDrag).not.toHaveBeenCalled();
   });
 
+  test('export:deleteFile removes exactly the exported file', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-'));
+    const exported = path.join(dir, 'clip.mp4');
+    const sibling = path.join(dir, 'keep.mp4');
+    fs.writeFileSync(exported, 'video');
+    fs.writeFileSync(sibling, 'keep');
+
+    try {
+      await expect(handler('export:deleteFile')(null, exported)).resolves.toEqual({ success: true });
+      expect(fs.existsSync(exported)).toBe(false);
+      expect(fs.existsSync(sibling)).toBe(true);
+      expect(fs.existsSync(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('export:deleteFile refuses a directory and explains a missing file', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-dir-'));
+    try {
+      const refused = await handler('export:deleteFile')(null, dir);
+      expect(refused.success).toBe(false);
+      expect(fs.existsSync(dir)).toBe(true);
+
+      const missing = await handler('export:deleteFile')(null, path.join(dir, 'gone.mp4'));
+      expect(missing.success).toBe(false);
+      expect(missing.error).toMatch(/already gone/i);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('trim:detectSilence forwards the selected audio track timing', async () => {
     detectSilence.mockResolvedValueOnce(null);
     const response = await handler('trim:detectSilence')(null, {

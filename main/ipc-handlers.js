@@ -294,6 +294,28 @@ async function limitConcurrentSettled(items, concurrencyLimit, fn) {
   return results;
 }
 
+/**
+ * Turn a failed unlink into a sentence the export panel can show. Windows
+ * reports a file another app still has open as EBUSY or EPERM depending on how
+ * it was opened, and both need their own guidance instead of a raw code.
+ */
+function describeDeleteFailure(error) {
+  switch (error && error.code) {
+    case 'ENOENT':
+      return 'The file is already gone.';
+    case 'EBUSY':
+      return 'The file is open in another app. Close it, then try again.';
+    case 'EPERM':
+    case 'EACCES':
+      return 'Windows did not allow the delete. Close any app using the file, or check the folder permissions.';
+    case 'EISDIR':
+    case 'ENOTEMPTY':
+      return 'That path is a folder, not a file.';
+    default:
+      return (error && error.message) || 'The file could not be deleted.';
+  }
+}
+
 async function registerIpcHandlers() {
   await initStores();
   sweepOrphanedTempFiles();
@@ -1048,6 +1070,27 @@ async function registerIpcHandlers() {
 
   ipcMain.handle('shell:showItemInFolder', (event, filePath) => {
     shell.showItemInFolder(filePath);
+  });
+
+  // Delete the exported file the complete panel points at. Only that exact
+  // path is unlinked: no directory, no siblings, and never the loaded source
+  // (the renderer refuses that case). The reply carries the reason instead of
+  // throwing, because "it is open in Discord" has to read as words.
+  ipcMain.handle('export:deleteFile', async (event, filePath) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { success: false, error: 'No file path was given.' };
+    }
+    const resolvedPath = path.resolve(filePath);
+    try {
+      const stats = await fs.promises.lstat(resolvedPath);
+      if (!stats.isFile()) {
+        return { success: false, error: 'That path is not a file, so nothing was deleted.' };
+      }
+      await fs.promises.unlink(resolvedPath);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describeDeleteFailure(error), code: error.code || null };
+    }
   });
 
   // Native file drag for the export-complete modal. The renderer prevents the

@@ -935,8 +935,19 @@
               <span>or any chat, app, or folder</span>
             </span>
           </div>
+          <div id="export-delete-confirm" class="export-delete-confirm">
+            <div class="export-delete-confirm-name">Delete <strong id="export-delete-name"></strong>?</div>
+            <div id="export-delete-folder" class="export-delete-confirm-folder"></div>
+            <div class="export-delete-confirm-note">The export is removed from disk. Your source video is not touched.</div>
+            <div class="export-delete-confirm-actions">
+              <button id="export-delete-cancel-btn" class="secondary-btn">Keep File</button>
+              <button id="export-delete-confirm-btn" class="secondary-btn export-delete-danger">Delete File</button>
+            </div>
+          </div>
+          <div id="export-delete-status"></div>
           <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px;">
             <button id="export-copy-clipboard-btn" class="secondary-btn" style="display: none; margin-right: auto;">Copy to Clipboard</button>
+            <button id="export-delete-btn" class="secondary-btn">Delete File</button>
             <button id="export-open-folder-btn" class="secondary-btn">Open Folder</button>
             <button id="export-ok-btn" class="primary-btn">OK</button>
           </div>
