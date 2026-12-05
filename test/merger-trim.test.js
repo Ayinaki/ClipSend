@@ -580,6 +580,40 @@ describe('Merger.runMerge with trims', () => {
     expect(result.strategy).toBe('concat_filter (per-clip audio)');
   });
 
+  test('a cleaned clip whose only input is a trim temp still joins losslessly', async () => {
+    // Remove Dead Air on a merge clip pre-encodes every kept span with the
+    // chosen track mapped to ordinal 0. Reading the original selection forced a
+    // filter join with one -i per span, which overflows the Windows command line
+    // once a long source keeps hundreds of them.
+    useProbeJson(MULTI_TRACK_PROBE_JSON);
+    const runPromise = merger.runMerge(
+      ['C:\\cleaned.mp4', 'C:\\other.mp4'],
+      'C:\\out-cleaned.mp4',
+      onProgress,
+      {
+        trims: [
+          { audioOrdinal: 1, segments: [{ startSec: 2, endSec: 5 }] },
+          { audioOrdinal: 0 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    expect(mockSpawn.mock.calls[0][1]).toContain('0:a:1?');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    const joinArgs = mockSpawn.mock.calls[1][1];
+    expect(joinArgs).not.toContain('-filter_complex');
+    expect(joinArgs[joinArgs.indexOf('-c') + 1]).toBe('copy');
+
+    completeProcess(processes[1]);
+    const result = await runPromise;
+    expect(result.strategy).toBe('concat_demuxer');
+  });
+
   test('multi-track sources that all select track 0 still take the lossless path', async () => {
     useProbeJson(MULTI_TRACK_PROBE_JSON);
     const runPromise = merger.runMerge(
@@ -1002,5 +1036,34 @@ describe('Merger.postConvertMerged size targeting', () => {
 
     completeProcess(processes[1]);
     await runPromise;
+  });
+});
+
+describe('filtered join batching', () => {
+  test('splits a large join so no command carries every span', async () => {
+    const merger = new Merger();
+    const filterCalls = [];
+    const demuxCalls = [];
+    merger._runConcatFilter = jest.fn(async (files) => { filterCalls.push(files.length); });
+    merger._runConcatDemuxer = jest.fn(async (files) => { demuxCalls.push(files.length); });
+
+    const count = 90;
+    const files = Array.from({ length: count }, (_, i) => path.join('C:', 'tmp', `seg-${i}.mp4`));
+    const clips = Array.from({ length: count }, () => ({
+      width: 1920, height: 1080, fps: 30, duration: 2
+    }));
+
+    await merger._runFilteredJoin(
+      files,
+      clips,
+      new Array(count).fill(0),
+      path.join('C:', 'tmp', 'out.mp4'),
+      180,
+      () => {},
+      { encoder: 'libx264', codec: 'h264', speed: 1, watermark: null, audio: { muted: false, volume: 1 } }
+    );
+
+    expect(filterCalls).toEqual([40, 40, 10]);
+    expect(demuxCalls).toEqual([3]);
   });
 });
