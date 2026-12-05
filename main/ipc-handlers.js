@@ -488,11 +488,15 @@ async function registerIpcHandlers() {
   // Reuses the waveform extraction's PCM analysis, so finding the first and
   // last audible moment costs no extra FFmpeg pass and shares the peaks cache.
   // `bounds` is null when there is nothing worth trimming.
-  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec }) => {
+  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec, threshold, minSilenceSec, preset, adaptive }) => {
     try {
       const options = {};
       if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
       if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
+      if (Number.isFinite(threshold)) options.threshold = threshold;
+      if (Number.isFinite(minSilenceSec)) options.minSilenceSec = minSilenceSec;
+      if (typeof preset === 'string' && preset) options.preset = preset;
+      if (adaptive === true) options.adaptive = true;
       const bounds = await detectSilence(filePath, audioIndex, clipDuration, options);
       if (!bounds || !bounds.hasSilence) return { success: true, bounds: null };
       return { success: true, bounds };
@@ -505,15 +509,22 @@ async function registerIpcHandlers() {
   // returns the audible spans between them, so the renderer can replace that
   // trim with multi-trim segments. The 0.8s floor keeps natural pauses between
   // sentences from being treated as dead air.
-  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec }) => {
+  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec, threshold, minSilenceSec, paddingSec, preset, adaptive }) => {
     try {
       // Optional In/Out range keeps the scan inside the current edit. Older
-      // callers that omit it still get a whole-clip scan.
-      const options = { minSilenceSec: 0.8 };
+      // callers that omit it still get a whole-clip scan. Presets and explicit
+      // values are resolved in silence-service so Trim and Merge share one
+      // contract.
+      const options = {};
       if (Number.isFinite(startSec)) options.startSec = startSec;
       if (Number.isFinite(endSec)) options.endSec = endSec;
       if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
       if (Number.isFinite(audioDurationSec) && audioDurationSec > 0) options.audioDurationSec = audioDurationSec;
+      if (Number.isFinite(threshold)) options.threshold = threshold;
+      if (Number.isFinite(minSilenceSec)) options.minSilenceSec = minSilenceSec;
+      if (Number.isFinite(paddingSec)) options.paddingSec = paddingSec;
+      if (typeof preset === 'string' && preset) options.preset = preset;
+      if (adaptive === true) options.adaptive = true;
       const result = await detectDeadAir(filePath, audioIndex, clipDuration, options);
       return { success: true, result };
     } catch (error) {
@@ -826,7 +837,20 @@ async function registerIpcHandlers() {
       // inside this try; the finally releases one hold after the last of them.
       startExportSleepBlocker();
       sleepBlockerStarted = true;
-      const result = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: mergeEncoderFor, trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
+      // Multi-segment MP3 exports arrive as one already-encoded MP3 per
+      // audible span. Joining them with the audio concat demuxer avoids a
+      // second lossy encode and matches the single-file promise.
+      if (options.audioOnly === true || (options.skipConvert === true && options.format === 'mp3')) {
+        const audioResult = await merger.concatAudio(
+          filePaths,
+          outputPath,
+          sendMergeProgress,
+          options.totalDurationSec || 0
+        );
+        finishExport(win, audioResult, 'MP3');
+        return audioResult;
+      }
+      const result = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: mergeEncoderFor, trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume, audioEdgeFadeSec: options.audioEdgeFadeSec });
       const final = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
         result,
         plan,
@@ -857,7 +881,7 @@ async function registerIpcHandlers() {
       // If a hardware encoder failed during merge re-encode, retry with CPU
       if (isHardwareEncoderFailure(mergeEncoderFor, error && error.ffmpegStderr)) {
         try {
-          const retryResult = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: options.skipConvert ? resolveCpuEncoder(postCodec, caps) : 'libx264', trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume });
+          const retryResult = await merger.runMerge(filePaths, mergeOutputPath, sendMergeProgress, { encoder: options.skipConvert ? resolveCpuEncoder(postCodec, caps) : 'libx264', trims, codec: mergeCodec, speed: mergeSpeed, watermark: mergeWatermark, muted: mergeAudio.muted, volume: mergeAudio.volume, audioEdgeFadeSec: options.audioEdgeFadeSec });
           const retryFinal = await cleanupMergeTemp(await mergeConverter.applyPostConvert({
             result: retryResult,
             plan,

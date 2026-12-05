@@ -1018,7 +1018,7 @@ describe('calculatePlan — WebM format', () => {
 // ---------------------------------------------------------------------------
 
 describe('calculatePlan — playback speed', () => {
-  const CAPS_WITH_ATEMPO = { libx264: true, atempo: true };
+  const CAPS_WITH_ATEMPO = { libx264: true, atempo: true, volume: true };
   const CAPS_NO_ATEMPO = { libx264: true, atempo: false };
 
   /** The -vf value (filters are joined into one string) or null. */
@@ -1095,6 +1095,58 @@ describe('calculatePlan — playback speed', () => {
     expect(plan.singlePassArgs[tIdx + 1]).toBe('40.000');
     // 1.5x is a single atempo instance
     expect(afArg(plan.singlePassArgs)).toBe('atempo=1.500');
+  });
+
+  test('multi-segment edge fades ride the volume filter without a second pass', () => {
+    const plan = calculatePlan(media1080p, 0, 60, sizeLimitSettings(10, {
+      playbackSpeed: 2,
+      audioEdgeFadeSec: 0.02,
+      hwAccel: 'cpu',
+      encoders: CAPS_WITH_ATEMPO
+    }));
+    const chain = afArg(plan.pass2Args);
+    expect(chain).toContain('atempo=2.000');
+    expect(chain).toContain("volume=volume='");
+    // 0.02s of source room tone at 2x is 0.01s on the output clock.
+    expect(chain).toContain('t/0.01');
+    expect(chain).toContain('(30-t)/0.01');
+    expect(chain).toContain(':eval=frame');
+  });
+
+  test('edge fades stay inside padding after a speed change', () => {
+    const plan = calculatePlan(media1080p, 0, 60, sizeLimitSettings(10, {
+      playbackSpeed: 3,
+      audioEdgeFadeSec: 0.06,
+      hwAccel: 'cpu',
+      encoders: CAPS_WITH_ATEMPO
+    }));
+    const chain = afArg(plan.pass2Args);
+    expect(chain).toContain('atempo=2,atempo=1.500');
+    // 0.06s of source room tone at 3x is 0.02s after atempo.
+    expect(chain).toContain('t/0.02');
+    expect(chain).not.toContain('t/0.06');
+  });
+
+  test('a cleaned range can fade only the edge that kept room tone', () => {
+    const plan = calculatePlan(media1080p, 0, 60, sizeLimitSettings(10, {
+      audioEdgeFadeSec: 0.06,
+      audioEdgeFadeInSec: 0,
+      audioEdgeFadeOutSec: 0.06,
+      hwAccel: 'cpu',
+      encoders: CAPS_WITH_ATEMPO
+    }));
+    const chain = afArg(plan.pass2Args);
+    expect(chain).toContain('if(gt(t,');
+    expect(chain).toContain('(60-t)/0.06');
+    expect(chain).not.toContain('if(lt(t,');
+  });
+
+  test('MP3 edge fades also use the volume expression', () => {
+    const plan = calculatePlan(media1080p, 0, 60, {
+      mode: 'size-limit', targetSizeMB: 10, outputFormat: 'mp3',
+      audioEdgeFadeSec: 0.05, encoders: CAPS_WITH_ATEMPO
+    });
+    expect(afArg(plan.singlePassArgs)).toContain('t/0.05');
   });
 
   test('3x speed chains atempo instances (2x then 1.5x)', () => {
@@ -1598,7 +1650,7 @@ describe('calculatePlan — export audio', () => {
     }));
     const args = plan.isSinglePass ? plan.singlePassArgs : plan.pass2Args;
     expect(args).toContain('-af');
-    expect(args[args.indexOf('-af') + 1]).toContain('volume=0.5');
+    expect(args[args.indexOf('-af') + 1]).toContain('volume=volume=\'0.5\'');
   });
 
   test('unity volume adds no audio filter at all', () => {
@@ -1619,7 +1671,7 @@ describe('calculatePlan — export audio', () => {
     const args = plan.isSinglePass ? plan.singlePassArgs : plan.pass2Args;
     const chain = args[args.indexOf('-af') + 1];
     expect(chain).toMatch(/atempo=/);
-    expect(chain).toMatch(/volume=0\.5/);
+    expect(chain).toMatch(/volume=volume='0\.5'/);
     expect(chain.indexOf('atempo')).toBeLessThan(chain.indexOf('volume'));
   });
 

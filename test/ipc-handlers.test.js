@@ -155,7 +155,6 @@ describe('registered IPC handlers', () => {
 
     expect(response).toEqual({ success: true, result });
     expect(detectDeadAir).toHaveBeenCalledWith('clip.mp4', 0, 7, {
-      minSilenceSec: 0.8,
       startSec: 2,
       endSec: 5,
       audioStartSec: 1.5,

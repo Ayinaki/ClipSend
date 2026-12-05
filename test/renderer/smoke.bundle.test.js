@@ -295,19 +295,19 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
   });
 
-  test('Remove Dead Air is disabled for the separate-file formats', () => {
+  test('Remove Dead Air is disabled only for GIF, which cannot join spans', () => {
     const button = document.getElementById('remove-dead-air-btn');
     const format = document.getElementById('format-select');
 
-    for (const unsupported of ['mp3', 'gif']) {
-      format.value = unsupported;
-      format.dispatchEvent(new window.Event('change', { bubbles: true }));
-      expect(button.disabled).toBe(true);
-    }
-
-    format.value = 'mp4';
+    format.value = 'gif';
     format.dispatchEvent(new window.Event('change', { bubbles: true }));
-    expect(button.disabled).toBe(false);
+    expect(button.disabled).toBe(true);
+
+    for (const supported of ['mp3', 'mp4', 'webm']) {
+      format.value = supported;
+      format.dispatchEvent(new window.Event('change', { bubbles: true }));
+      expect(button.disabled).toBe(false);
+    }
   });
 
   async function loadTrimForDeadAir() {
@@ -461,6 +461,14 @@ describe('built renderer bundle (smoke)', () => {
     button.click();
     await flushAsync();
 
+    // Review first: the scan must not replace the edit until Apply, and the
+    // modal preview must show all three removed spans.
+    expect(document.getElementById('dead-air-modal').style.display).toBe('flex');
+    expect(document.querySelectorAll('#dead-air-preview .dead-air-preview-gap')).toHaveLength(3);
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+
     expect(document.getElementById('multi-trim-enable').checked).toBe(true);
     expect(document.getElementById('trim-segment-indicator').textContent).toBe('Segment 1 / 2');
     expect(document.querySelector('.toast').textContent).toContain('from 0:00-0:10');
@@ -483,6 +491,92 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
     expect(button.disabled).toBe(false);
     expect(document.getElementById('tighten-btn').disabled).toBe(false);
+  });
+
+  test('a cleaned MP3 export writes mp3 spans and joins them through merge:export', async () => {
+    await loadTrimForDeadAir();
+    const format = document.getElementById('format-select');
+    format.value = 'mp3';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 5, endSec: 7 }],
+        removedSec: 2,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+
+    // MP3 always joins its spans, so it must not offer a separate-files mode.
+    expect(document.getElementById('multi-export-mode-container').style.display).toBe('none');
+
+    window.clipSend.getTempPath = jest.fn(async () => 'C:\\Temp');
+    window.clipSend.resolveMergeDestination = jest.fn(async () => 'C:\\out.mp3');
+    window.clipSend.calculatePlan = jest.fn(async ({ trimIn, trimOut }) => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp3', encoder: 'libmp3lame', codec: null,
+        width: 0, height: 0, clipDuration: trimOut - trimIn,
+        audioBitrateKbps: 192, targetSizeMB: 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.startExport = jest.fn(async ({ outputPath }) => ({
+      success: true, filePath: outputPath, finalSizeMB: '0.1'
+    }));
+    window.clipSend.startMerge = jest.fn(async () => ({
+      success: true, filePath: 'C:\\out.mp3', finalSizeMB: '0.2', strategy: 'Audio concat'
+    }));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    document.getElementById('export-btn').click();
+    for (let i = 0; i < 20 && !window.clipSend.startMerge.mock.calls.length; i++) {
+      await flushAsync();
+    }
+
+    expect(window.clipSend.startExport).toHaveBeenCalledTimes(2);
+    for (const call of window.clipSend.startExport.mock.calls) {
+      expect(call[0].outputPath.endsWith('.mp3')).toBe(true);
+      expect(call[0].plan.outputFormat).toBe('mp3');
+    }
+    expect(window.clipSend.startMerge).toHaveBeenCalledTimes(1);
+    const mergeOptions = window.clipSend.startMerge.mock.calls[0][3];
+    expect(mergeOptions).toMatchObject({ audioOnly: true, format: 'mp3', skipConvert: true });
+  });
+
+  test('Escape dismisses the review without applying or leaving preview bands', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }, { startSec: 9, endSec: 10 }],
+        removedSec: 4,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushAsync();
+    expect(document.getElementById('dead-air-modal').style.display).toBe('none');
+    expect(document.querySelectorAll('#dead-air-preview .dead-air-preview-gap')).toHaveLength(0);
+
+    // A hidden Apply must not fire after the review was dismissed.
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
   });
 
   test('a fully audible clip says no dead air, not no usable audio', async () => {
@@ -545,7 +639,7 @@ describe('built renderer bundle (smoke)', () => {
       'dead-air-source.mp4',
       0,
       10,
-      { audioStartSec: 0, audioDurationSec: 10 }
+      { audioStartSec: 0, audioDurationSec: 10, preset: 'natural', paddingSec: 0.08 }
     );
     deadAir.click();
     expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
@@ -569,7 +663,7 @@ describe('built renderer bundle (smoke)', () => {
     await flushAsync();
     expect(button.disabled).toBe(true);
 
-    format.value = 'mp3';
+    format.value = 'gif';
     format.dispatchEvent(new window.Event('change', { bubbles: true }));
     resolveDetection({
       success: true,

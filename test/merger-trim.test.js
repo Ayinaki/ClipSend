@@ -44,6 +44,58 @@ describe('normalizeTrimPlan', () => {
     const plan = normalizeTrimPlan(filePaths, trims, durations);
     expect(plan[0].isTrimmed).toBe(false);
   });
+
+  test('normalizes multiple kept ranges from Remove Dead Air', () => {
+    const plan = normalizeTrimPlan(['a.mp4'], [{
+      segments: [
+        { startSec: 20, endSec: 23 },
+        { startSec: 5, endSec: 8 },
+        { startSec: 31, endSec: 31.05 }
+      ]
+    }], [100]);
+    expect(plan[0]).toMatchObject({
+      trimIn: 5,
+      trimOut: 23,
+      trimDuration: 6,
+      isTrimmed: true
+    });
+    expect(plan[0].segments).toEqual([
+      { startSec: 5, endSec: 8 },
+      { startSec: 20, endSec: 23 }
+    ]);
+  });
+
+  test('keeps a single cleaned span so its fade survives normalization', () => {
+    const plan = normalizeTrimPlan(['a.mp4'], [{
+      segments: [{ startSec: 2, endSec: 8 }]
+    }], [10]);
+    expect(plan[0]).toMatchObject({ trimIn: 2, trimOut: 8, trimDuration: 6, isTrimmed: true });
+    expect(plan[0].segments).toEqual([{ startSec: 2, endSec: 8 }]);
+  });
+
+  test('carries per-edge fade lengths through normalization', () => {
+    const plan = normalizeTrimPlan(['a.mp4'], [{
+      segments: [{ startSec: 0, endSec: 8, fadeInSec: 0, fadeOutSec: 0.08 }]
+    }], [10]);
+    expect(plan[0].segments).toEqual([
+      { startSec: 0, endSec: 8, fadeInSec: 0, fadeOutSec: 0.08 }
+    ]);
+  });
+
+  test('clamps kept ranges to the clip and ignores unusable ones', () => {
+    const plan = normalizeTrimPlan(['a.mp4'], [{
+      segments: [
+        { startSec: -2, endSec: 2 },
+        { startSec: 98, endSec: 120 },
+        { startSec: 40, endSec: 40.1 }
+      ]
+    }], [100]);
+    expect(plan[0].segments).toEqual([
+      { startSec: 0, endSec: 2 },
+      { startSec: 98, endSec: 100 }
+    ]);
+    expect(plan[0].trimDuration).toBe(4);
+  });
 });
 
 // --- runMerge with per-clip trims (spawn/execFile mocked) ---
@@ -233,6 +285,136 @@ describe('Merger.runMerge with trims', () => {
     completeProcess(processes[0]);
     await flush();
     await runPromise;
+  });
+
+  test('a one-span cleanup does not fade an edge that starts on speech', async () => {
+    const runPromise = merger.runMerge(
+      ['C:\\a.mp4', 'C:\\b.mp4'],
+      'C:\\out.mp4',
+      onProgress,
+      {
+        audioEdgeFadeSec: 0.06,
+        trims: [
+          { segments: [{ startSec: 0, endSec: 8, fadeInSec: 0, fadeOutSec: 0.06 }] },
+          { trimIn: 0, trimOut: 10 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const trimArgs = mockSpawn.mock.calls[0][1];
+    const fadeArg = trimArgs[trimArgs.indexOf('-af') + 1];
+    expect(fadeArg).toContain("volume=volume='");
+    expect(fadeArg).toContain('(8-t)/0.06');
+    expect(fadeArg).not.toContain('if(lt(t,');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    completeProcess(processes[1]);
+    await runPromise;
+  });
+
+  test('a one-span cleanup still applies its edge fade', async () => {
+    const runPromise = merger.runMerge(
+      ['C:\\a.mp4', 'C:\\b.mp4'],
+      'C:\\out.mp4',
+      onProgress,
+      {
+        audioEdgeFadeSec: 0.06,
+        trims: [
+          { segments: [{ startSec: 2, endSec: 8 }] },
+          { trimIn: 0, trimOut: 10 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const trimArgs = mockSpawn.mock.calls[0][1];
+    expect(trimArgs[trimArgs.indexOf('-ss') + 1]).toBe('2.000');
+    expect(trimArgs[trimArgs.indexOf('-t') + 1]).toBe('6.000');
+    const fadeArg = trimArgs[trimArgs.indexOf('-af') + 1];
+    expect(fadeArg).toContain("volume=volume='");
+    expect(fadeArg).toContain('t/0.06');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    completeProcess(processes[1]);
+    await runPromise;
+  });
+
+  test('encodes every kept range before concat when a clip was cleaned', async () => {
+    const runPromise = merger.runMerge(
+      ['C:\\a.mp4', 'C:\\b.mp4'],
+      'C:\\out.mp4',
+      onProgress,
+      {
+        trims: [
+          { segments: [{ startSec: 1, endSec: 2 }, { startSec: 4, endSec: 5 }] },
+          { trimIn: 0, trimOut: 10 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const firstArgs = mockSpawn.mock.calls[0][1];
+    expect(firstArgs[firstArgs.indexOf('-ss') + 1]).toBe('1.000');
+    expect(firstArgs[firstArgs.indexOf('-t') + 1]).toBe('1.000');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    const secondArgs = mockSpawn.mock.calls[1][1];
+    expect(secondArgs[secondArgs.indexOf('-ss') + 1]).toBe('4.000');
+    expect(secondArgs[secondArgs.indexOf('-t') + 1]).toBe('1.000');
+    const firstTemp = firstArgs[firstArgs.length - 1];
+    const secondTemp = secondArgs[secondArgs.length - 1];
+    expect(firstTemp).not.toBe(secondTemp);
+    completeProcess(processes[1]);
+
+    await flush();
+    expect(processes.length).toBe(3);
+    const concatArgs = mockSpawn.mock.calls[2][1];
+    const listPath = concatArgs[concatArgs.indexOf('-i') + 1];
+    const listContents = fs.promises.writeFile.mock.calls.find(c => c[0] === listPath)?.[1] || '';
+    expect(listContents).toContain(firstTemp.replace(/\\/g, '/'));
+    expect(listContents).toContain(secondTemp.replace(/\\/g, '/'));
+    expect(listContents).toContain('C:/b.mp4');
+    completeProcess(processes[2]);
+
+    const result = await runPromise;
+    expect(result.success).toBe(true);
+    expect(result.trimmedClips).toBe(1);
+    expect(onProgress).toHaveBeenCalledWith(expect.any(Number), expect.stringContaining('part 1/2'));
+  });
+
+  test('concatAudio joins encoded spans with a copy, not another encode', async () => {
+    const runPromise = merger.concatAudio(
+      ['C:\\seg1.mp3', 'C:\\seg2.mp3'],
+      'C:\\joined.mp3',
+      onProgress,
+      4
+    );
+    await flush();
+
+    expect(processes.length).toBe(1);
+    const args = mockSpawn.mock.calls[0][1];
+    expect(args).toContain('concat');
+    expect(args).toContain('-c:a');
+    expect(args[args.indexOf('-c:a') + 1]).toBe('copy');
+    expect(args[args.length - 1]).toBe('C:\\joined.mp3');
+    const listPath = args[args.indexOf('-i') + 1];
+    const listContents = fs.promises.writeFile.mock.calls.find(c => c[0] === listPath)?.[1] || '';
+    expect(listContents).toContain('C:/seg1.mp3');
+    expect(listContents).toContain('C:/seg2.mp3');
+
+    completeProcess(processes[0]);
+    const result = await runPromise;
+    expect(result).toMatchObject({ success: true, filePath: 'C:\\joined.mp3', strategy: 'Audio concat' });
   });
 
   test('skips the trim pass entirely when nothing is trimmed', async () => {

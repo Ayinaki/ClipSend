@@ -7,6 +7,7 @@
  */
 
 import { toFileUrl } from './utils/file-url.js';
+import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds } from './kept-ranges.js';
 
 // --- Scrubber layout constants ---
 const SCRUBBER_HEIGHT = 12;
@@ -134,8 +135,8 @@ export class MergePlayer {
     if (this.clips.length === 0) return 0;
     if (this.currentClipIndex >= this.boundaries.length) return this.totalDuration;
     const boundary = this.boundaries[this.currentClipIndex];
-    const bounds = this._getTrimBounds(this.currentClipIndex);
-    return boundary.start + Math.max(0, (this.video.currentTime || 0) - bounds.trimIn);
+    const state = this._localStateForSource(this.currentClipIndex, this.video.currentTime || 0);
+    return boundary.start + Math.max(0, state.local);
   }
 
   /**
@@ -150,8 +151,19 @@ export class MergePlayer {
     const tIn = Math.max(0, Math.min(typeof trimIn === 'number' ? trimIn : 0, full));
     const minDur = Math.min(MIN_TRIM_SECONDS, Math.max(0, full - tIn));
     const tOut = Math.min(full, Math.max(typeof trimOut === 'number' ? trimOut : full, tIn + minDur));
+    const resetToFull = tIn === 0 && Math.abs(tOut - full) <= 0.001;
     clip.trimIn = tIn;
     clip.trimOut = tOut;
+    // A kept-ranges list belongs to the trim it was scanned from. A no-op Set
+    // In/Out should leave a cleaned clip alone; any real bounds change (or
+    // Reset, which returns to the full clip) invalidates the ranges, padding
+    // and the cleaned badge so the export matches the visible trim. One helper
+    // owns that rule so the drag path and this path cannot drift.
+    if (resetToFull || !matchesCleanedRangeBounds(clip, tIn, tOut)) {
+      delete clip.segments;
+      delete clip.deadAirRemoved;
+      delete clip.deadAirPaddingSec;
+    }
     this._recalcBoundaries();
     // Keep the current frame inside the new range
     if (this.currentClipIndex === index && this.video.src) {
@@ -178,13 +190,62 @@ export class MergePlayer {
     };
   }
 
+  /**
+   * The playable source ranges for one clip. A clip cleaned by Remove Dead Air
+   * has several kept ranges; an ordinary trim is one range. Keeping this in
+   * one place lets playback, duration and the scrubber agree with the export.
+   */
+  _getKeptRanges(index) {
+    const clip = this.clips[index];
+    const bounds = this._getTrimBounds(index);
+    if (!clip) return [bounds];
+    return keptRangesForClip(clip, bounds.trimIn, bounds.trimOut, clip.mediaInfo && clip.mediaInfo.duration);
+  }
+
+  _clipDurationForIndex(index) {
+    return this._getKeptRanges(index).reduce((sum, range) => sum + (range.endSec - range.startSec), 0);
+  }
+
+  /** Map a local sequence offset inside one clip to a source timestamp. */
+  _sourceTimeForLocal(index, localTime) {
+    let remaining = Math.max(0, localTime);
+    const ranges = this._getKeptRanges(index);
+    for (const range of ranges) {
+      const length = range.endSec - range.startSec;
+      if (remaining <= length) return range.startSec + remaining;
+      remaining -= length;
+    }
+    return ranges[ranges.length - 1].endSec;
+  }
+
+  /**
+   * Find the kept range under a source timestamp and the local offset there.
+   * rangeIndex travels with the range because _getKeptRanges returns a fresh
+   * array each call: callers must not use indexOf on the returned object.
+   */
+  _localStateForSource(index, sourceTime) {
+    let offset = 0;
+    const ranges = this._getKeptRanges(index);
+    for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
+      const range = ranges[rangeIndex];
+      if (sourceTime < range.startSec - 0.02) {
+        return { local: offset, range, rangeIndex, gap: true };
+      }
+      if (sourceTime <= range.endSec + 0.02) {
+        return { local: offset + Math.max(0, sourceTime - range.startSec), range, rangeIndex, gap: false };
+      }
+      offset += range.endSec - range.startSec;
+    }
+    return { local: offset, range: ranges[ranges.length - 1], rangeIndex: ranges.length - 1, gap: true };
+  }
+
   /** Duration a clip contributes to the merged sequence (trimmed length). */
   getClipDuration(clip) {
     if (!clip) return 0;
     const full = (clip.mediaInfo && clip.mediaInfo.duration) || 0;
     const tin = typeof clip.trimIn === 'number' ? Math.max(0, Math.min(clip.trimIn, full)) : 0;
-    const tout = typeof clip.trimOut === 'number' ? Math.max(0, Math.min(clip.trimOut, full)) : full;
-    return Math.max(0, tout - tin);
+    const tout = typeof clip.trimOut === 'number' ? Math.max(tin, Math.min(clip.trimOut, full)) : full;
+    return keptDurationForClip(clip, tin, tout, full);
   }
 
   /** Enable/disable looping the whole merged sequence. */
@@ -200,8 +261,8 @@ export class MergePlayer {
     } else {
       // If at the very end of the last clip, restart from beginning
       if (this.currentClipIndex === this.clips.length - 1) {
-        const bounds = this._getTrimBounds(this.currentClipIndex);
-        if (this.video.currentTime >= bounds.trimOut - 0.1) {
+        const ranges = this._getKeptRanges(this.currentClipIndex);
+        if (this.video.currentTime >= ranges[ranges.length - 1].endSec - 0.1) {
           this._loadClip(0, 0, true);
           return;
         }
@@ -293,8 +354,7 @@ export class MergePlayer {
     this.boundaries = [];
     let cumulative = 0;
     for (let i = 0; i < this.clips.length; i++) {
-      const bounds = this._getTrimBounds(i);
-      const dur = Math.max(0, bounds.trimOut - bounds.trimIn);
+      const dur = this._clipDurationForIndex(i);
       this.boundaries.push({ start: cumulative, end: cumulative + dur });
       cumulative += dur;
     }
@@ -316,8 +376,7 @@ export class MergePlayer {
     }
     
     const clip = this.clips[index];
-    const bounds = this._getTrimBounds(index);
-    const sourceTime = bounds.trimIn + Math.max(0, localTime);
+    const sourceTime = this._sourceTimeForLocal(index, localTime);
     const fileSrc = toFileUrl(clip.filePath);
 
     // Avoid reloading if already on this clip's source. Compare resolved URLs
@@ -423,21 +482,49 @@ export class MergePlayer {
     this._updateTimecodeDisplay(global);
     this._scheduleRedraw();
 
-    const bounds = this._getTrimBounds(this.currentClipIndex);
+    const ranges = this._getKeptRanges(this.currentClipIndex);
     const videoDur = this.video.duration || 0;
     const currentTime = this.video.currentTime || 0;
+    const state = this._localStateForSource(this.currentClipIndex, currentTime);
 
-    // Trimmed clip reached its out-point — advance before the file truly ends.
-    // (Fully-untouched clips fall through to the 'ended' event instead.)
-    if (this.isPlaying && bounds.trimOut < videoDur - 0.05 && currentTime >= bounds.trimOut) {
-      this._onTrimOutReached();
+    // Playback may land in a removed gap after a native seek or a frame step.
+    // Jump to the next kept range instead of playing audio that will not be
+    // in the export.
+    if (state.gap) {
+      const nextRange = ranges.find(range => range.startSec > currentTime + 0.02);
+      if (nextRange) {
+        this.video.currentTime = nextRange.startSec;
+        this._updateTimecodeDisplay(this.getGlobalTime());
+        this._scheduleRedraw();
+      } else if (state.range.endSec < videoDur - 0.05) {
+        this._onTrimOutReached();
+      }
       return;
     }
 
-    // Preload next clip when approaching the trim out-point (< 1.5s remaining)
+    // Reached this range's out-point. Jump to the next kept range in the same
+    // clip, or advance clips once the last range is done. A fully untouched
+    // final clip still falls through to the native 'ended' event.
+    if (this.isPlaying && currentTime >= state.range.endSec - 0.02) {
+      const nextRange = ranges[state.rangeIndex + 1];
+      if (nextRange) {
+        this.video.currentTime = nextRange.startSec;
+        this._updateTimecodeDisplay(this.getGlobalTime());
+        this._scheduleRedraw();
+        return;
+      }
+      if (state.range.endSec < videoDur - 0.05) {
+        this._onTrimOutReached();
+        return;
+      }
+    }
+
+    // Preload the next clip when approaching the final kept range (< 1.5s
+    // remaining). Intermediate ranges do not need another clip yet.
     if (this.isPlaying && videoDur) {
-      const remaining = bounds.trimOut - currentTime;
-      if (remaining < 1.5) {
+      const lastRange = ranges[ranges.length - 1];
+      const remaining = lastRange.endSec - currentTime;
+      if (remaining < 1.5 && currentTime >= lastRange.startSec) {
         this._preloadNext();
       }
     }
@@ -453,10 +540,11 @@ export class MergePlayer {
       // Loop enabled — restart the whole sequence from the first clip
       this._loadClip(0, 0, true);
     } else {
-      // End of sequence — park the video at the out-point (it is mid-file here,
-      // so it would otherwise keep playing the trimmed-away tail)
+      // End of sequence — park the video at the final kept out-point (it is
+      // mid-file here, so it would otherwise keep playing removed audio).
+      const ranges = this._getKeptRanges(this.currentClipIndex);
       this.video.pause();
-      this.video.currentTime = Math.min(this.video.currentTime, this._getTrimBounds(this.currentClipIndex).trimOut);
+      this.video.currentTime = Math.min(this.video.currentTime, ranges[ranges.length - 1].endSec);
       this.isPlaying = false;
       this.onPlayStateChange(false);
       this._updateTimecodeDisplay(this.totalDuration);
@@ -582,16 +670,21 @@ export class MergePlayer {
       // layout), but playback only covers the kept (trimmed) window. Map the
       // scrubber to the kept sub-range so progress/fill and clicks align with
       // the non-dimmed part of the block; dimmed regions behave as gaps.
-      const bounds = this._getTrimBounds(i);
+      const ranges = this._getKeptRanges(i);
       const full = (this.clips[i].mediaInfo && this.clips[i].mediaInfo.duration) || 0;
-      const inFrac = full > 0 ? Math.max(0, Math.min(bounds.trimIn / full, 1)) : 0;
-      const outFrac = full > 0 ? Math.max(0, Math.min(bounds.trimOut / full, 1)) : 1;
-      boundaries.push({
-        startX: x + inFrac * w,
-        endX: x + outFrac * w,
-        startSec: this.boundaries[i].start,
-        endSec: this.boundaries[i].end
-      });
+      let localStart = this.boundaries[i].start;
+      for (const range of ranges) {
+        const inFrac = full > 0 ? Math.max(0, Math.min(range.startSec / full, 1)) : 0;
+        const outFrac = full > 0 ? Math.max(0, Math.min(range.endSec / full, 1)) : 1;
+        const duration = range.endSec - range.startSec;
+        boundaries.push({
+          startX: x + inFrac * w,
+          endX: x + outFrac * w,
+          startSec: localStart,
+          endSec: localStart + duration
+        });
+        localStart += duration;
+      }
     }
     return boundaries;
   }

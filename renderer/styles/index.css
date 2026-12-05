@@ -1205,6 +1205,19 @@ select option:disabled {
   z-index: 2;
 }
 
+/* Removed dead-air gaps inside a cleaned merge clip's keep window. */
+.merge-trim-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  background: rgba(248, 113, 113, 0.3);
+  border-left: 1px solid rgba(248, 113, 113, 0.8);
+  border-right: 1px solid rgba(248, 113, 113, 0.8);
+  pointer-events: none;
+  z-index: 2;
+}
+
 .merge-trim-handle {
   position: absolute;
   top: 0;
@@ -2750,4 +2763,24 @@ select.speed-select:hover {
   .cs-theme-fade {
     transition: none;
   }
+}
+
+/* Whole-clip preview inside the dead-air review: kept audio is the bar,
+   removed gaps are red. This is the only pre-Apply view in Merge Mode, where
+   the clip strip is hidden behind the modal. */
+.dead-air-preview {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--kbd-bg);
+  overflow: hidden;
+}
+.dead-air-preview-gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(248, 113, 113, 0.7);
+  border-left: 1px solid rgba(248, 113, 113, 0.95);
+  border-right: 1px solid rgba(248, 113, 113, 0.95);
 }

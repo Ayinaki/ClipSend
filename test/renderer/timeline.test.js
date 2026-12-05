@@ -37,6 +37,45 @@ function setup() {
   return { timeline, onZoomChange };
 }
 
+describe('Timeline waveform timing', () => {
+  beforeAll(() => {
+    window.HTMLCanvasElement.prototype.getContext = () => makeFakeCtx();
+  });
+
+  test('does not show a timed waveform until a duration is known', () => {
+    const { timeline } = setup();
+    timeline.setDuration(0);
+    timeline.setWaveformData(new Float32Array(100).fill(0.5), {
+      startSec: 0,
+      durationSec: 5
+    });
+    expect(timeline.waveformPeaks).toBeNull();
+
+    timeline.setDuration(10);
+    expect(timeline.waveformPeaks[49]).toBe(0.5);
+    expect(timeline.waveformPeaks[50]).toBe(0);
+  });
+
+  test('re-places a late waveform when the timeline duration changes', () => {
+    const { timeline } = setup();
+    timeline.setDuration(10);
+    timeline.setWaveformData(new Float32Array(100).fill(0.5), {
+      startSec: 2,
+      durationSec: 5
+    });
+    expect(timeline.waveformPeaks[19]).toBe(0);
+    expect(timeline.waveformPeaks[20]).toBe(0.5);
+    expect(timeline.waveformPeaks[69]).toBe(0.5);
+    expect(timeline.waveformPeaks[70]).toBe(0);
+
+    timeline.setDuration(20);
+    expect(timeline.waveformPeaks[9]).toBe(0);
+    expect(timeline.waveformPeaks[10]).toBe(0.5);
+    expect(timeline.waveformPeaks[34]).toBe(0.5);
+    expect(timeline.waveformPeaks[35]).toBe(0);
+  });
+});
+
 describe('Timeline zoom', () => {
   beforeAll(() => {
     // jsdom has no rAF by default; Timeline's resize path schedules redraws.
@@ -125,6 +164,70 @@ describe('Timeline segments from ranges', () => {
     expect(timeline.playhead).toBe(10);
   });
 
+  test('keeps the per-edge cleanup fades with the segment', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+
+    expect(timeline.getSegments()).toEqual([
+      expect.objectContaining({ in: 1.92, out: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 })
+    ]);
+  });
+
+  test('drops stale edge fades when a handle move invalidates cleanup', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+
+    timeline.setTrimIn(2);
+    const [segment] = timeline.getSegments();
+    expect(timeline.deadAirPaddingSec).toBeNull();
+    expect(segment).not.toHaveProperty('fadeInSec');
+    expect(segment).not.toHaveProperty('fadeOutSec');
+  });
+
+  test('drops edge fades when multi-trim is turned off or undo has no padding', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+    timeline.setMultiTrim(false);
+    expect(timeline.getSegments()[0]).not.toHaveProperty('fadeInSec');
+
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+    timeline.restoreState({ segments: timeline.getSegments(), multiTrim: true, deadAirPaddingSec: null });
+    expect(timeline.deadAirPaddingSec).toBeNull();
+    expect(timeline.getSegments()[0]).not.toHaveProperty('fadeOutSec');
+  });
+
+  test('remembers the padding that shaped the ranges and restores it with undo', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    expect(timeline.deadAirPaddingSec).toBe(0.12);
+
+    const segments = timeline.getSegments();
+    timeline.restoreState({ segments, multiTrim: true, deadAirPaddingSec: 0.08 });
+    expect(timeline.deadAirPaddingSec).toBe(0.08);
+
+    timeline.setMultiTrim(false);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+  });
+
+  test('a manual trim change drops the cleanup padding', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    timeline.setTrimIn(3);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    timeline.setTrimOut(8);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+  });
+
   test('clamps ranges to the clip and rejects empty or sub-0.2s spans', () => {
     const { timeline } = setup();
 
@@ -161,6 +264,36 @@ describe('Timeline theme awareness', () => {
     document.documentElement.dataset.theme = 'dark';
     expect(timeline._themeColor('bg')).toBe('#1a1a1a');
     document.documentElement.dataset.theme = '';
+  });
+
+  test('preview gaps are validated, cleared by a new edit, and never left on the canvas', () => {
+    const { timeline } = setup();
+    timeline.setPreviewGaps([
+      { startSec: 2, endSec: 5 },
+      { startSec: 'x', endSec: 9 },
+      { startSec: 8, endSec: 7 }
+    ]);
+    expect(timeline.previewGaps).toEqual([{ startSec: 2, endSec: 5 }]);
+
+    timeline.setSegmentsFromRanges([{ startSec: 4, endSec: 8 }]);
+    expect(timeline.previewGaps).toEqual([]);
+    timeline.setPreviewGaps([{ startSec: 1, endSec: 2 }]);
+    timeline.setDuration(100);
+    expect(timeline.previewGaps).toEqual([]);
+  });
+
+  test('draws review gaps over the kept segment fill, not behind it', () => {
+    const { timeline } = setup();
+    const calls = [];
+    timeline.ctx.fillRect = (x, y, width, height) => {
+      calls.push({ style: timeline.ctx.fillStyle, width });
+    };
+    timeline.setPreviewGaps([{ startSec: 2, endSec: 5 }]);
+
+    const segmentFill = calls.findIndex(c => c.width > 0 && c.style !== 'rgba(248, 113, 113, 0.32)');
+    const redFill = calls.findIndex(c => c.style === 'rgba(248, 113, 113, 0.32)');
+    expect(segmentFill).toBeGreaterThanOrEqual(0);
+    expect(redFill).toBeGreaterThan(segmentFill);
   });
 
   test('redraws when the app theme changes', () => {

@@ -35,7 +35,27 @@ const DEFAULT_SILENCE_OPTIONS = { threshold: 0.02, minSilenceSec: 0.35 };
  * islands between gaps are folded away too; a 0.1s scrap is not a useful
  * export segment.
  */
-const DEFAULT_DEAD_AIR_OPTIONS = { threshold: 0.02, minSilenceSec: 0.8, minSegmentSec: 0.2 };
+const DEFAULT_DEAD_AIR_OPTIONS = { threshold: 0.02, minSilenceSec: 0.8, minSegmentSec: 0.2, paddingSec: 0.08 };
+
+/**
+ * Starting points for the three everyday recordings plus an adaptive mode.
+ * Natural keeps the original conservative floor; podcast tolerates a longer
+ * pause but keeps more room tone; aggressive removes shorter gaps. The auto
+ * preset derives its floor from the quietest part of the selected range, so a
+ * quiet interview and a noisy room do not share the same fixed cutoff.
+ */
+const DEAD_AIR_PRESETS = {
+  // Tighten keeps its original 0.35s floor under Natural: a short head/tail
+  // pause is still worth trimming even when an interior pause is not. The
+  // interior dead-air floor stays more conservative per preset.
+  natural: { threshold: 0.02, minSilenceSec: 0.8, tightenMinSilenceSec: 0.35, paddingSec: 0.08 },
+  podcast: { threshold: 0.015, minSilenceSec: 1.1, tightenMinSilenceSec: 1.1, paddingSec: 0.12 },
+  aggressive: { threshold: 0.03, minSilenceSec: 0.5, tightenMinSilenceSec: 0.2, paddingSec: 0.04 },
+  auto: { threshold: null, minSilenceSec: 0.8, tightenMinSilenceSec: 0.35, paddingSec: 0.08 }
+};
+
+/** Keep a little room tone around each cut instead of cutting on the sample. */
+const MAX_DEAD_AIR_PADDING_SEC = 0.25;
 
 // A 0.8s gap must span several buckets for a reliable cut boundary. At 20
 // points per second a one-hour recording asks for 72k peaks, far more than the
@@ -62,6 +82,85 @@ function numberOr(value, fallback) {
   return isFinite(n) ? n : fallback;
 }
 
+/** Clamp an amplitude threshold to the usable 0..1 range. */
+function clampThreshold(value) {
+  return Math.min(1, Math.max(0, numberOr(value, DEFAULT_DEAD_AIR_OPTIONS.threshold)));
+}
+
+/**
+ * Estimate a noise floor from the quiet end of the analyzed peaks.
+ *
+ * A max-abs waveform spends most of a recording above room tone, so a plain
+ * median would treat speech as the floor. The 15th percentile of the positive
+ * buckets is a better room-tone estimate; multiplying it gives enough margin
+ * that a little hiss does not become an audible cut. The bounds keep a nearly
+ * silent source from producing a zero cutoff and a loud source from treating
+ * quiet speech as dead air.
+ */
+function estimateAdaptiveThreshold(peaks, firstIndex = 0, lastIndex = peaks ? peaks.length : 0) {
+  if (!peaks || typeof peaks.length !== 'number' || peaks.length === 0) return DEFAULT_DEAD_AIR_OPTIONS.threshold;
+  const from = Math.max(0, Math.min(peaks.length, firstIndex));
+  const to = Math.max(from, Math.min(peaks.length, lastIndex));
+  const positive = [];
+  for (let i = from; i < to; i++) {
+    const value = Number(peaks[i]);
+    if (Number.isFinite(value) && value > 0.001) positive.push(value);
+  }
+  if (positive.length === 0) return 0.005;
+  positive.sort((a, b) => a - b);
+  const quiet = positive[Math.floor((positive.length - 1) * 0.15)];
+  return Math.min(0.08, Math.max(0.005, quiet * 2.5));
+}
+
+/**
+ * Resolve threshold, minimum gap and padding from an optional preset plus
+ * explicit overrides. Explicit values always win; a missing preset keeps the
+ * historical defaults so old callers do not change behavior.
+ */
+function resolveDeadAirOptions(options = {}, peaks = null, firstIndex = 0, lastIndex = peaks ? peaks.length : 0) {
+  const preset = options.preset && DEAD_AIR_PRESETS[options.preset]
+    ? DEAD_AIR_PRESETS[options.preset]
+    : null;
+  const adaptive = options.adaptive === true || options.preset === 'auto';
+  const threshold = adaptive
+    ? estimateAdaptiveThreshold(peaks, firstIndex, lastIndex)
+    : clampThreshold(options.threshold !== undefined
+      ? options.threshold
+      : (preset && preset.threshold != null ? preset.threshold : DEFAULT_DEAD_AIR_OPTIONS.threshold));
+  return {
+    threshold,
+    adaptive,
+    minSilenceSec: Math.max(0, numberOr(
+      options.minSilenceSec,
+      preset ? preset.minSilenceSec : DEFAULT_DEAD_AIR_OPTIONS.minSilenceSec
+    )),
+    paddingSec: Math.min(MAX_DEAD_AIR_PADDING_SEC, Math.max(0, numberOr(
+      options.paddingSec,
+      preset ? preset.paddingSec : DEFAULT_DEAD_AIR_OPTIONS.paddingSec
+    )))
+  };
+}
+
+/** Expand audible spans into the surrounding room tone without crossing the scan. */
+function padSegments(segments, paddingSec, scanStartSec, scanEndSec, minSegmentSec) {
+  if (!(paddingSec > 0) || !Array.isArray(segments) || segments.length === 0) return segments;
+  const round = (sec) => Math.round(sec * 1000) / 1000;
+  const expanded = segments.map((segment) => ({
+    startSec: round(Math.max(scanStartSec, segment.startSec - paddingSec)),
+    endSec: round(Math.min(scanEndSec, segment.endSec + paddingSec))
+  }));
+  const merged = [];
+  for (const segment of expanded) {
+    const previous = merged[merged.length - 1];
+    if (previous && segment.startSec <= previous.endSec) {
+      previous.endSec = Math.max(previous.endSec, segment.endSec);
+    } else {
+      merged.push(segment);
+    }
+  }
+  return merged.filter((segment) => segment.endSec - segment.startSec >= minSegmentSec);
+}
+
 /**
  * Find the leading and trailing silent runs of a clip.
  *
@@ -82,8 +181,22 @@ function detectSilenceBounds(peaks, clipDurationSec, options = {}) {
     return null;
   }
 
-  const threshold = Math.min(1, Math.max(0, numberOr(options.threshold, DEFAULT_SILENCE_OPTIONS.threshold)));
-  const minSilenceSec = Math.max(0, numberOr(options.minSilenceSec, DEFAULT_SILENCE_OPTIONS.minSilenceSec));
+  const preset = options.preset && DEAD_AIR_PRESETS[options.preset]
+    ? DEAD_AIR_PRESETS[options.preset]
+    : null;
+  const threshold = (options.adaptive === true || options.preset === 'auto')
+    ? estimateAdaptiveThreshold(peaks)
+    : clampThreshold(options.threshold !== undefined
+      ? options.threshold
+      : (preset && preset.threshold != null ? preset.threshold : DEFAULT_SILENCE_OPTIONS.threshold));
+  // A preset carries both the floor and the minimum run length; reading only
+  // the threshold here made the podcast preset behave like natural.
+  const minSilenceSec = Math.max(0, numberOr(
+    options.minSilenceSec,
+    preset && preset.tightenMinSilenceSec != null
+      ? preset.tightenMinSilenceSec
+      : DEFAULT_SILENCE_OPTIONS.minSilenceSec
+  ));
 
   const bucketSec = clipDurationSec / peaks.length;
 
@@ -156,8 +269,6 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
     return null;
   }
 
-  const threshold = Math.min(1, Math.max(0, numberOr(options.threshold, DEFAULT_DEAD_AIR_OPTIONS.threshold)));
-  const minSilenceSec = Math.max(0, numberOr(options.minSilenceSec, DEFAULT_DEAD_AIR_OPTIONS.minSilenceSec));
   const minSegmentSec = Math.max(0, numberOr(options.minSegmentSec, DEFAULT_DEAD_AIR_OPTIONS.minSegmentSec));
   const bucketSec = clipDurationSec / peaks.length;
   const round = (sec) => Math.round(sec * 1000) / 1000;
@@ -170,6 +281,10 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
   if (scanEndSec - scanStartSec < 0.01) return null;
   const firstIndex = Math.max(0, Math.floor(scanStartSec / bucketSec));
   const lastIndex = Math.min(peaks.length, Math.ceil(scanEndSec / bucketSec));
+  // Resolve after the scan bounds are known: the adaptive floor looks only at
+  // the part the user asked to clean, not the whole file.
+  const resolved = resolveDeadAirOptions(options, peaks, firstIndex, lastIndex);
+  const { threshold, minSilenceSec, paddingSec } = resolved;
 
   // Collect silent runs first. A run shorter than minSilenceSec is a natural
   // pause, not dead air, so it stays part of the surrounding audible span.
@@ -220,7 +335,7 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
   // Walk the gaps and keep the audible spans between them. Filtering out a
   // sub-0.2s span merges its two gaps in the output, which is fine: the tiny
   // scrap was never a usable segment.
-  const segments = [];
+  let segments = [];
   let cursor = scanStartSec;
   for (const gap of runs) {
     if (gap.startSec - cursor >= minSegmentSec) {
@@ -236,6 +351,12 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
     if (endSec - startSec >= minSegmentSec) segments.push({ startSec, endSec });
   }
 
+  // Keep a little of the room tone on each side of every cut. The padding can
+  // only grow into a gap that was already silent, and spans that meet after
+  // padding are merged back into one, so this never cuts into speech and never
+  // leaves two touching segments.
+  segments = padSegments(segments, paddingSec, scanStartSec, scanEndSec, minSegmentSec);
+
   const keptSec = segments.reduce((total, segment) => total + (segment.endSec - segment.startSec), 0);
   const removedSec = segments.length > 0 ? round(Math.max(0, (scanEndSec - scanStartSec) - keptSec)) : 0;
 
@@ -246,7 +367,9 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
     hasSilence: removedSec > 0,
     allSilent: !hasAudible,
     tooManySegments: segments.length > MAX_DEAD_AIR_SEGMENTS,
-    maxSegments: MAX_DEAD_AIR_SEGMENTS
+    maxSegments: MAX_DEAD_AIR_SEGMENTS,
+    paddingSec,
+    threshold
   };
 }
 
@@ -254,11 +377,11 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
  * Place an audio-only waveform on the clip timeline.
  *
  * extractWaveform decodes just the selected audio stream, so its first peak is
- * the first audio sample, not the first video frame. A track that starts late
- * or ends early would otherwise be stretched across the whole container and a
- * silent bucket could overlap real audio. Outside the audio span we fill with
- * 1 (audible) so Remove Dead Air preserves video that has no matching audio
- * instead of cutting it away.
+ * the first audio sample, not the first video frame. A track that starts late,
+ * starts before the video (negative start_time), or ends early would otherwise
+ * be stretched across the whole container and a silent bucket could overlap
+ * real audio. Outside the audio span we fill with 1 (audible) so Remove Dead
+ * Air preserves video that has no matching audio instead of cutting it away.
  *
  * @param {ArrayLike<number>} peaks
  * @param {number} clipDurationSec
@@ -269,7 +392,9 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
 function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurationSec = clipDurationSec) {
   if (!peaks || !peaks.length || !(clipDurationSec > 0)) return peaks;
 
-  const start = Math.min(clipDurationSec, Math.max(0, numberOr(audioStartSec, 0)));
+  // Keep a negative start_time: the stream begins before the video, so the
+  // first video frame maps partway into the decoded peaks, not to peaks[0].
+  const start = Math.min(clipDurationSec, numberOr(audioStartSec, 0));
   const declaredDuration = Math.max(0, numberOr(audioDurationSec, clipDurationSec - start));
   const end = Math.min(clipDurationSec, start + declaredDuration);
 
@@ -277,7 +402,7 @@ function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurati
   // A track longer than the clip is not full coverage: the source still has
   // more samples than fit in the clip, and using the clipped end would squeeze
   // them into the visible span.
-  if (start <= 0.001 && Math.abs(declaredDuration - clipDurationSec) <= 0.001) return peaks;
+  if (Math.abs(start) <= 0.001 && Math.abs(declaredDuration - clipDurationSec) <= 0.001) return peaks;
 
   const points = Math.max(1, Math.ceil(clipDurationSec * DEAD_AIR_POINTS_PER_SEC));
   const aligned = new Float32Array(points);
@@ -376,8 +501,12 @@ async function detectSilence(filePath, audioIndex, clipDurationSec, options = {}
 module.exports = {
   DEFAULT_SILENCE_OPTIONS,
   DEFAULT_DEAD_AIR_OPTIONS,
+  DEAD_AIR_PRESETS,
   MAX_DEAD_AIR_SEGMENTS,
+  MAX_DEAD_AIR_PADDING_SEC,
   DEAD_AIR_POINTS_PER_SEC,
+  estimateAdaptiveThreshold,
+  resolveDeadAirOptions,
   detectSilenceBounds,
   detectDeadAirSegments,
   alignPeaksToClip,

@@ -1,5 +1,20 @@
 window.changelogData = [
   {
+    "version": "v2.5.0: Dead Air Review & Merge Cleanup",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Remove Dead Air now opens a review before changing the edit. The removed spans are listed and shown as red bands on the timeline, and Apply is the only step that touches the clip.",
+      "Feature: Dead-air cleanup keeps a short amount of room tone at each cut and fades inside it, so joins do not click and speech does not get clipped. Natural, Podcast, Aggressive and Auto presets make the scan fit the recording.",
+      "Feature: Merge Mode can clean the active clip. Its kept ranges drive the block labels, preview playback, scrubber and export, and the removed gaps are visible on the clip strip.",
+      "Feature: Multi-span MP3 exports become one file. The encoded spans are joined without a second lossy encode.",
+      "Fix: Waveforms line up with the selected audio track, including tracks that start before or after the video, so dead-air cuts land where they look.",
+      "Fix: Merge preview playback no longer rewinds at the end of a kept range; it moves to the next range or the next clip.",
+      "Fix: A small handle move after cleanup now clears the old kept ranges, so the export matches the trim you see.",
+      "Fix: Edge fades follow playback speed, so a faster export cannot fade past the room tone into speech.",
+      "Fix: MP3 no longer offers an Output Mode choice it ignores."
+    ]
+  },
+  {
     "version": "v2.4.1: Security & Reliability",
     "date": "December 2026",
     "changes": [
