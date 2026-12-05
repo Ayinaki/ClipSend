@@ -97,6 +97,7 @@ export function enhanceSelect(select) {
     optionEls: [],
     selectedIndex: -1,
     activeIndex: -1,
+    _cleanupDismiss: null,
     refresh: null // set below after renderMenu exists
   };
 
@@ -168,28 +169,12 @@ export function enhanceSelect(select) {
   function openMenu() {
     if (ctl.select.disabled) return;
     renderMenu();
-    const rect = ctl.btn.getBoundingClientRect();
-    ctl.menu.style.minWidth = rect.width + 'px';
     ctl.menu.hidden = false; // visible first: offsetWidth is 0 while hidden
-    const menuWidth = ctl.menu.offsetWidth || rect.width;
-    ctl.menu.style.left = _computeMenuLeft(rect.left, rect.width, menuWidth, window.innerWidth) + 'px';
-    // Flip above the button when there is no room below.
-    const menuHeight = ctl.menu.offsetHeight || 0;
-    const below = rect.bottom + 4;
-    const above = rect.top - menuHeight - 4;
-    ctl.menu.style.top = (below + menuHeight > window.innerHeight && above > 0 ? above : below) + 'px';
+    placePopupMenu(ctl.menu, ctl.btn);
     ctl.wrapper.classList.add('open');
     ctl.btn.setAttribute('aria-expanded', 'true');
     setActive(ctl.activeIndex >= 0 ? ctl.activeIndex : 0);
-    // Close on outside press (capture so it beats the option click), and on
-    // any scroll/resize — the menu is fixed-position, so its anchor moves.
-    ctl._onDocPointerDown = (e) => {
-      if (!ctl.wrapper.contains(e.target) && !ctl.menu.contains(e.target)) closeMenu();
-    };
-    document.addEventListener('pointerdown', ctl._onDocPointerDown, true);
-    ctl._onWinScroll = () => closeMenu();
-    window.addEventListener('scroll', ctl._onWinScroll, true);
-    window.addEventListener('resize', ctl._onWinScroll);
+    ctl._cleanupDismiss = attachPopupDismiss(ctl.menu, ctl.btn, closeMenu);
   }
 
   function closeMenu() {
@@ -197,14 +182,9 @@ export function enhanceSelect(select) {
     ctl.wrapper.classList.remove('open');
     ctl.btn.setAttribute('aria-expanded', 'false');
     ctl.btn.removeAttribute('aria-activedescendant');
-    if (ctl._onDocPointerDown) {
-      document.removeEventListener('pointerdown', ctl._onDocPointerDown, true);
-      ctl._onDocPointerDown = null;
-    }
-    if (ctl._onWinScroll) {
-      window.removeEventListener('scroll', ctl._onWinScroll, true);
-      window.removeEventListener('resize', ctl._onWinScroll);
-      ctl._onWinScroll = null;
+    if (ctl._cleanupDismiss) {
+      ctl._cleanupDismiss();
+      ctl._cleanupDismiss = null;
     }
   }
 
@@ -327,4 +307,50 @@ export function refreshSelect(select) {
 /** Re-render every enhanced select under root (default: the document). */
 export function refreshAllSelects(root = document) {
   Array.from(root.querySelectorAll('select')).forEach(refreshSelect);
+}
+
+/**
+ * Place a fixed-position popup under its anchor button, flipping above it when
+ * there is no room below and clamping to the viewport. Shared by the <select>
+ * replacement and hand-built popups (Open Recent), so every menu in the app
+ * lands in the same place under the same width rules.
+ */
+export function placePopupMenu(menu, anchorEl) {
+  if (!menu || !anchorEl) return;
+  const rect = anchorEl.getBoundingClientRect();
+  const menuWidth = Math.max(menu.offsetWidth || 0, rect.width);
+  menu.style.minWidth = menuWidth + 'px';
+  menu.style.left = _computeMenuLeft(rect.left, rect.width, menuWidth, window.innerWidth) + 'px';
+  const menuHeight = menu.offsetHeight || 0;
+  const below = rect.bottom + 4;
+  const above = rect.top - menuHeight - 4;
+  menu.style.top = (below + menuHeight > window.innerHeight && above > 0 ? above : below) + 'px';
+}
+
+/**
+ * Close a popup on an outside press, a page scroll, or a window resize, and
+ * return the cleanup that removes those listeners.
+ *
+ * Scrolling *inside* the popup is not a dismissal. The menu is its own scroll
+ * container, and its scroll events still reach this window capture listener;
+ * treating them as page scrolls is what made any menu with a scrollbar
+ * unusable, because the wheel and the scrollbar thumb closed it mid-gesture.
+ */
+export function attachPopupDismiss(menu, anchorEl, onDismiss) {
+  const onPointerDown = (e) => {
+    if (menu.contains(e.target) || (anchorEl && anchorEl.contains(e.target))) return;
+    onDismiss();
+  };
+  const onScroll = (e) => {
+    if (menu.contains(e.target)) return;
+    onDismiss();
+  };
+  document.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('scroll', onScroll, true);
+  window.addEventListener('resize', onDismiss);
+  return () => {
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', onDismiss);
+  };
 }

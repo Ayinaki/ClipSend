@@ -12,10 +12,20 @@
  */
 
 const mockHandlers = new Map();
+const mockListeners = new Map();
 const mockStoreData = { hwAccel: 'auto', videoCodec: 'h264' };
 
 jest.mock('electron', () => ({
-  ipcMain: { handle: (channel, fn) => mockHandlers.set(channel, fn) },
+  ipcMain: {
+    handle: (channel, fn) => mockHandlers.set(channel, fn),
+    on: (channel, fn) => mockListeners.set(channel, fn)
+  },
+  nativeImage: {
+    createFromPath: jest.fn(() => ({
+      isEmpty: () => false,
+      resize: jest.fn(function () { return this; })
+    }))
+  },
   BrowserWindow: class {},
   app: {
     on: jest.fn(),
@@ -44,7 +54,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { registerIpcHandlers, _internals: { isSafeTempPath } } = require('../main/ipc-handlers');
+const { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } } = require('../main/ipc-handlers');
 const { detectDeadAir, detectSilence } = require('../main/silence-service');
 
 const tempRoot = path.resolve(os.tmpdir());
@@ -56,6 +66,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   mockHandlers.clear();
+  mockListeners.clear();
 });
 
 describe('isSafeTempPath', () => {
@@ -113,6 +124,78 @@ describe('registered IPC handlers', () => {
     } finally {
       if (fs.existsSync(owned)) fs.unlinkSync(owned);
       if (fs.existsSync(foreign)) fs.unlinkSync(foreign);
+    }
+  });
+
+  test('export:startDrag hands an existing file to the native OS drag', () => {
+    const dragged = path.join(tempRoot, `clipsend-drag-${process.pid}-${Date.now()}.mp4`);
+    fs.writeFileSync(dragged, 'video');
+    const startDrag = jest.fn();
+    try {
+      mockListeners.get('export:startDrag')({ sender: { startDrag } }, dragged);
+      expect(startDrag).toHaveBeenCalledWith(expect.objectContaining({
+        file: path.resolve(dragged),
+        icon: expect.anything()
+      }));
+    } finally {
+      if (fs.existsSync(dragged)) fs.unlinkSync(dragged);
+    }
+  });
+
+  test('export:startDrag ignores a path that is not an existing file', () => {
+    const startDrag = jest.fn();
+    mockListeners.get('export:startDrag')({ sender: { startDrag } }, path.join(tempRoot, 'clipsend-missing.mp4'));
+    expect(startDrag).not.toHaveBeenCalled();
+  });
+
+  test('export:deleteFile removes exactly the exported file', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-'));
+    const exported = path.join(dir, 'clip.mp4');
+    const sibling = path.join(dir, 'keep.mp4');
+    fs.writeFileSync(exported, 'video');
+    fs.writeFileSync(sibling, 'keep');
+
+    rememberDeletableExport(exported);
+    try {
+      await expect(handler('export:deleteFile')(null, exported)).resolves.toEqual({ success: true });
+      expect(fs.existsSync(exported)).toBe(false);
+      expect(fs.existsSync(sibling)).toBe(true);
+      expect(fs.existsSync(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('export:deleteFile refuses a file this run did not export', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-unlisted-'));
+    const stranger = path.join(dir, 'user-document.mp4');
+    fs.writeFileSync(stranger, 'not ours');
+
+    try {
+      const refused = await handler('export:deleteFile')(null, stranger);
+      expect(refused.success).toBe(false);
+      expect(refused.error).toMatch(/just exported/i);
+      expect(fs.existsSync(stranger)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('export:deleteFile refuses a directory and explains a missing file', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-dir-'));
+    rememberDeletableExport(dir);
+    try {
+      const refused = await handler('export:deleteFile')(null, dir);
+      expect(refused.success).toBe(false);
+      expect(fs.existsSync(dir)).toBe(true);
+
+      const gone = path.join(dir, 'gone.mp4');
+      rememberDeletableExport(gone);
+      const missing = await handler('export:deleteFile')(null, gone);
+      expect(missing.success).toBe(false);
+      expect(missing.error).toMatch(/already gone/i);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

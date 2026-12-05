@@ -63,14 +63,6 @@ const MAX_DEAD_AIR_PADDING_SEC = 0.25;
 const DEAD_AIR_POINTS_PER_SEC = 20;
 
 /**
- * A multi-trim export encodes one temp file per segment. A podcast with
- * hundreds of pauses would turn one click into hundreds of FFmpeg jobs and
- * save-dialog steps, so the action refuses past this many and tells the user
- * to work in parts. The detector still reports the full count.
- */
-const MAX_DEAD_AIR_SEGMENTS = 40;
-
-/**
  * A trim that removed everything would leave nothing to export, so the head
  * and tail trims always leave this much of the clip behind.
  */
@@ -261,7 +253,7 @@ function detectSilenceBounds(peaks, clipDurationSec, options = {}) {
  * @param {number} [options.minSegmentSec=0.2]
  * @param {number} [options.startSec=0] first second of the edit to scan
  * @param {number} [options.endSec=clipDurationSec] last second to scan
- * @returns {{segments:Array<{startSec:number,endSec:number}>,gaps:Array<{startSec:number,endSec:number}>,removedSec:number,hasSilence:boolean,allSilent:boolean,tooManySegments:boolean,maxSegments:number}|null}
+ * @returns {{segments:Array<{startSec:number,endSec:number}>,gaps:Array<{startSec:number,endSec:number}>,removedSec:number,hasSilence:boolean,allSilent:boolean}|null}
  */
 function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
   if (!peaks || typeof peaks.length !== 'number' || peaks.length === 0) return null;
@@ -326,9 +318,7 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
       gaps: [],
       removedSec: 0,
       hasSilence: false,
-      allSilent: !hasAudible,
-      tooManySegments: false,
-      maxSegments: MAX_DEAD_AIR_SEGMENTS
+      allSilent: !hasAudible
     };
   }
 
@@ -366,8 +356,6 @@ function detectDeadAirSegments(peaks, clipDurationSec, options = {}) {
     removedSec,
     hasSilence: removedSec > 0,
     allSilent: !hasAudible,
-    tooManySegments: segments.length > MAX_DEAD_AIR_SEGMENTS,
-    maxSegments: MAX_DEAD_AIR_SEGMENTS,
     paddingSec,
     threshold
   };
@@ -502,7 +490,6 @@ module.exports = {
   DEFAULT_SILENCE_OPTIONS,
   DEFAULT_DEAD_AIR_OPTIONS,
   DEAD_AIR_PRESETS,
-  MAX_DEAD_AIR_SEGMENTS,
   MAX_DEAD_AIR_PADDING_SEC,
   DEAD_AIR_POINTS_PER_SEC,
   estimateAdaptiveThreshold,

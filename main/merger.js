@@ -19,6 +19,12 @@ const {
   watermarkFilterParts
 } = require('./export-planner');
 
+// Windows caps one command line at about 32k characters, and a filtered join
+// spends an -i plus roughly 300 characters of filter graph per input. A cleaned
+// clip can now keep hundreds of spans, so a join that needs filters runs in
+// chunks of this size and the chunks are joined losslessly afterwards.
+const FILTER_JOIN_CHUNK = 40;
+
 /**
  * Explain a merge conversion whose target cannot clear the video floor, using
  * the same act-on-these numbers as the trim planner's refusal.
@@ -94,17 +100,72 @@ async function mapConcurrent(items, limit, fn) {
 }
 
 /**
+ * Clamp an audio stream ordinal to a non-negative integer. Missing or broken
+ * values fall back to the first track, which is what the merge used before
+ * per-clip audio selection existed.
+ */
+function normalizeAudioOrdinal(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * Find the audio track the user picked for one clip. Probes from before this
+ * feature carry only the first track's fields, so ordinal 0 still works when
+ * `audioTracks` is absent. A selected ordinal with no matching track means
+ * the clip has no usable audio for this merge.
+ */
+function selectedAudioTrack(clip, ordinal) {
+  const wanted = normalizeAudioOrdinal(ordinal);
+  if (clip && Array.isArray(clip.audioTracks)) {
+    return clip.audioTracks.find(track => normalizeAudioOrdinal(track.audioOrdinal) === wanted) || null;
+  }
+  if (wanted === 0 && clip && clip.audioCodec) {
+    return {
+      codec: clip.audioCodec,
+      sampleRate: clip.audioSampleRate,
+      channels: clip.audioChannels,
+      channelLayout: clip.audioChannelLayout || null
+    };
+  }
+  return null;
+}
+
+/** The fields compatibility compares, read from the selected track. */
+function selectedAudioProperties(clip, ordinal) {
+  const track = selectedAudioTrack(clip, ordinal);
+  return {
+    codec: track ? track.codec : null,
+    sampleRate: track ? track.sampleRate : null,
+    channels: track ? track.channels : null
+  };
+}
+
+/** A stream-layout key for the lossless concat demuxer. Two inputs must expose
+ * the same tracks for `-c copy` to join them; the selected track alone does not
+ * prove the extra tracks match. */
+function audioLayoutSignature(clip) {
+  const tracks = clip && Array.isArray(clip.audioTracks) ? clip.audioTracks : [];
+  return tracks.map(track => [
+    track.codec || '',
+    track.sampleRate || '',
+    track.channels || '',
+    track.channelLayout || ''
+  ].join(':')).join('|');
+}
+
+/**
  * Build a per-clip trim plan from raw trim values.
  *
  * Pure helper (unit-testable). Returns one entry per input file with
- * normalized/clamped trim bounds and a `isTrimmed` flag. Trims that are
- * within 0.05s of the full range are treated as "no trim" so untouched
- * clips keep the fast lossless path.
+ * normalized/clamped trim bounds, the selected audio ordinal, and an
+ * `isTrimmed` flag. Trims that are within 0.05s of the full range are treated
+ * as "no trim" so untouched clips keep the fast lossless path.
  *
  * @param {string[]} filePaths       Ordered clip paths
- * @param {Array<{trimIn?:number, trimOut?:number}|null>|undefined} trims
+ * @param {Array<{trimIn?:number, trimOut?:number, audioOrdinal?:number}|null>|undefined} trims
  * @param {number[]} clipDurations   Probed durations aligned with filePaths
- * @returns {Array<{filePath:string, duration:number, trimIn:number, trimOut:number, trimDuration:number, isTrimmed:boolean}>}
+ * @returns {Array<{filePath:string, duration:number, trimIn:number, trimOut:number, trimDuration:number, audioOrdinal:number, isTrimmed:boolean}>}
  */
 function normalizeTrimPlan(filePaths, trims, clipDurations) {
   return filePaths.map((fp, i) => {
@@ -145,7 +206,15 @@ function normalizeTrimPlan(filePaths, trims, clipDurations) {
       isTrimmed = true;
     }
 
-    const plan = { filePath: fp, duration, trimIn, trimOut, trimDuration, isTrimmed };
+    const plan = {
+      filePath: fp,
+      duration,
+      trimIn,
+      trimOut,
+      trimDuration,
+      audioOrdinal: normalizeAudioOrdinal(t && t.audioOrdinal),
+      isTrimmed
+    };
     if (segments.length > 0) plan.segments = segments;
     return plan;
   });
@@ -167,9 +236,11 @@ class Merger {
   /**
    * Probe every clip with bounded concurrency and determine compatibility.
    * @param {string[]} filePaths  Ordered list of clip paths
+   * @param {number[]} [audioOrdinals]  Per-clip selected audio ordinal
+   *   (0-based, default 0). Comparison uses that track, not always track 0.
    * @returns {Promise<Object>} { compatible, clips[], reason? }
    */
-  async checkCompatibility(filePaths) {
+  async checkCompatibility(filePaths, audioOrdinals = []) {
     if (!filePaths || filePaths.length < 2) {
       throw new Error('At least 2 clips are required for merging.');
     }
@@ -183,13 +254,18 @@ class Merger {
       }
     });
 
-    // Compare all clips against the first
+    // Compare all clips against the first, using the track each clip will
+    // actually export. Comparing the first track would miss a game/mic swap
+    // in an OBS recording with several audio streams.
+    const ordinals = filePaths.map((_, i) => normalizeAudioOrdinal(audioOrdinals[i]));
     const ref = clips[0];
+    const refAudio = selectedAudioProperties(ref, ordinals[0]);
     let compatible = true;
     let reason = null;
 
     for (let i = 1; i < clips.length; i++) {
       const c = clips[i];
+      const cAudio = selectedAudioProperties(c, ordinals[i]);
       if (c.videoCodec !== ref.videoCodec) {
         compatible = false;
         reason = `Video codec mismatch: clip 1 uses ${ref.videoCodec}, clip ${i + 1} uses ${c.videoCodec}`;
@@ -210,19 +286,19 @@ class Merger {
         reason = `Pixel format mismatch: clip 1 uses ${ref.pixFmt}, clip ${i + 1} uses ${c.pixFmt}`;
         break;
       }
-      if (c.audioCodec !== ref.audioCodec) {
+      if (cAudio.codec !== refAudio.codec) {
         compatible = false;
-        reason = `Audio codec mismatch: clip 1 uses ${ref.audioCodec}, clip ${i + 1} uses ${c.audioCodec}`;
+        reason = `Audio codec mismatch: clip 1 uses ${refAudio.codec}, clip ${i + 1} uses ${cAudio.codec}`;
         break;
       }
-      if (c.audioSampleRate !== ref.audioSampleRate) {
+      if (cAudio.sampleRate !== refAudio.sampleRate) {
         compatible = false;
-        reason = `Audio sample rate mismatch: clip 1 is ${ref.audioSampleRate}Hz, clip ${i + 1} is ${c.audioSampleRate}Hz`;
+        reason = `Audio sample rate mismatch: clip 1 is ${refAudio.sampleRate}Hz, clip ${i + 1} is ${cAudio.sampleRate}Hz`;
         break;
       }
-      if (c.audioChannels !== ref.audioChannels) {
+      if (cAudio.channels !== refAudio.channels) {
         compatible = false;
-        reason = `Audio channel count mismatch: clip 1 has ${ref.audioChannels}ch, clip ${i + 1} has ${c.audioChannels}ch`;
+        reason = `Audio channel count mismatch: clip 1 has ${refAudio.channels}ch, clip ${i + 1} has ${cAudio.channels}ch`;
         break;
       }
     }
@@ -242,9 +318,10 @@ class Merger {
    * @param {Object}   [options]
    * @param {number}   [options.speed] — playback speed; retimed via setpts/atempo after the join (forces the re-encode path).
    * @param {Object}   [options.watermark] — image overlay burned into the final frame (forces the re-encode path).
-   * @param {Array<{trimIn?:number, trimOut?:number}|null>} [options.trims] — per-clip trim ranges aligned with filePaths.
-   *   When any clip has a meaningful trim, that clip is first re-encoded to a
-   *   uniform temporary file (frame-consistent trim) before the concat step.
+   * @param {Array<{trimIn?:number, trimOut?:number, audioOrdinal?:number}|null>} [options.trims] — per-clip trim ranges aligned with filePaths.
+   *   `audioOrdinal` selects the source audio stream (0-based). When any clip
+   *   has a meaningful trim, that clip is first re-encoded to a uniform
+   *   temporary file (frame-consistent trim) before the concat step.
    * @returns {Promise<Object>}     { success, filePath, finalSizeMB, strategy }
    */
   async runMerge(filePaths, outputPath, onProgress, options = {}) {
@@ -268,9 +345,13 @@ class Merger {
     const audioFiltered = audioMuted || audioGain < 1;
     const audioEdgeFadeSec = Math.min(0.1, Math.max(0, Number(options.audioEdgeFadeSec) || 0));
 
-    const compat = await this.checkCompatibility(filePaths);
+    // Probe once with the requested tracks so compatibility describes this
+    // merge, not the default track 0 comparison.
+    const requestedOrdinals = filePaths.map((_, i) =>
+      normalizeAudioOrdinal(trims[i] && trims[i].audioOrdinal));
+    const compat = await this.checkCompatibility(filePaths, requestedOrdinals);
     const trimPlan = normalizeTrimPlan(filePaths, trims, compat.clips.map(c => c.duration));
-
+    const audioOrdinals = trimPlan.map(task => task.audioOrdinal);
     // Reject degenerate trim ranges before doing any work
     for (let i = 0; i < trimPlan.length; i++) {
       if (trimPlan[i].isTrimmed && trimPlan[i].trimDuration < 0.2) {
@@ -286,6 +367,7 @@ class Merger {
     const trimRuns = [];
     const trimmedPlanIndices = new Set();
     trimPlan.forEach((task, planIndex) => {
+      const selectedAudio = selectedAudioProperties(compat.clips[planIndex], task.audioOrdinal);
       if (Array.isArray(task.segments) && task.segments.length > 0) {
         trimmedPlanIndices.add(planIndex);
         task.segments.forEach((segment, segmentIndex) => {
@@ -307,7 +389,7 @@ class Merger {
             edgeFadeOutSec: Number.isFinite(fadeOutSec)
               ? Math.min(audioEdgeFadeSec, Math.max(0, fadeOutSec))
               : audioEdgeFadeSec,
-            hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
+            hasAudio: !!selectedAudio.codec
           });
         });
       } else if (task.isTrimmed) {
@@ -323,7 +405,7 @@ class Merger {
           // have padding to fade inside, so leave ordinary trims untouched.
           edgeFadeInSec: 0,
           edgeFadeOutSec: 0,
-          hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
+          hasAudio: !!selectedAudio.codec
         });
       }
     });
@@ -334,8 +416,13 @@ class Merger {
     const trimWeight = totalWork > 0 ? trimTotal / totalWork : 0;
 
     const tempFiles = [];
-    const effectiveByClip = trimPlan.map((task, index) => [task.filePath]);
+    const effectiveByClip = trimPlan.map(task => [task.filePath]);
+    // Parallel to effectiveByClip: a trimmed temp carries only the selected
+    // track, so its effective ordinal is 0; an untouched source keeps the
+    // user's selection.
+    const effectiveAudioByClip = audioOrdinals.map(ordinal => [ordinal]);
     let effectivePaths = filePaths.slice();
+    let effectiveAudioOrdinals = audioOrdinals.slice();
     let strategy;
 
     try {
@@ -368,23 +455,35 @@ class Merger {
               const done = accumulated + (pct / 100) * run.trimDuration;
               onProgress((done / totalWork) * 100, clipLabel);
             }
-          }, run.hasAudio ? run.edgeFadeInSec : 0, run.hasAudio ? run.edgeFadeOutSec : 0);
+          }, run.hasAudio ? run.edgeFadeInSec : 0, run.hasAudio ? run.edgeFadeOutSec : 0, audioOrdinals[run.planIndex]);
           if (effectiveByClip[run.planIndex].length === 1 &&
               effectiveByClip[run.planIndex][0] === run.task.filePath) {
             effectiveByClip[run.planIndex] = [];
+            effectiveAudioByClip[run.planIndex] = [];
           }
           effectiveByClip[run.planIndex].push(tempPath);
+          effectiveAudioByClip[run.planIndex].push(0);
           accumulated += run.trimDuration;
         }
         effectivePaths = effectiveByClip.flat();
       }
+      effectiveAudioOrdinals = effectiveAudioByClip.flat();
 
       // Phase 2: concat the effective file list (temps + untouched originals)
-      const effCompat = await this.checkCompatibility(effectivePaths);
+      const effCompat = await this.checkCompatibility(effectivePaths, effectiveAudioOrdinals);
       const effTotalDuration = effCompat.clips.reduce((sum, c) => sum + c.duration, 0);
       const concatBase = trimWeight * 100;
+      const layoutCount = new Set(effCompat.clips.map(audioLayoutSignature)).size;
+      // A non-zero selection needs the concat filter, where each input can name
+      // its own audio stream. The trim pass already reduced every chosen track
+      // to ordinal 0, so this reads the effective list: the original selection
+      // forced a filter join for a cleaned clip even when every kept span
+      // carried its track first, which put one -i and one filter chain per span
+      // on a single command line.
+      const audioSelectionForced =
+        effectiveAudioOrdinals.some(ordinal => normalizeAudioOrdinal(ordinal) > 0) || layoutCount > 1;
 
-      if (effCompat.compatible && speed === 1 && !watermark && !audioFiltered) {
+      if (effCompat.compatible && speed === 1 && !watermark && !audioFiltered && !audioSelectionForced) {
         strategy = 'concat_demuxer';
         await this._runConcatDemuxer(effectivePaths, outputPath, effTotalDuration, (pct) => {
           if (onProgress) onProgress(concatBase + pct * (1 - trimWeight), 'Merging (lossless concat)...');
@@ -396,6 +495,7 @@ class Merger {
           ? ' (' + [
               speed !== 1 ? 'playback speed ' + speed + 'x' : null,
               watermark ? 'watermark' : null,
+              audioSelectionForced ? 'per-clip audio' : null,
               audioMuted ? 'muted audio' : null,
               (!audioMuted && audioGain < 1) ? 'volume ' + Math.round(audioGain * 100) + '%' : null
             ].filter(Boolean).join(' + ') + ')'
@@ -403,9 +503,17 @@ class Merger {
         strategy = 'concat_filter' + forced;
         // The concat encode already outputs at the sped-up duration, so the
         // progress denominator follows the output clock, not the source one.
-        await this._runConcatFilter(effectivePaths, effCompat.clips, outputPath, effTotalDuration / speed, (pct) => {
-          if (onProgress) onProgress(concatBase + pct * (1 - trimWeight), 'Merging (re-encoding)...');
-        }, encoder, options.codec, speed, watermark, { muted: audioMuted, volume: audioGain });
+        await this._runFilteredJoin(
+          effectivePaths,
+          effCompat.clips,
+          effectiveAudioOrdinals,
+          outputPath,
+          effTotalDuration / speed,
+          (pct) => {
+            if (onProgress) onProgress(concatBase + pct * (1 - trimWeight), 'Merging (re-encoding)...');
+          },
+          { encoder, codec: options.codec, speed, watermark, audio: { muted: audioMuted, volume: audioGain } }
+        );
       }
 
       if (this.cancelled) {
@@ -555,7 +663,8 @@ class Merger {
         try {
           const data = JSON.parse(stdout);
           const videoStream = data.streams.find(s => s.codec_type === 'video');
-          const audioStream = data.streams.find(s => s.codec_type === 'audio');
+          const audioStreams = data.streams.filter(s => s.codec_type === 'audio');
+          const audioStream = audioStreams[0];
 
           if (!videoStream) {
             return reject(new Error('No video stream found'));
@@ -582,7 +691,15 @@ class Merger {
             audioCodec: audioStream ? audioStream.codec_name : null,
             audioSampleRate: audioStream ? parseInt(audioStream.sample_rate, 10) : null,
             audioChannels: audioStream ? audioStream.channels : null,
-            audioChannelLayout: audioStream ? (audioStream.channel_layout || null) : null
+            audioChannelLayout: audioStream ? (audioStream.channel_layout || null) : null,
+            audioTracks: audioStreams.map((stream, ordinal) => ({
+              audioOrdinal: ordinal,
+              streamIndex: stream.index,
+              codec: stream.codec_name,
+              sampleRate: parseInt(stream.sample_rate, 10),
+              channels: stream.channels,
+              channelLayout: stream.channel_layout || null
+            }))
           });
 
         } catch (parseError) {
@@ -601,9 +718,10 @@ class Merger {
    * concat step sees clean, frame-consistent input with uniform codecs.
    * @param {Object} task      — { filePath, trimIn, trimDuration } from the trim plan
    * @param {string} tempPath  — pre-registered temp output path
+   * @param {number} [audioOrdinal] — which source audio stream to keep
    * @returns {Promise<string>} temp file path
    */
-  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeInSec = 0, audioEdgeFadeOutSec = audioEdgeFadeInSec) {
+  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeInSec = 0, audioEdgeFadeOutSec = audioEdgeFadeInSec, audioOrdinal = 0) {
     // Temp trim files are always MP4/H.264 (they must stay stream-compatible
     // with the untouched source clips for the lossless concat step); the final
     // container/codec is applied later by postConvertMerged when needed.
@@ -620,7 +738,7 @@ class Merger {
       '-ss', task.trimIn.toFixed(3),
       '-i', task.filePath,
       '-map', '0:v:0',
-      '-map', '0:a:0?',
+      '-map', `0:a:${normalizeAudioOrdinal(audioOrdinal)}?`,
       '-t', task.trimDuration.toFixed(3),
       ...videoCodecArgs,
       '-c:a', 'aac',
@@ -668,6 +786,11 @@ class Merger {
         '-f', 'concat',
         '-safe', '0',
         '-i', listPath,
+        // Explicit maps keep the concat output to one video stream and track
+        // 0. Non-zero audio selections force the filter path above, so this
+        // never discards a per-clip choice.
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
         '-c', 'copy',
         // A lossless concat must not smuggle the first clip's container tags
         // (including phone GPS) or chapters into the merged file.
@@ -690,11 +813,81 @@ class Merger {
     }
   }
 
+  /**
+   * Join inputs that need filters, in chunks when there are many.
+   *
+   * A cleaned clip can keep hundreds of spans, and every span costs an -i plus
+   * its filter chain on one Windows command line (about 32k characters). Large
+   * joins are therefore encoded in chunks with identical settings, then joined
+   * with a lossless concat: the same single encode generation, split up so no
+   * command can overflow.
+   */
+  async _runFilteredJoin(filePaths, clips, audioOrdinals, outputPath, totalDuration, onProgress, options = {}) {
+    const filterArgs = [
+      options.encoder || 'libx264',
+      options.codec || 'h264',
+      options.speed || 1,
+      options.watermark || null,
+      options.audio || null
+    ];
+
+    if (filePaths.length <= FILTER_JOIN_CHUNK) {
+      await this._runConcatFilter(
+        filePaths, clips, outputPath, totalDuration, onProgress, ...filterArgs, audioOrdinals
+      );
+      return;
+    }
+
+    // Every chunk scales to the whole merge's target, not to its own first
+    // clip, or the chunk files would not share one stream layout.
+    const target = { width: clips[0].width, height: clips[0].height, fps: clips[0].fps };
+    const ext = path.extname(outputPath) || '.mp4';
+    const chunkCount = Math.ceil(filePaths.length / FILTER_JOIN_CHUNK);
+    const parts = [];
+
+    try {
+      for (let start = 0; start < filePaths.length; start += FILTER_JOIN_CHUNK) {
+        if (this.cancelled) throw new Error('Merge cancelled by user.');
+        const chunkFiles = filePaths.slice(start, start + FILTER_JOIN_CHUNK);
+        const chunkClips = clips.slice(start, start + FILTER_JOIN_CHUNK);
+        const chunkOrdinals = audioOrdinals.slice(start, start + FILTER_JOIN_CHUNK);
+        const chunkDuration = chunkClips.reduce((sum, clip) => sum + (clip.duration || 0), 0) / (options.speed || 1);
+        const chunkPath = path.join(
+          os.tmpdir(),
+          `clipsend-merge-part-${Date.now()}-${Math.floor(Math.random() * 100000)}${ext}`
+        );
+        const chunkIndex = parts.length;
+        parts.push(chunkPath);
+
+        await this._runConcatFilter(
+          chunkFiles, chunkClips, chunkPath, chunkDuration, (pct) => {
+            // Reserve the last tenth for the lossless join of the chunks.
+            if (onProgress) onProgress(((chunkIndex + pct / 100) / chunkCount) * 90);
+          }, ...filterArgs, chunkOrdinals, target
+        );
+      }
+
+      if (this.cancelled) throw new Error('Merge cancelled by user.');
+      await this._runConcatDemuxer(parts, outputPath, totalDuration, (pct) => {
+        if (onProgress) onProgress(90 + pct * 0.1);
+      });
+    } finally {
+      for (const part of parts) {
+        try {
+          if (fs.promises?.unlink) await fs.promises.unlink(part);
+          else if (fs.unlinkSync) fs.unlinkSync(part);
+        } catch (e) {
+          /* ignore missing file */
+        }
+      }
+    }
+  }
+
   // =========================================================================
   // Private: FALLBACK PATH — concat filter (re-encode)
   // =========================================================================
 
-  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null) {
+  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null) {
     // Export audio ({ muted, volume }) from the transport controls. Muting drops
     // the audio branch from the graph entirely (concat n:v=1:a=0) rather than
     // encoding a silent track, so a muted merge really has no audio stream.
@@ -702,10 +895,12 @@ class Merger {
     const audioGain = (audio && typeof audio.volume === 'number' && isFinite(audio.volume))
       ? Math.min(1, Math.max(0, audio.volume))
       : 1;
-    const targetW = clips[0].width;
-    const targetH = clips[0].height;
-    const targetFps = clips[0].fps;
+    // A batched join passes the whole merge's target so every chunk matches.
+    const targetW = (target || clips[0]).width;
+    const targetH = (target || clips[0]).height;
+    const targetFps = (target || clips[0]).fps;
     const n = filePaths.length;
+    const ordinals = filePaths.map((_, i) => normalizeAudioOrdinal(audioOrdinals[i]));
 
     const inputArgs = [];
     for (const fp of filePaths) {
@@ -719,7 +914,8 @@ class Merger {
     const concatInputs = [];
 
     for (let i = 0; i < n; i++) {
-      const hasAudio = !audioMuted && clips[i].audioCodec !== null;
+      const selectedAudio = selectedAudioProperties(clips[i], ordinals[i]);
+      const hasAudio = !audioMuted && selectedAudio.codec !== null;
 
       filterParts.push(
         `[${i}:v:0]` +
@@ -733,7 +929,7 @@ class Merger {
 
       if (hasAudio) {
         filterParts.push(
-          `[${i}:a:0]` +
+          `[${i}:a:${ordinals[i]}]` +
           `aresample=44100,` +
           `aformat=sample_fmts=fltp:channel_layouts=stereo` +
           `[a${i}]`

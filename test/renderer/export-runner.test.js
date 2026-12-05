@@ -292,9 +292,9 @@ describe('buildMergeOptions', () => {
 describe('describeMergeStrategy', () => {
   test('labels the base strategies and keeps conversion suffixes', () => {
     expect(describeMergeStrategy('concat_demuxer')).toBe('Lossless fast merge');
-    expect(describeMergeStrategy('concat_filter')).toBe('Re-encoded (format mismatch)');
+    expect(describeMergeStrategy('concat_filter')).toBe('Re-encoded');
     expect(describeMergeStrategy('concat_filter (playback speed 2x)'))
-      .toBe('Re-encoded (format mismatch, playback speed 2x)');
+      .toBe('Re-encoded (playback speed 2x)');
     expect(describeMergeStrategy('concat_demuxer + re-encoded to fit 10 MB'))
       .toBe('Lossless fast merge (re-encoded to fit 10 MB)');
     expect(describeMergeStrategy('concat_demuxer + conversion cancelled (saved as MP4)'))

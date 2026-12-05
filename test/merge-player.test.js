@@ -136,6 +136,54 @@ describe('MergePlayer.seekToGlobal autoplay passthrough', () => {
   });
 });
 
+describe('MergePlayer timecode width', () => {
+  function playerWithTotal(totalDuration) {
+    const timecodeEl = document.createElement('div');
+    const player = Object.assign(Object.create(MergePlayer.prototype), {
+      timecodeEl,
+      totalDuration
+    });
+    return { player, timecodeEl };
+  }
+
+  test('uses MM:SS for a sequence under an hour', () => {
+    const { player, timecodeEl } = playerWithTotal(90);
+    player._updateTimecodeDisplay(75);
+    expect(timecodeEl.textContent).toBe('01:15 / 01:30');
+  });
+
+  test('keeps the hour field on both sides for a sequence over an hour', () => {
+    const { player, timecodeEl } = playerWithTotal(3725.4);
+    const values = [0, 59, 3599, 3600, 3725];
+    const rendered = values.map(t => {
+      player._updateTimecodeDisplay(t);
+      return timecodeEl.textContent;
+    });
+
+    expect(rendered[0]).toBe('0:00:00 / 1:02:05');
+    expect(rendered[2]).toBe('0:59:59 / 1:02:05');
+    expect(rendered[3]).toBe('1:00:00 / 1:02:05');
+    expect(new Set(rendered.map(text => text.length)).size).toBe(1);
+  });
+
+  test('clamps an overshooting tick to the total instead of dropping its hour', () => {
+    const { player, timecodeEl } = playerWithTotal(3599.99);
+    player._updateTimecodeDisplay(3600.01);
+    expect(timecodeEl.textContent).toBe('59:59 / 59:59');
+  });
+
+  test('widens the hour field from the total so ten-hour merges stay stable', () => {
+    const { player, timecodeEl } = playerWithTotal(36065);
+    const rendered = [0, 3599, 36000, 36065].map(t => {
+      player._updateTimecodeDisplay(t);
+      return timecodeEl.textContent;
+    });
+    expect(rendered[0]).toBe('00:00:00 / 10:01:05');
+    expect(rendered[1]).toBe('00:59:59 / 10:01:05');
+    expect(new Set(rendered.map(text => text.length)).size).toBe(1);
+  });
+});
+
 describe('MergePlayer theme awareness', () => {
   test('resolves light/dark scrubber colors from the document theme', () => {
     const player = setupDom();

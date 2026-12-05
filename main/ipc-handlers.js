@@ -1,4 +1,4 @@
-const { ipcMain, BrowserWindow, app, shell } = require('electron');
+const { ipcMain, BrowserWindow, app, shell, nativeImage } = require('electron');
 const { spawn, execFile } = require('child_process');
 const { openFileDialog, openMultipleFilesDialog, showSaveDialog, pickDirectoryDialog, openImageDialog } = require('./file-manager');
 const { probeFile, extractThumbnail, getCreatedThumbnails } = require('./probe-service');
@@ -20,6 +20,7 @@ const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
+const { filePathsFromArgv } = require('./open-file');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -240,6 +241,21 @@ async function assertDiskSpaceFor(targetDir, estimateBytes) {
 const encoder = new Encoder();
 const merger = new Merger();
 
+// Files this process finished exporting. The completion panel may delete only
+// these: the path crosses the IPC boundary, so main keeps its own list instead
+// of trusting whatever path the renderer sends.
+const deletableExports = new Set();
+const DELETABLE_EXPORT_LIMIT = 20;
+
+function rememberDeletableExport(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return;
+  const resolved = path.resolve(filePath);
+  deletableExports.add(resolved);
+  if (deletableExports.size > DELETABLE_EXPORT_LIMIT) {
+    deletableExports.delete(deletableExports.values().next().value);
+  }
+}
+
 function createProgressThrottler(sendFn, minIntervalMs = 100) {
   let lastTime = 0;
   let lastPercent = -1;
@@ -264,6 +280,9 @@ function finishExport(win, result, label, opts = {}) {
     return;
   }
   clearTaskbarProgress(win);
+  // The completion panel can offer to delete this file, and only files recorded
+  // here are deletable over IPC.
+  rememberDeletableExport(result.filePath);
   // Multi-segment merged exports encode each segment to a temp file first
   // (clipsend-seg-*); only the final merged output deserves a toast, so the
   // renderer suppresses notifications for those intermediate steps.
@@ -291,6 +310,28 @@ async function limitConcurrentSettled(items, concurrencyLimit, fn) {
   const workers = Array.from({ length: Math.min(concurrencyLimit, items.length) }, () => worker());
   await Promise.all(workers);
   return results;
+}
+
+/**
+ * Turn a failed unlink into a sentence the export panel can show. Windows
+ * reports a file another app still has open as EBUSY or EPERM depending on how
+ * it was opened, and both need their own guidance instead of a raw code.
+ */
+function describeDeleteFailure(error) {
+  switch (error && error.code) {
+    case 'ENOENT':
+      return 'The file is already gone.';
+    case 'EBUSY':
+      return 'The file is open in another app. Close it, then try again.';
+    case 'EPERM':
+    case 'EACCES':
+      return 'Windows did not allow the delete. Close any app using the file, or check the folder permissions.';
+    case 'EISDIR':
+    case 'ENOTEMPTY':
+      return 'That path is a folder, not a file.';
+    default:
+      return (error && error.message) || 'The file could not be deleted.';
+  }
 }
 
 async function registerIpcHandlers() {
@@ -400,40 +441,54 @@ async function registerIpcHandlers() {
   ipcMain.handle('preview:remux', (event, { inputPath, audioOrdinal }) => {
     return new Promise((resolve) => {
       const tempDir = app.getPath('temp');
-      const tempName = `clipsend-preview-${Date.now()}-${Math.floor(Math.random() * 1000)}.mp4`;
-      const tempPath = path.join(tempDir, tempName);
+      const sourceExt = path.extname(String(inputPath || '')).toLowerCase();
 
-      const args = [
-        '-y',
-        '-i', inputPath,
-        '-map', '0:v:0',
-        '-map', `0:a:${audioOrdinal}`,
-        '-c', 'copy',
-        tempPath
-      ];
+      // MP4 is the most widely playable preview container, but a WebM source
+      // must stay WebM and an MKV may carry codecs MP4 cannot hold. Try MP4
+      // first for MKV (the OBS H.264/AAC case), then fall back to Matroska.
+      const attempt = (ext) => new Promise((finish) => {
+        const tempName = `clipsend-preview-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
+        const tempPath = path.join(tempDir, tempName);
+        const args = [
+          '-y',
+          '-i', inputPath,
+          '-map', '0:v:0',
+          '-map', `0:a:${audioOrdinal}`,
+          '-c', 'copy',
+          tempPath
+        ];
 
-      const ffmpeg = spawn(ffmpegPath, args);
+        const ffmpeg = spawn(ffmpegPath, args);
 
-      // A failed remux can leave a partial file next to every other preview
-      // temp; remove it so a broken source cannot slowly fill %TEMP%.
-      const discardPartial = () => {
-        fs.promises.unlink(tempPath).catch(() => {});
-      };
+        // A failed remux can leave a partial file next to every other preview
+        // temp; remove it so a broken source cannot slowly fill %TEMP%.
+        const discardPartial = () => {
+          fs.promises.unlink(tempPath).catch(() => {});
+        };
 
-      ffmpeg.on('close', (code) => {
-        if (code === 0) {
-          activePreviews.add(tempPath);
-          resolve({ success: true, tempPath });
-        } else {
+        ffmpeg.on('close', (code) => {
+          if (code === 0) {
+            activePreviews.add(tempPath);
+            finish({ success: true, tempPath });
+          } else {
+            discardPartial();
+            finish({ success: false, error: `FFmpeg exited with code ${code}` });
+          }
+        });
+
+        ffmpeg.on('error', (err) => {
           discardPartial();
-          resolve({ success: false, error: `FFmpeg exited with code ${code}` });
-        }
+          finish({ success: false, error: err.message });
+        });
       });
 
-      ffmpeg.on('error', (err) => {
-        discardPartial();
-        resolve({ success: false, error: err.message });
-      });
+      (async () => {
+        let result = await attempt(sourceExt === '.webm' ? '.webm' : '.mp4');
+        if (!result.success && sourceExt === '.mkv') {
+          result = await attempt('.mkv');
+        }
+        resolve(result);
+      })().catch((err) => resolve({ success: false, error: err.message }));
     });
   });
 
@@ -647,9 +702,9 @@ async function registerIpcHandlers() {
 
   // --- Merge handlers ---
 
-  ipcMain.handle('merge:checkCompat', async (event, { filePaths }) => {
+  ipcMain.handle('merge:checkCompat', async (event, { filePaths, audioOrdinals = [] }) => {
     try {
-      const result = await merger.checkCompatibility(filePaths);
+      const result = await merger.checkCompatibility(filePaths, audioOrdinals);
       return {
         success: true,
         compatible: result.compatible,
@@ -1035,6 +1090,91 @@ async function registerIpcHandlers() {
     shell.showItemInFolder(filePath);
   });
 
+  // Delete the exported file the complete panel points at. Only that exact
+  // path is unlinked: no directory, no siblings, and never the loaded source
+  // (the renderer refuses that case). The reply carries the reason instead of
+  // throwing, because "it is open in Discord" has to read as words.
+  ipcMain.handle('export:deleteFile', async (event, filePath) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { success: false, error: 'No file path was given.' };
+    }
+    const resolvedPath = path.resolve(filePath);
+    if (!deletableExports.has(resolvedPath)) {
+      return { success: false, error: 'ClipSend can only delete a file it just exported.' };
+    }
+    try {
+      const stats = await fs.promises.lstat(resolvedPath);
+      if (!stats.isFile()) {
+        return { success: false, error: 'That path is not a file, so nothing was deleted.' };
+      }
+      await fs.promises.unlink(resolvedPath);
+      deletableExports.delete(resolvedPath);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: describeDeleteFailure(error), code: error.code || null };
+    }
+  });
+
+  // Native file drag for the export-complete modal. The renderer prevents the
+  // HTML5 drag and sends the path here; startDrag hands the real file to the
+  // OS, so Discord, Slack, Explorer, and folders all receive a file drop.
+  // Deliberately not a handle channel: startDrag is a synchronous OS gesture
+  // and has no useful return value.
+  ipcMain.on('export:startDrag', (event, filePath) => {
+    try {
+      const resolvedPath = path.resolve(String(filePath || ''));
+      if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) return;
+      if (!event.sender || typeof event.sender.startDrag !== 'function') return;
+
+      // electron-builder treats build/ as build resources and excludes it from
+      // app.asar, so the packaged icon is copied through extraResources instead.
+      // Use the source path in development and the resources copy when packaged.
+      const iconCandidates = app.isPackaged
+        ? [path.join(process.resourcesPath, 'icon.png'), path.join(process.resourcesPath, 'icon.ico')]
+        : [path.join(__dirname, '..', 'build', 'icon.png'), path.join(__dirname, '..', 'build', 'icon.ico')];
+      let icon = nativeImage.createFromPath(iconCandidates[0]);
+      for (let i = 1; icon.isEmpty() && i < iconCandidates.length; i++) {
+        icon = nativeImage.createFromPath(iconCandidates[i]);
+      }
+      // Electron needs a real image for the drag cursor. Bail rather than
+      // starting an invisible drag when a build is missing both.
+      if (icon.isEmpty()) return;
+      icon = icon.resize({ width: 64, height: 64 });
+
+      event.sender.startDrag({ file: resolvedPath, icon });
+    } catch (error) {
+      console.error('Failed to start file drag:', error);
+    }
+  });
+
+  // Explorer copies files as CF_HDROP, which Electron's clipboard module does
+  // not expose. Windows PowerShell can read that format, so paste falls back
+  // here when the renderer's File objects have no path. Keeping this in main
+  // also means the renderer never needs broad clipboard permissions.
+  ipcMain.handle('clipboard:readFiles', async () => {
+    if (process.platform !== 'win32') return { success: true, filePaths: [] };
+    try {
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }'
+          ],
+          { windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024 },
+          (error, output) => (error ? reject(error) : resolve(output))
+        );
+      });
+      const filePaths = filePathsFromArgv(String(stdout || '').split(/\r?\n/));
+      return { success: true, filePaths };
+    } catch (error) {
+      // A non-file clipboard (text, image) is the normal case for this error.
+      return { success: false, filePaths: [], error: error.message };
+    }
+  });
+
   ipcMain.handle('clipboard:copyFile', async (event, filePath) => {
     try {
       const resolvedPath = path.resolve(String(filePath || ''));
@@ -1159,4 +1299,4 @@ async function registerIpcHandlers() {
   });
 }
 
-module.exports = { registerIpcHandlers, _internals: { isSafeTempPath } };
+module.exports = { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } };

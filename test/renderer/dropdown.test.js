@@ -241,6 +241,22 @@ describe('custom dropdown', () => {
     expect(ctl.menu.hidden).toBe(true);
   });
 
+  test('scrolling the open menu keeps it open', () => {
+    const ctl = enhanceSelect(select);
+    ctl.btn.click();
+
+    // The menu is its own scroll container. jsdom has no layout, so dispatch
+    // the event a real scrollbar drag or wheel produces on the menu element;
+    // the window capture listener used to close the popup on it.
+    ctl.menu.dispatchEvent(new Event('scroll'));
+    expect(ctl.menu.hidden).toBe(false);
+
+    // A page scroll still dismisses it: the fixed-position menu would no
+    // longer sit under its button.
+    document.dispatchEvent(new Event('scroll'));
+    expect(ctl.menu.hidden).toBe(true);
+  });
+
   test('copies the label text for the aria-label and title', () => {
     const label = document.createElement('label');
     label.setAttribute('for', 'test-select');

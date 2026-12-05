@@ -13,7 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 // Stub the preload bridge with the surface app.js uses during startup.
+let openFilesHandler = null;
 function makeClipSendStub() {
+  openFilesHandler = null;
   const fn = () => Promise.resolve({});
   return {
     getVersion: jest.fn(async () => '1.8.18'),
@@ -33,12 +35,12 @@ function makeClipSendStub() {
     saveRecentState: jest.fn(async () => {}),
     detectSilence: jest.fn(async () => ({})),
     detectDeadAir: jest.fn(async () => ({})),
-    generatePreviewRemux: fn,
+    generatePreviewRemux: jest.fn(fn),
     cleanupPreviewRemux: fn,
     openFile: fn,
-    openSpecificFile: fn,
+    openSpecificFile: jest.fn(fn),
     openMultipleFiles: jest.fn(async () => ({})),
-    openSpecificMultipleFiles: fn,
+    openSpecificMultipleFiles: jest.fn(fn),
     calculatePlan: fn,
     startExport: fn,
     cancelExport: fn,
@@ -52,6 +54,9 @@ function makeClipSendStub() {
     onUpdateInstalledResult: jest.fn(),
     minimizeWindow: jest.fn(),
     closeWindow: jest.fn(),
+    onOpenFiles: jest.fn((callback) => { openFilesHandler = callback; return () => {}; }),
+    startFileDrag: jest.fn(),
+    deleteExportedFile: jest.fn(fn),
     pickDirectory: fn,
     checkMergeCompat: jest.fn(async () => ({})),
     startMerge: jest.fn(async () => ({})),
@@ -60,6 +65,7 @@ function makeClipSendStub() {
     getTempPath: fn,
     showItemInFolder: jest.fn(),
     copyFileToClipboard: fn,
+    readClipboardFiles: jest.fn(async () => ({ success: true, filePaths: [] })),
     getPathForFile: jest.fn(() => 'C:\\file.mp4'),
     submitFeedback: fn,
     openExternalUrl: jest.fn()
@@ -1033,6 +1039,88 @@ describe('built renderer bundle (smoke)', () => {
     const options = window.clipSend.startMerge.mock.calls.pop()[3];
     expect(options.format).toBe('gif');
     expect(options.targetSizeMB).toBeNull();
+
+    const dragTarget = document.getElementById('export-drag-target');
+    expect(dragTarget.draggable).toBe(true);
+    dragTarget.dispatchEvent(new window.Event('dragstart', { bubbles: true, cancelable: true }));
+    expect(window.clipSend.startFileDrag).toHaveBeenCalledWith('C:\\merged.gif');
+
+    document.getElementById('close-export-btn').click();
+    expect(dragTarget.draggable).toBe(false);
+  });
+
+  test('export panel deletes the export only after an inline confirmation', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\Exports\\clip.mp4',
+      finalSizeMB: 2.5,
+      strategy: 'concat_demuxer'
+    });
+    window.clipSend.deleteExportedFile.mockResolvedValue({ success: true });
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    const deleteBtn = document.getElementById('export-delete-btn');
+    const confirm = document.getElementById('export-delete-confirm');
+    expect(confirm.style.display).toBe('none');
+
+    // First press only asks, and the question names the file and its folder.
+    deleteBtn.click();
+    expect(confirm.style.display).toBe('flex');
+    expect(document.getElementById('export-delete-name').textContent).toBe('clip.mp4');
+    expect(document.getElementById('export-delete-folder').textContent).toBe('in C:\\Exports');
+    expect(window.clipSend.deleteExportedFile).not.toHaveBeenCalled();
+
+    document.getElementById('export-delete-confirm-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.deleteExportedFile).toHaveBeenCalledWith('C:\\Exports\\clip.mp4');
+    // The panel says the file is gone and stops offering actions that would fail.
+    expect(deleteBtn.style.display).toBe('none');
+    expect(document.getElementById('export-open-folder-btn').disabled).toBe(true);
+    expect(document.getElementById('export-drag-target').draggable).toBe(false);
+    expect(document.getElementById('export-delete-status').textContent)
+      .toBe('Deleted clip.mp4 from C:\\Exports.');
+
+    document.getElementById('close-export-btn').click();
+  });
+
+  test('a locked export stays put and the panel shows the reason', async () => {
+    await loadMergeClips();
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\Exports\\locked.mp4',
+      finalSizeMB: 2.5,
+      strategy: 'concat_demuxer'
+    });
+    window.clipSend.deleteExportedFile.mockResolvedValue({
+      success: false,
+      error: 'The file is open in another app. Close it, then try again.'
+    });
+
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    document.getElementById('export-delete-btn').click();
+    document.getElementById('export-delete-confirm-btn').click();
+    await flushAsync();
+
+    const deleteBtn = document.getElementById('export-delete-btn');
+    const status = document.getElementById('export-delete-status');
+    // Not deleted: the button stays, the other actions stay usable, and the
+    // reason is on screen instead of a silent no-op.
+    expect(deleteBtn.style.display).toBe('');
+    expect(deleteBtn.disabled).toBe(false);
+    expect(document.getElementById('export-open-folder-btn').disabled).toBe(false);
+    expect(status.style.display).toBe('block');
+    expect(status.textContent).toContain('Could not delete locked.mp4');
+    expect(status.textContent).toContain('The file is open in another app.');
+
+    document.getElementById('close-export-btn').click();
   });
 
   test('merge sidebar no longer forces full height so export settings stay visible', () => {
@@ -1312,5 +1400,225 @@ describe('built renderer bundle (smoke)', () => {
 
     document.getElementById('mode-merge-btn').click();
     expect(optionValues()).toEqual(['native', '1920x1080', '1280x720', '854x480']);
+  });
+
+  test('merge audio picker follows the active clip and exports the chosen track', async () => {
+    const multiTrack = (name) => {
+      const clip = mergeClip(name, 30, 1920, 1080);
+      clip.mediaInfo.audioTracks = [
+        { audioOrdinal: 0, codec: 'aac', channels: 2 },
+        { audioOrdinal: 1, codec: 'aac', channels: 2 }
+      ];
+      return clip;
+    };
+    await loadMergeClips([multiTrack('mic-a'), multiTrack('mic-b')]);
+
+    const select = document.getElementById('merge-audio-select');
+    expect(select.disabled).toBe(false);
+    expect(select.options).toHaveLength(2);
+    expect(select.value).toBe('0');
+    expect(document.getElementById('merge-audio-clip-label').textContent).toBe('Clip 1');
+
+    select.value = '1';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flushAsync();
+
+    expect(select.value).toBe('1');
+    expect(document.getElementById('merge-clip-list').textContent).toContain('Audio 2/2');
+
+    window.clipSend.checkMergeCompat.mockResolvedValue({ success: true, compatible: true });
+    window.clipSend.startMerge.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\merged-audio.mp4',
+      finalSizeMB: 10,
+      strategy: 'concat_filter (per-clip audio)'
+    });
+    document.getElementById('export-merged-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.startMerge).toHaveBeenCalled();
+    expect(window.clipSend.startMerge.mock.calls[0][2][0].audioOrdinal).toBe(1);
+  });
+
+  test('every multi-track clip row has an audio shortcut', async () => {
+    const multiTrack = (name) => {
+      const clip = mergeClip(name, 30, 1920, 1080);
+      clip.mediaInfo.audioTracks = [
+        { audioOrdinal: 0, codec: 'aac', channels: 2 },
+        { audioOrdinal: 1, codec: 'aac', channels: 2 }
+      ];
+      return clip;
+    };
+    await loadMergeClips([multiTrack('row-a'), multiTrack('row-b')]);
+
+    const badges = document.querySelectorAll('.merge-clip-audio');
+    expect(badges).toHaveLength(2);
+    badges[1].click();
+    await flushAsync();
+
+    expect(document.getElementById('merge-clip-indicator').textContent).toBe('Clip 2 / 2');
+    expect(document.getElementById('merge-audio-clip-label').textContent).toBe('Clip 2');
+    expect(document.getElementById('merge-audio-select').value).toBe('0');
+  });
+
+  test('returning to a clip with a missing audio preview retries it', async () => {
+    const multiTrack = (name) => {
+      const clip = mergeClip(name, 30, 1920, 1080);
+      clip.mediaInfo.audioTracks = [
+        { audioOrdinal: 0, codec: 'aac', channels: 2 },
+        { audioOrdinal: 1, codec: 'aac', channels: 2 }
+      ];
+      return clip;
+    };
+    await loadMergeClips([multiTrack('retry-a'), multiTrack('retry-b')]);
+    window.clipSend.generatePreviewRemux.mockResolvedValue({ success: false, error: 'no remux' });
+
+    const select = document.getElementById('merge-audio-select');
+    select.value = '1';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flushAsync();
+    expect(window.clipSend.generatePreviewRemux).toHaveBeenCalledTimes(1);
+
+    document.querySelectorAll('.merge-clip-audio')[1].click();
+    await flushAsync();
+    document.querySelectorAll('.merge-clip-audio')[0].click();
+    await flushAsync();
+
+    expect(window.clipSend.generatePreviewRemux).toHaveBeenCalledTimes(2);
+    expect(window.clipSend.generatePreviewRemux.mock.calls[1]).toEqual(['retry-a.mp4', 1]);
+  });
+
+  test('merge Remove Dead Air scans the selected audio track', async () => {
+    const clip = mergeClip('dead-air', 30, 1920, 1080);
+    clip.filePath = 'C:\\dead-air.mp4';
+    clip.mediaInfo.filePath = 'C:\\dead-air.mp4';
+    clip.mediaInfo.audioTracks = [
+      { audioOrdinal: 0, codec: 'aac', channels: 2 },
+      { audioOrdinal: 1, codec: 'aac', channels: 2 }
+    ];
+    await loadMergeClips([clip, mergeClip('dead-air-b', 30, 1920, 1080)]);
+
+    const select = document.getElementById('merge-audio-select');
+    select.value = '1';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flushAsync();
+
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }, { startSec: 9, endSec: 10 }],
+        removedSec: 4,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('merge-remove-dead-air-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.detectDeadAir).toHaveBeenCalledWith(
+      'C:\\dead-air.mp4',
+      1,
+      30,
+      expect.objectContaining({ startSec: 0, endSec: 30 })
+    );
+  });
+
+  test('one Windows open path goes to Trim, a batch goes to Merge', async () => {
+    expect(typeof openFilesHandler).toBe('function');
+    window.clipSend.openSpecificFile.mockResolvedValue({ success: false, error: 'not a video' });
+
+    openFilesHandler(['C:\\incoming.mp4']);
+    await flushAsync();
+    expect(window.clipSend.openSpecificFile).toHaveBeenCalledWith('C:\\incoming.mp4');
+    expect(document.getElementById('mode-trim-btn').classList.contains('active')).toBe(true);
+
+    const clips = [mergeClip('batch-a', 10, 1920, 1080), mergeClip('batch-b', 10, 1920, 1080)];
+    window.clipSend.openSpecificMultipleFiles.mockResolvedValue({ success: true, clips });
+    openFilesHandler(['C:\\batch-a.mp4', 'C:\\batch-b.mp4']);
+    await flushAsync();
+    expect(window.clipSend.openSpecificMultipleFiles).toHaveBeenCalledWith(['C:\\batch-a.mp4', 'C:\\batch-b.mp4']);
+    expect(document.getElementById('mode-merge-btn').classList.contains('active')).toBe(true);
+    expect(document.getElementById('merge-clip-list').textContent).toContain('batch-a.mp4');
+  });
+
+  test('overlapping Open With batches leave Add Clips enabled', async () => {
+    document.getElementById('mode-merge-btn').click();
+    const button = document.getElementById('add-clips-btn');
+    let finishSecond;
+    const secondBatch = new Promise((resolve) => { finishSecond = resolve; });
+
+    window.clipSend.openSpecificMultipleFiles
+      .mockResolvedValueOnce({
+        success: true,
+        clips: [mergeClip('first-a', 10, 1920, 1080), mergeClip('first-b', 10, 1920, 1080)]
+      })
+      .mockReturnValueOnce(secondBatch);
+
+    // Two files per launch route to Merge, which is where the probe button lives.
+    openFilesHandler(['C:\\first-a.mp4', 'C:\\first-b.mp4']);
+    openFilesHandler(['C:\\second-a.mp4', 'C:\\second-b.mp4']);
+    await flushAsync();
+    // The first batch finished while the second is still probing.
+
+    finishSecond({
+      success: true,
+      clips: [mergeClip('second-a.mp4', 10, 1920, 1080), mergeClip('second-b.mp4', 10, 1920, 1080)]
+    });
+    await flushAsync();
+    await flushAsync();
+    expect(window.clipSend.openSpecificMultipleFiles).toHaveBeenCalledTimes(2);
+
+    // The race used to restore the state the second call saved, leaving the
+    // button disabled for good.
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).not.toBe('Probing...');
+    expect(document.getElementById('merge-clip-list').textContent).toContain('second-a.mp4');
+  });
+
+  test('pasting a copied video file opens it', async () => {
+    window.clipSend.openSpecificFile.mockResolvedValue({ success: false, error: 'not a video' });
+    const event = new window.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { files: [new window.File(['x'], 'pasted.mp4', { type: 'video/mp4' })], getData: () => '' }
+    });
+
+    document.dispatchEvent(event);
+    await flushAsync();
+
+    expect(window.clipSend.openSpecificFile).toHaveBeenCalledWith('C:\\file.mp4');
+  });
+
+  test('pasting an Explorer file-drop list falls back to the main-process reader', async () => {
+    window.clipSend.openSpecificFile.mockClear();
+    window.clipSend.openSpecificFile.mockResolvedValue({ success: false, error: 'not a video' });
+    window.clipSend.readClipboardFiles.mockResolvedValue({
+      success: true,
+      filePaths: ['C:\\clips\\from-explorer.mp4']
+    });
+    const event = new window.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { files: [], getData: () => '' }
+    });
+
+    document.dispatchEvent(event);
+    await flushAsync();
+
+    expect(window.clipSend.readClipboardFiles).toHaveBeenCalled();
+    expect(window.clipSend.openSpecificFile).toHaveBeenCalledWith('C:\\clips\\from-explorer.mp4');
+  });
+
+  test('pasting a quoted Copy as path entry opens the video', async () => {
+    window.clipSend.openSpecificFile.mockClear();
+    window.clipSend.openSpecificFile.mockResolvedValue({ success: false, error: 'not a video' });
+    const event = new window.Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { files: [], getData: () => '"C:\\clips\\game clip.mp4"' }
+    });
+
+    document.dispatchEvent(event);
+    await flushAsync();
+
+    expect(window.clipSend.openSpecificFile).toHaveBeenCalledWith('C:\\clips\\game clip.mp4');
   });
 });

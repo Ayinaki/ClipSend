@@ -377,7 +377,9 @@ export class MergePlayer {
     
     const clip = this.clips[index];
     const sourceTime = this._sourceTimeForLocal(index, localTime);
-    const fileSrc = toFileUrl(clip.filePath);
+    // A selected non-default audio track gets a remuxed preview; the original
+    // file remains the export source.
+    const fileSrc = toFileUrl(clip.previewPath || clip.filePath);
 
     // Avoid reloading if already on this clip's source. Compare resolved URLs
     // (the element reports its own normalization) rather than decoding them:
@@ -420,7 +422,7 @@ export class MergePlayer {
 
     this.preloadedIndex = nextIdx;
     const clip = this.clips[nextIdx];
-    this.preload.src = toFileUrl(clip.filePath);
+    this.preload.src = toFileUrl(clip.previewPath || clip.filePath);
     this._applyVolume();
     this.preload.load();
   }
@@ -575,17 +577,29 @@ export class MergePlayer {
 
   _updateTimecodeDisplay(globalSeconds) {
     if (!this.timecodeEl) return;
-    const elapsed = this._formatMmSs(globalSeconds);
-    const total = this._formatMmSs(this.totalDuration);
+    // Pick the hour width from the whole sequence, not from each value: an
+    // hour-long merge would otherwise widen only the elapsed side at 60:00
+    // and shove the whole transport row sideways mid-playback.
+    const totalSeconds = this.totalDuration || 0;
+    const totalHours = Math.floor(totalSeconds / 3600);
+    const hourDigits = totalHours > 0 ? String(totalHours).length : 0;
+    // Clamp the elapsed side to the sequence so a slightly past-the-end tick
+    // cannot drop its hour and read as a smaller MM:SS under an hour total.
+    const elapsedSeconds = Math.min(globalSeconds, totalSeconds);
+    const elapsed = this._formatMmSs(elapsedSeconds, hourDigits);
+    const total = this._formatMmSs(totalSeconds, hourDigits);
     this.timecodeEl.textContent = `${elapsed} / ${total}`;
   }
 
-  _formatMmSs(seconds) {
+  _formatMmSs(seconds, hourDigits = 0) {
     if (isNaN(seconds) || seconds < 0) seconds = 0;
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60).toString().padStart(2, '0');
     const s = Math.floor(seconds % 60).toString().padStart(2, '0');
-    return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
+    if (hourDigits > 0) {
+      return `${h.toString().padStart(hourDigits, '0')}:${m}:${s}`;
+    }
+    return `${m}:${s}`;
   }
 
   // =========================================================================

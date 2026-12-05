@@ -16,17 +16,28 @@ contextBridge.exposeInMainWorld('clipSend', {
   openSpecificFile: (filePath) => ipcRenderer.invoke('dialog:openSpecificFile', filePath),
   openMultipleFiles: () => ipcRenderer.invoke('dialog:openMultipleFiles'),
   openSpecificMultipleFiles: (filePaths) => ipcRenderer.invoke('dialog:openSpecificMultipleFiles', filePaths),
+  // Open With / Send To / second-instance paths from main. The callback gets a
+  // batch so a multi-file launch can become one merge in a single step.
+  onOpenFiles: (callback) => {
+    const listener = (event, paths) => callback(paths);
+    ipcRenderer.on('app:openFiles', listener);
+    return () => ipcRenderer.removeListener('app:openFiles', listener);
+  },
   
   // Export Planner & Execution
   calculatePlan: (args) => ipcRenderer.invoke('export:calculatePlan', args),
   startExport: (args) => ipcRenderer.invoke('export:start', args),
   cancelExport: () => ipcRenderer.invoke('export:cancel'),
+  // Native file drag: the renderer prevents its HTML5 drag and asks main to
+  // start an OS drag with this exact file, so Discord/Explorer receive a file
+  // drop instead of a text path.
+  startFileDrag: (filePath) => ipcRenderer.send('export:startDrag', filePath),
   onExportProgress: (callback) => {
     ipcRenderer.on('export:progress', (event, data) => callback(data));
   },
 
   // Merge Export
-  checkMergeCompat: (filePaths) => ipcRenderer.invoke('merge:checkCompat', { filePaths }),
+  checkMergeCompat: (filePaths, audioOrdinals) => ipcRenderer.invoke('merge:checkCompat', { filePaths, audioOrdinals }),
   // Forwards the renderer's vars ({name}, {codec}, {res}, {sizeMB}, {format}) so
   // the trim filename template renders for merged multi-segment exports too.
   resolveMergeDestination: (vars) => ipcRenderer.invoke('merge:resolveDestination', vars),
@@ -49,7 +60,14 @@ contextBridge.exposeInMainWorld('clipSend', {
   pickDirectory: () => ipcRenderer.invoke('dialog:pickDirectory'),
   detectEncoders: () => ipcRenderer.invoke('encoder:detect'),
   showItemInFolder: (filePath) => ipcRenderer.invoke('shell:showItemInFolder', filePath),
+  // Removes the exported file the complete panel is showing. Only that one
+  // file: main refuses anything that is not a regular file and reports the
+  // real reason when Windows will not let go of it.
+  deleteExportedFile: (filePath) => ipcRenderer.invoke('export:deleteFile', filePath),
   copyFileToClipboard: (filePath) => ipcRenderer.invoke('clipboard:copyFile', filePath),
+  // Fallback for Explorer's CF_HDROP paste, which has no path in renderer File
+  // objects. Main reads the Windows file-drop list with PowerShell.
+  readClipboardFiles: () => ipcRenderer.invoke('clipboard:readFiles'),
   openExternalUrl: (url) => ipcRenderer.invoke('shell:openExternal', url),
 
   // Preview Remux

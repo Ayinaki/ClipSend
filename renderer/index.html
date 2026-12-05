@@ -171,9 +171,20 @@
               </div>
             </div>
 
-            <div class="panel" style="height: 220px; display: flex; flex-direction: column;">
+            <div class="panel" style="height: 260px; display: flex; flex-direction: column;">
               <div class="panel-header" id="merge-clip-list-header">Clip List</div>
-              <div class="panel-content" style="flex: 1; display: flex; flex-direction: column; min-height: 150px;">
+              <div class="panel-content" style="flex: 1; display: flex; flex-direction: column; min-height: 190px;">
+                <!-- The picker follows the active clip. A per-row select would
+                     be rebuilt with the list and leak custom-dropdown menus. -->
+                <div class="merge-audio-control">
+                  <div class="merge-audio-head">
+                    <label for="merge-audio-select">Audio track</label>
+                    <span id="merge-audio-clip-label" class="merge-audio-clip-label"></span>
+                  </div>
+                  <select id="merge-audio-select" class="track-select full-width" title="Audio track used when merging the active clip" aria-label="Audio track for the active merge clip" disabled>
+                    <option value="">No clip selected</option>
+                  </select>
+                </div>
                 <div id="merge-clip-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;">
                   <div id="merge-empty-list" style="display: flex; justify-content: center; align-items: center; height: 100%; border: 1px dashed var(--panel-border); border-radius: 4px; background: rgba(0,0,0,0.2);">
                     <span style="color: var(--text-secondary); font-size: 13px;">No clips added yet</span>
@@ -915,8 +926,28 @@
           <div id="export-final-size" style="font-size: 12px; color: var(--text-secondary);">Final size: </div>
           <div id="export-strategy" style="font-size: 12px; color: var(--text-secondary); display: none;"></div>
           <div id="export-warnings" style="display: none; gap: 6px; flex-direction: column; font-size: 12px; color: var(--warn-color, #d9a13b);"></div>
+          <div id="export-drag-target" class="export-drag-target" draggable="true" aria-label="Drag the exported file into Discord, another chat, or a folder">
+            <span class="export-drag-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            </span>
+            <span class="export-drag-copy">
+              <strong>Drag to Discord</strong>
+              <span>or any chat, app, or folder</span>
+            </span>
+          </div>
+          <div id="export-delete-confirm" class="export-delete-confirm">
+            <div class="export-delete-confirm-name">Delete <strong id="export-delete-name"></strong>?</div>
+            <div id="export-delete-folder" class="export-delete-confirm-folder"></div>
+            <div class="export-delete-confirm-note">The export is removed from disk. Your source video is not touched.</div>
+            <div class="export-delete-confirm-actions">
+              <button id="export-delete-cancel-btn" class="secondary-btn">Keep File</button>
+              <button id="export-delete-confirm-btn" class="secondary-btn export-delete-danger">Delete File</button>
+            </div>
+          </div>
+          <div id="export-delete-status"></div>
           <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px;">
             <button id="export-copy-clipboard-btn" class="secondary-btn" style="display: none; margin-right: auto;">Copy to Clipboard</button>
+            <button id="export-delete-btn" class="secondary-btn">Delete File</button>
             <button id="export-open-folder-btn" class="secondary-btn">Open Folder</button>
             <button id="export-ok-btn" class="primary-btn">OK</button>
           </div>
