@@ -4,7 +4,7 @@ window.changelogData = [
     "date": "December 2026",
     "changes": [
       "Feature: Video files open in ClipSend from Explorer's Open With and Send To menus. Several files opened at once become one merge, and each merge clip can use its own audio track.",
-      "Feature: Remove Dead Air no longer stops at 40 kept sections. A long recording cleans up in one pass, and the review still lists every kept span before Apply.",
+      "Feature: Remove Dead Air no longer stops at 40 kept sections. A long recording cleans up in one pass, and the review before Apply lists the removed gaps, the first eight followed by a '+ N more' line.",
       "Feature: The export panel can delete the finished file after you drop it into Discord or another app. It asks first, names the file and its folder, and says why if Windows will not let go of it.",
       "Fix: Open Recent and the other dropdowns stay open while their own list scrolls, so the wheel and the scrollbar work.",
       "Fix: Open Recent rows match the rest of the menus, and the file already open is marked as selected.",
