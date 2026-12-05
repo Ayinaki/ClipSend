@@ -47,10 +47,26 @@ describe('alignWaveformToClip', () => {
     expect(aligned[99]).toBe(0.5);
   });
 
-  test('hides the waveform when a supplied track has no usable duration', () => {
+  test('keeps showing the waveform when a supplied track has no usable duration', () => {
     const peaks = new Float32Array(100).fill(0.5);
-    expect(alignWaveformToClip(peaks, 10, 0, undefined).length).toBe(0);
-    expect(alignWaveformToClip(peaks, 10, 0, 0).length).toBe(0);
+    expect(alignWaveformToClip(peaks, 10, 0, undefined)).toBe(peaks);
+    expect(alignWaveformToClip(peaks, 10, 0, 0)).toBe(peaks);
+  });
+
+  test('keeps a late start when duration is missing', () => {
+    const peaks = new Float32Array(100).fill(0.5);
+    const aligned = alignWaveformToClip(peaks, 10, 2, undefined);
+    expect(aligned[19]).toBe(0);
+    expect(aligned[20]).toBe(0.5);
+    expect(aligned[99]).toBe(0.5);
+  });
+
+  test('covers the whole clip when an early track has no duration', () => {
+    const peaks = new Float32Array(100);
+    for (let i = 0; i < peaks.length; i++) peaks[i] = i / 100;
+    const aligned = alignWaveformToClip(peaks, 10, -2, undefined);
+    expect(aligned[0]).toBeCloseTo(0.17, 5);
+    expect(aligned[99]).toBeCloseTo(0.99, 5);
   });
 
   test('returns an empty waveform when the track starts past the clip', () => {

@@ -37,6 +37,7 @@ import { enhanceAllSelects } from './utils/dropdown.js';
 import { ICON_PLAY, ICON_PAUSE } from './utils/icons.js';
 import { DEFAULT_BINDINGS, matchAction, bindingLabel, valueToBinding } from './utils/keymap.js';
 import { sanitizeReleaseNotes } from './utils/release-notes.js';
+import { buildUpdateModalView } from './update-view.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // Replace native <select> controls with custom dropdowns before anything
@@ -343,10 +344,9 @@ document.addEventListener('DOMContentLoaded', () => {
       // The timeline owns the final duration (the video element can disagree
       // with the container), so hand it the raw peaks and the timing instead
       // of aligning against a duration that may change a moment later.
-      timeline.setWaveformData(data, track ? {
-        startSec: Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0,
-        durationSec: track.durationSec
-      } : null);
+      timeline.setWaveformData(data, track
+        ? audioTimingForTrack(track, info && info.duration)
+        : null);
     } catch (err) {
       if (token !== waveformRequestToken) return;
       console.error('Waveform load error:', err);
@@ -768,6 +768,36 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  /**
+   * Track timing for audio analysis. Use the encoded duration when it is
+   * available; otherwise estimate the remaining clip span so a track is never
+   * rejected merely for missing metadata. The signed start is always preserved
+   * so audio that begins before or after the video stays correctly placed.
+   */
+  function audioTimingForTrack(track, clipDurationSec) {
+    if (!track) return { audioStartSec: undefined, audioDurationSec: undefined };
+
+    const parsedStart = Number(track.startSec);
+    const startSec = Number.isFinite(parsedStart) ? parsedStart : 0;
+    let durationSec = Number(track.durationSec);
+
+    // Preserve the start offset even when the container does not report a
+    // duration. The remaining clip span is the safest available estimate; use
+    // the signed start so a track beginning before the video covers the end of
+    // the clip instead of stopping short.
+    if (!Number.isFinite(durationSec) || durationSec <= 0) {
+      const clipDuration = Number(clipDurationSec);
+      durationSec = Number.isFinite(clipDuration) && clipDuration > 0
+        ? Math.max(0, clipDuration - startSec)
+        : undefined;
+    }
+
+    return {
+      audioStartSec: startSec,
+      audioDurationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : undefined
+    };
+  }
+
   /** Capture the edit that an async audio analysis belongs to. */
   function captureAudioEdit() {
     const tracks = currentMediaInfo && Array.isArray(currentMediaInfo.audioTracks)
@@ -780,11 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
       format: formatSelect ? formatSelect.value : 'mp4',
       mergeMode: currentMergeMode,
       audioIndex: exportState.selectedAudioTrackIndex,
-      // A track with no start time still starts at zero. Sending that default
-      // lets the main process distinguish it from "no audio track" and refuse
-      // a missing duration instead of stretching the waveform over the clip.
-      audioStartSec: track ? (Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0) : undefined,
-      audioDurationSec: track ? track.durationSec : undefined,
+      ...audioTimingForTrack(track, currentMediaInfo && currentMediaInfo.duration),
       trimIn: timeline ? timeline.getTrimIn() : 0,
       trimOut: timeline ? timeline.getTrimOut() : 0
     };
@@ -3087,8 +3113,7 @@ document.addEventListener('DOMContentLoaded', () => {
       info,
       format: formatSelect ? formatSelect.value : 'mp4',
       audioIndex: track.audioOrdinal,
-      audioStartSec: Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0,
-      audioDurationSec: track.durationSec
+      ...audioTimingForTrack(track, info.duration)
     };
 
     audioAnalysisBusy = true;
@@ -4186,6 +4211,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const updateBadgeBtn = document.getElementById('update-badge-btn');
   const updateBadgeText = document.getElementById('update-badge-text');
   const updateModal = document.getElementById('update-modal');
+  const updateModalTitle = document.getElementById('update-modal-title');
   const closeUpdateModalBtn = document.getElementById('close-update-modal-btn');
   const updateLaterBtn = document.getElementById('update-later-btn');
   const startUpdateBtn = document.getElementById('start-update-btn');
@@ -4197,6 +4223,61 @@ document.addEventListener('DOMContentLoaded', () => {
   const updateProgressBarFill = document.getElementById('update-progress-bar-fill');
 
   let activeUpdateData = null;
+  let currentUpdateView = null;
+
+  function applyUpdateModalView(view) {
+    if (!view) return;
+    currentUpdateView = view;
+    if (updateModalTitle) updateModalTitle.textContent = view.title;
+    if (updateModalVersionInfo) updateModalVersionInfo.textContent = view.versionInfo;
+
+    if (updateNotesContainer) {
+      if (view.showReleaseNotes) {
+        // GitHub release notes arrive as HTML; render a sanitized subset so
+        // the changelog looks like a changelog instead of a wall of markup.
+        const notesHtml = sanitizeReleaseNotes(view.releaseNotes);
+        updateNotesContainer.innerHTML = notesHtml || '';
+        if (!notesHtml) updateNotesContainer.textContent = 'No release notes provided.';
+        updateNotesContainer.style.display = '';
+      } else {
+        // A startup result has no release notes to show. Clearing the pane
+        // keeps the previous update's notes from reappearing here.
+        updateNotesContainer.innerHTML = '';
+        updateNotesContainer.style.display = 'none';
+      }
+    }
+
+    if (updateProgressSection) {
+      updateProgressSection.style.display = view.showProgress ? 'flex' : 'none';
+    }
+    if (updateProgressStatus) {
+      updateProgressStatus.textContent = view.progressStatus || '';
+      updateProgressStatus.style.color = view.progressTone === 'success'
+        ? 'var(--success-color)'
+        : (view.progressTone === 'error' ? 'var(--error-color)' : 'var(--text-secondary)');
+    }
+    if (updateProgressPercent) updateProgressPercent.textContent = view.progressPercent || '0%';
+    if (updateProgressBarFill) {
+      const fill = Number.isFinite(view.progressFill) ? view.progressFill : 0;
+      updateProgressBarFill.style.transform = `scaleX(${Math.max(0, Math.min(1, fill))})`;
+    }
+
+    if (startUpdateBtn) {
+      if (view.primaryLabel) {
+        startUpdateBtn.style.display = 'flex';
+        startUpdateBtn.disabled = false;
+        const span = startUpdateBtn.querySelector('span');
+        if (span) span.textContent = view.primaryLabel;
+      } else {
+        // Installed and failed results are reports, not another install offer.
+        startUpdateBtn.style.display = 'none';
+      }
+    }
+    if (updateLaterBtn) {
+      updateLaterBtn.disabled = false;
+      updateLaterBtn.textContent = view.secondaryLabel || 'Later';
+    }
+  }
 
   if (window.clipSend.onUpdateAvailable) {
     window.clipSend.onUpdateAvailable((info) => {
@@ -4205,31 +4286,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (updateBadgeText) updateBadgeText.textContent = `Update (${info.version})`;
         updateBadgeBtn.style.display = 'inline-flex';
       }
+      // A background check can find a release while the startup result is
+      // still open. Replace that report with the actual install offer.
+      if (updateModal && updateModal.style.display !== 'none') {
+        applyUpdateModalView(buildUpdateModalView({ update: activeUpdateData }));
+      }
     });
   }
 
   function openUpdateModal() {
-    if (!activeUpdateData) return;
-    if (updateModalVersionInfo) {
-      updateModalVersionInfo.textContent = `A new version of ClipSend (${activeUpdateData.version}) is available. Current version is ${activeUpdateData.currentVersion || ''}.`;
-    }
-    if (updateNotesContainer) {
-      // GitHub release notes arrive as HTML; render a sanitized subset so the
-      // changelog looks like a changelog instead of a wall of markup text.
-      const notesHtml = sanitizeReleaseNotes(activeUpdateData.releaseNotes);
-      if (notesHtml) {
-        updateNotesContainer.innerHTML = notesHtml;
-      } else {
-        updateNotesContainer.textContent = 'No release notes provided.';
-      }
-    }
-    if (updateProgressSection) updateProgressSection.style.display = 'none';
-    if (startUpdateBtn) {
-      startUpdateBtn.disabled = false;
-      const span = startUpdateBtn.querySelector('span');
-      if (span) span.textContent = 'Download & Install';
-    }
-    if (updateLaterBtn) updateLaterBtn.disabled = false;
+    const view = buildUpdateModalView({ update: activeUpdateData });
+    if (!view) return;
+    applyUpdateModalView(view);
     openModal(updateModal);
   }
 
@@ -4255,7 +4323,41 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   startUpdateBtn?.addEventListener('click', async () => {
-    if (!activeUpdateData) return;
+    // A failed startup result has no cached update info to download. Run a
+    // fresh check instead; an availability event will replace this report with
+    // the real offer (and its Download & Install action).
+    if (currentUpdateView && currentUpdateView.mode === 'failed') {
+      if (startUpdateBtn) {
+        startUpdateBtn.disabled = true;
+        const span = startUpdateBtn.querySelector('span');
+        if (span) span.textContent = 'Checking...';
+      }
+      try {
+        const result = await window.clipSend.checkForUpdates();
+        if (currentUpdateView && currentUpdateView.mode === 'failed' && updateProgressStatus) {
+          updateProgressStatus.textContent = result && result.error
+            ? `Could not check for updates: ${result.error}`
+            : 'No newer version was found. Check updater.log for details.';
+          updateProgressStatus.style.color = result && result.error
+            ? 'var(--error-color)'
+            : 'var(--text-secondary)';
+        }
+      } catch (err) {
+        if (currentUpdateView && currentUpdateView.mode === 'failed' && updateProgressStatus) {
+          updateProgressStatus.textContent = `Could not check for updates: ${err.message}`;
+          updateProgressStatus.style.color = 'var(--error-color)';
+        }
+      } finally {
+        if (currentUpdateView && currentUpdateView.mode === 'failed' && startUpdateBtn) {
+          startUpdateBtn.disabled = false;
+          const span = startUpdateBtn.querySelector('span');
+          if (span) span.textContent = 'Check Again';
+        }
+      }
+      return;
+    }
+
+    if (!activeUpdateData || (currentUpdateView && currentUpdateView.mode !== 'available')) return;
     if (startUpdateBtn) {
       startUpdateBtn.disabled = true;
       const span = startUpdateBtn.querySelector('span');
@@ -4304,7 +4406,11 @@ document.addEventListener('DOMContentLoaded', () => {
       if (startUpdateBtn) {
         startUpdateBtn.disabled = false;
         const span = startUpdateBtn.querySelector('span');
-        if (span) span.textContent = 'Retry Download';
+        if (span) {
+          span.textContent = currentUpdateView && currentUpdateView.mode === 'failed'
+            ? 'Check Again'
+            : 'Retry Download';
+        }
       }
       if (updateLaterBtn) updateLaterBtn.disabled = false;
     });
@@ -4313,18 +4419,11 @@ document.addEventListener('DOMContentLoaded', () => {
   // Surface the previous install attempt's outcome (read from update-attempt.json on startup).
   if (window.clipSend.onUpdateInstalledResult) {
     window.clipSend.onUpdateInstalledResult((result) => {
-      const ok = result && result.success === true;
-      if (updateProgressStatus) {
-        updateProgressStatus.textContent = ok
-          ? `Update ${result.version || ''} installed successfully.`
-          : `Update ${result && result.version ? result.version : ''} was not applied on the last attempt. Check the updater log for details.`;
-        updateProgressStatus.style.color = ok ? 'var(--success-color)' : 'var(--error-color)';
-      }
-      if (updateProgressPercent) updateProgressPercent.textContent = ok ? '100%' : '0%';
-      // The fill is fixed-width and transform-scaled (like the live progress
-      // updates), so the installed-result state must drive the transform too.
-      if (updateProgressBarFill) updateProgressBarFill.style.transform = ok ? 'scaleX(1)' : 'scaleX(0)';
-      if (updateProgressSection) updateProgressSection.style.display = 'flex';
+      // The release that marker was written for is now installed (or failed).
+      // Do not leave its old offer behind as an active update.
+      activeUpdateData = null;
+      if (updateBadgeBtn) updateBadgeBtn.style.display = 'none';
+      applyUpdateModalView(buildUpdateModalView({ installedResult: result || {} }));
       openModal(updateModal);
     });
   }
