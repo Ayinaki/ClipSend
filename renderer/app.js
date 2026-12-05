@@ -22,7 +22,7 @@ import {
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
-import { keptDurationForClip, matchesCleanedRangeBounds } from './kept-ranges.js';
+import { keptDurationForClip, matchesCleanedRangeBounds, cleanupSegmentsWithEdgeFades } from './kept-ranges.js';
 import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
@@ -629,7 +629,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Capture first, push only after the timeline accepts the ranges. A
     // rejected apply must not leave an identical snapshot on the undo stack.
     const undoSnapshot = captureCurrentState();
-    const applied = timeline.setSegmentsFromRanges(result.segments, result.paddingSec);
+    const cleanedSegments = cleanupSegmentsWithEdgeFades(result);
+    const applied = timeline.setSegmentsFromRanges(cleanedSegments, result.paddingSec);
     if (!applied) {
       toast('No usable audible sections found.');
       return;
@@ -638,7 +639,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (multiTrimEnable) multiTrimEnable.checked = true;
     timeline.resetView();
 
-    const first = result.segments[0];
+    const first = cleanedSegments[0];
     timeline.setPlayhead(first.startSec);
     if (videoPreview) {
       videoPreview.pause();
@@ -659,8 +660,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function applyMergeDeadAir(pending) {
     const { source, result } = pending;
     recordUndo('Remove dead air');
-    source.clip.segments = result.segments.map(segment => ({ startSec: segment.startSec, endSec: segment.endSec }));
-    source.clip.trimIn = result.segments[0].startSec;
+    const cleanedSegments = cleanupSegmentsWithEdgeFades(result);
+    source.clip.segments = cleanedSegments.map(segment => ({ ...segment }));
+    source.clip.trimIn = cleanedSegments[0].startSec;
     source.clip.trimOut = result.segments[result.segments.length - 1].endSec;
     source.clip.deadAirRemoved = true;
     source.clip.deadAirPaddingSec = Number(result.paddingSec) || 0;
@@ -1033,6 +1035,16 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     }
 
+    const segments = timeline.getSegments();
+    const edgeFadeSec = timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0;
+    const firstSegment = segments[0];
+    const firstFadeInSec = firstSegment && Number.isFinite(Number(firstSegment.fadeInSec))
+      ? Math.max(0, Number(firstSegment.fadeInSec))
+      : edgeFadeSec;
+    const firstFadeOutSec = firstSegment && Number.isFinite(Number(firstSegment.fadeOutSec))
+      ? Math.max(0, Number(firstSegment.fadeOutSec))
+      : edgeFadeSec;
+
     const settings = {
       mode: mode,
       targetSizeMB: targetSizeMB,
@@ -1050,14 +1062,17 @@ document.addEventListener('DOMContentLoaded', () => {
       watermark: await watermarkForExport(),
       // Multi-segment exports are usually cut at silence boundaries; a very
       // short ramp keeps the joins from clicking without changing the sound.
-      audioEdgeFadeSec: timeline && timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0,
+      // Cleanup ranges can lose the room tone at one edge, so each edge has
+      // its own fade length rather than fading speech that starts at 0.
+      audioEdgeFadeSec: edgeFadeSec,
+      audioEdgeFadeInSec: firstFadeInSec,
+      audioEdgeFadeOutSec: firstFadeOutSec,
       // Export audio: the preview volume slider and mute button now reach the
       // file, so what you hear in the app is what the export sounds like.
       audio: { volume: playbackVolume(), muted: playbackMuted() }
     };
 
     const exportModeSelect = document.getElementById('export-mode-select');
-    const segments = timeline.getSegments();
 
     // Plan the same window the export will write. GIF stays separate and
     // writes one file per segment, so planning its full span can fail a limit
@@ -1254,6 +1269,18 @@ document.addEventListener('DOMContentLoaded', () => {
               audio: { volume: playbackVolume(), muted: playbackMuted() }
             }
           });
+
+          // A cleaned span may have room tone on only one side. The per-chain
+          // fade lengths travel with the segment so the planner does not ramp
+          // into speech at the other edge.
+          const segmentFadeInSec = Number(seg.fadeInSec);
+          const segmentFadeOutSec = Number(seg.fadeOutSec);
+          settings.audioEdgeFadeInSec = Number.isFinite(segmentFadeInSec)
+            ? Math.max(0, segmentFadeInSec)
+            : settings.audioEdgeFadeSec;
+          settings.audioEdgeFadeOutSec = Number.isFinite(segmentFadeOutSec)
+            ? Math.max(0, segmentFadeOutSec)
+            : settings.audioEdgeFadeSec;
           
           console.log(`[Export] Calculating plan for segment ${i+1}/${segments.length}: in=${seg.in}, out=${seg.out}, mode=${settings.mode}`);
           

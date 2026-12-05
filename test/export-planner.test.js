@@ -1127,6 +1127,20 @@ describe('calculatePlan — playback speed', () => {
     expect(chain).not.toContain('t/0.06');
   });
 
+  test('a cleaned range can fade only the edge that kept room tone', () => {
+    const plan = calculatePlan(media1080p, 0, 60, sizeLimitSettings(10, {
+      audioEdgeFadeSec: 0.06,
+      audioEdgeFadeInSec: 0,
+      audioEdgeFadeOutSec: 0.06,
+      hwAccel: 'cpu',
+      encoders: CAPS_WITH_ATEMPO
+    }));
+    const chain = afArg(plan.pass2Args);
+    expect(chain).toContain('if(gt(t,');
+    expect(chain).toContain('(60-t)/0.06');
+    expect(chain).not.toContain('if(lt(t,');
+  });
+
   test('MP3 edge fades also use the volume expression', () => {
     const plan = calculatePlan(media1080p, 0, 60, {
       mode: 'size-limit', targetSizeMB: 10, outputFormat: 'mp3',

@@ -1,4 +1,4 @@
-import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds } from '../../renderer/kept-ranges.js';
+import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds, cleanupSegmentsWithEdgeFades } from '../../renderer/kept-ranges.js';
 
 describe('keptRangesForClip', () => {
   test('returns the single trim window when the clip was not cleaned', () => {
@@ -55,5 +55,43 @@ describe('keptRangesForClip', () => {
     const clip = { segments: [{ startSec: 2, endSec: 8 }] };
     expect(matchesCleanedRangeBounds(clip, 2, 8)).toBe(true);
     expect(matchesCleanedRangeBounds(clip, 2.04, 8)).toBe(false);
+  });
+});
+
+describe('cleanupSegmentsWithEdgeFades', () => {
+  test('keeps the fade off an edge where speech starts at the clip boundary', () => {
+    const segments = cleanupSegmentsWithEdgeFades({
+      segments: [{ startSec: 0, endSec: 5.08 }],
+      gaps: [{ startSec: 5, endSec: 7 }],
+      paddingSec: 0.08
+    });
+    expect(segments).toEqual([{ startSec: 0, endSec: 5.08, fadeInSec: 0, fadeOutSec: 0.08 }]);
+  });
+
+  test('keeps the fade off a trailing edge where speech runs to the cut', () => {
+    const segments = cleanupSegmentsWithEdgeFades({
+      segments: [{ startSec: 1.92, endSec: 7 }],
+      gaps: [{ startSec: 0, endSec: 2 }],
+      paddingSec: 0.08
+    });
+    expect(segments).toEqual([{ startSec: 1.92, endSec: 7, fadeInSec: 0.08, fadeOutSec: 0 }]);
+  });
+
+  test('fades both edges of a span that kept room tone on both sides', () => {
+    const segments = cleanupSegmentsWithEdgeFades({
+      segments: [{ startSec: 1.92, endSec: 5.08 }],
+      gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }],
+      paddingSec: 0.08
+    });
+    expect(segments).toEqual([{ startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }]);
+  });
+
+  test('leaves ranges untouched when no padding was kept', () => {
+    const segments = cleanupSegmentsWithEdgeFades({
+      segments: [{ startSec: 2, endSec: 5 }],
+      gaps: [{ startSec: 1, endSec: 2 }, { startSec: 5, endSec: 6 }],
+      paddingSec: 0
+    });
+    expect(segments).toEqual([{ startSec: 2, endSec: 5 }]);
   });
 });

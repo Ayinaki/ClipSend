@@ -122,10 +122,19 @@ function normalizeTrimPlan(filePaths, trims, clipDurations) {
     // what will be encoded. Invalid ranges fall back to the ordinary trim.
     const segments = Array.isArray(t && t.segments)
       ? t.segments
-        .map(segment => ({
-          startSec: Math.max(0, Math.min(duration, Number(segment && (segment.startSec != null ? segment.startSec : segment.in)))),
-          endSec: Math.max(0, Math.min(duration, Number(segment && (segment.endSec != null ? segment.endSec : segment.out))))
-        }))
+        .map((segment) => {
+          const normalized = {
+            startSec: Math.max(0, Math.min(duration, Number(segment && (segment.startSec != null ? segment.startSec : segment.in)))),
+            endSec: Math.max(0, Math.min(duration, Number(segment && (segment.endSec != null ? segment.endSec : segment.out))))
+          };
+          // Cleanup records the room tone available at each edge; keep it so
+          // the trim filter fades silence, never the start or end of speech.
+          const fadeInSec = Number(segment && segment.fadeInSec);
+          const fadeOutSec = Number(segment && segment.fadeOutSec);
+          if (Number.isFinite(fadeInSec)) normalized.fadeInSec = Math.max(0, fadeInSec);
+          if (Number.isFinite(fadeOutSec)) normalized.fadeOutSec = Math.max(0, fadeOutSec);
+          return normalized;
+        })
         .filter(segment => Number.isFinite(segment.startSec) && Number.isFinite(segment.endSec) && segment.endSec - segment.startSec >= 0.2)
         .sort((a, b) => a.startSec - b.startSec)
       : [];
@@ -280,6 +289,8 @@ class Merger {
       if (Array.isArray(task.segments) && task.segments.length > 0) {
         trimmedPlanIndices.add(planIndex);
         task.segments.forEach((segment, segmentIndex) => {
+          const fadeInSec = Number(segment.fadeInSec);
+          const fadeOutSec = Number(segment.fadeOutSec);
           trimRuns.push({
             task,
             planIndex,
@@ -287,7 +298,15 @@ class Merger {
             segmentCount: task.segments.length,
             trimIn: segment.startSec,
             trimDuration: segment.endSec - segment.startSec,
-            edgeFadeSec: audioEdgeFadeSec,
+            // A span that starts or ends on speech has no room tone to spend
+            // on that edge, so its fade length is zero instead of the global
+            // edge fade.
+            edgeFadeInSec: Number.isFinite(fadeInSec)
+              ? Math.min(audioEdgeFadeSec, Math.max(0, fadeInSec))
+              : audioEdgeFadeSec,
+            edgeFadeOutSec: Number.isFinite(fadeOutSec)
+              ? Math.min(audioEdgeFadeSec, Math.max(0, fadeOutSec))
+              : audioEdgeFadeSec,
             hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
           });
         });
@@ -302,7 +321,8 @@ class Merger {
           trimDuration: task.trimDuration,
           // A hand-trimmed clip can end on speech; only the cleaned ranges
           // have padding to fade inside, so leave ordinary trims untouched.
-          edgeFadeSec: 0,
+          edgeFadeInSec: 0,
+          edgeFadeOutSec: 0,
           hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
         });
       }
@@ -348,7 +368,7 @@ class Merger {
               const done = accumulated + (pct / 100) * run.trimDuration;
               onProgress((done / totalWork) * 100, clipLabel);
             }
-          }, run.hasAudio ? run.edgeFadeSec : 0);
+          }, run.hasAudio ? run.edgeFadeInSec : 0, run.hasAudio ? run.edgeFadeOutSec : 0);
           if (effectiveByClip[run.planIndex].length === 1 &&
               effectiveByClip[run.planIndex][0] === run.task.filePath) {
             effectiveByClip[run.planIndex] = [];
@@ -583,7 +603,7 @@ class Merger {
    * @param {string} tempPath  — pre-registered temp output path
    * @returns {Promise<string>} temp file path
    */
-  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeSec = 0) {
+  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeInSec = 0, audioEdgeFadeOutSec = audioEdgeFadeInSec) {
     // Temp trim files are always MP4/H.264 (they must stay stream-compatible
     // with the untouched source clips for the lossless concat step); the final
     // container/codec is applied later by postConvertMerged when needed.
@@ -606,9 +626,10 @@ class Merger {
       '-c:a', 'aac',
       '-b:a', '192k',
       // A cleaned clip's temp parts are joined back-to-back, so each edge gets
-      // the same short ramp the trim export uses. A no-op filter is skipped.
-      ...(audioEdgeFadeSec > 0
-        ? ['-af', audioFadeFilter(task.trimDuration, audioEdgeFadeSec)]
+      // the short ramp the trim export uses. An edge with no room tone keeps
+      // the global fade at 0 so the ramp cannot reach into speech.
+      ...(audioEdgeFadeInSec > 0 || audioEdgeFadeOutSec > 0
+        ? ['-af', audioFadeFilter(task.trimDuration, audioEdgeFadeInSec, audioEdgeFadeOutSec)]
         : []),
       '-pix_fmt', 'yuv420p',
       // Keep source GPS/device metadata and chapter names out of the

@@ -352,15 +352,15 @@ describe('trimPlanWindow', () => {
 describe('buildMergeTrims', () => {
   test('forwards a one-span cleanup so the merger can fade it', () => {
     const [trim] = buildMergeTrims([{
-      trimIn: 2,
+      trimIn: 0,
       trimOut: 8,
-      segments: [{ startSec: 2, endSec: 8 }],
+      segments: [{ startSec: 0, endSec: 8, fadeInSec: 0, fadeOutSec: 0.08 }],
       deadAirRemoved: true
     }]);
     expect(trim).toEqual({
-      trimIn: 2,
+      trimIn: 0,
       trimOut: 8,
-      segments: [{ startSec: 2, endSec: 8 }]
+      segments: [{ startSec: 0, endSec: 8, fadeInSec: 0, fadeOutSec: 0.08 }]
     });
   });
 

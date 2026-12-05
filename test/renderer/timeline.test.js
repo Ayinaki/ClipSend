@@ -164,6 +164,17 @@ describe('Timeline segments from ranges', () => {
     expect(timeline.playhead).toBe(10);
   });
 
+  test('keeps the per-edge cleanup fades with the segment', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+
+    expect(timeline.getSegments()).toEqual([
+      expect.objectContaining({ in: 1.92, out: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 })
+    ]);
+  });
+
   test('remembers the padding that shaped the ranges and restores it with undo', () => {
     const { timeline } = setup();
     timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);

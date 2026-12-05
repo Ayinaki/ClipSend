@@ -59,3 +59,38 @@ export function matchesCleanedRangeBounds(clip, trimIn, trimOut, toleranceSec = 
   return Math.abs(Number(trimIn) - Number(first.startSec)) <= tolerance &&
     Math.abs(Number(trimOut) - Number(last.endSec)) <= tolerance;
 }
+
+/**
+ * Attach the room tone actually available at each segment edge. The detector
+ * pads every kept range into the adjacent gap, but a range that already
+touches the scan boundary has no gap to pad into. Exporting a fade there
+would soften speech instead of silence, so the fade length is measured from
+where the padded range sits inside its neighbouring gap.
+ */
+export function cleanupSegmentsWithEdgeFades(result) {
+  const segments = Array.isArray(result && result.segments) ? result.segments : [];
+  const paddingSec = Math.max(0, Number(result && result.paddingSec) || 0);
+  if (!(paddingSec > 0)) return segments.map(segment => ({ ...segment }));
+
+  const gaps = Array.isArray(result && result.gaps) ? result.gaps : [];
+  const insideGap = (gap, sec) => {
+    const start = Number(gap && gap.startSec);
+    const end = Number(gap && gap.endSec);
+    return Number.isFinite(start) && Number.isFinite(end) &&
+      sec >= start - 0.002 && sec <= end + 0.002;
+  };
+
+  return segments.map((segment) => {
+    const startSec = Number(segment.startSec);
+    const endSec = Number(segment.endSec);
+    const startGap = gaps.find(gap => insideGap(gap, startSec));
+    const endGap = gaps.find(gap => insideGap(gap, endSec));
+    const fadeInSec = startGap
+      ? Math.min(paddingSec, Math.max(0, Number(startGap.endSec) - startSec))
+      : 0;
+    const fadeOutSec = endGap
+      ? Math.min(paddingSec, Math.max(0, endSec - Number(endGap.startSec)))
+      : 0;
+    return { ...segment, fadeInSec, fadeOutSec };
+  });
+}

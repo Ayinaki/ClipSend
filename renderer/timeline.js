@@ -184,7 +184,16 @@ export class Timeline {
       const start = Math.max(0, Math.min(this.duration, Number(rawStart)));
       const end = Math.max(0, Math.min(this.duration, Number(rawEnd)));
       if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-      if (end - start >= 0.2) cleaned.push({ in: start, out: end });
+      if (end - start >= 0.2) {
+        const cleanedRange = { in: start, out: end };
+        if (Number.isFinite(Number(range.fadeInSec))) {
+          cleanedRange.fadeInSec = Math.max(0, Number(range.fadeInSec));
+        }
+        if (Number.isFinite(Number(range.fadeOutSec))) {
+          cleanedRange.fadeOutSec = Math.max(0, Number(range.fadeOutSec));
+        }
+        cleaned.push(cleanedRange);
+      }
     }
     if (cleaned.length === 0) return false;
 
@@ -194,12 +203,23 @@ export class Timeline {
       ? Number(paddingSec)
       : null;
     this.isMultiTrim = true;
-    this.segments = cleaned.map((range, index) => ({
-      id: this.nextSegmentId++,
-      in: range.in,
-      out: range.out,
-      color: COL_PALETTE[index % COL_PALETTE.length]
-    }));
+    this.segments = cleaned.map((range, index) => {
+      const segment = {
+        id: this.nextSegmentId++,
+        in: range.in,
+        out: range.out,
+        color: COL_PALETTE[index % COL_PALETTE.length]
+      };
+      // Cleanup ranges carry how much room tone survives at each edge. Keep
+      // it with the segment so a fade never runs where speech starts.
+      if (Number.isFinite(Number(range.fadeInSec))) {
+        segment.fadeInSec = Math.max(0, Number(range.fadeInSec));
+      }
+      if (Number.isFinite(Number(range.fadeOutSec))) {
+        segment.fadeOutSec = Math.max(0, Number(range.fadeOutSec));
+      }
+      return segment;
+    });
     this.activeSegmentId = this.segments[0].id;
     this.playhead = this.segments[0].in;
     this._emitSegments();
