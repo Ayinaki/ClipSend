@@ -2025,27 +2025,40 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // Incoming Open With / Send To batches can overlap: a second batch can land
-  // while the first is still probing. Counting outstanding requests restores
-  // the button once, after the last one, instead of letting a racing call
-  // restore the "Probing..." state it saved.
-  let pendingClipAdds = 0;
-  let addClipsIdleLabel = 'Add Clips';
+  // One probe state for every way clips arrive: Open With / Send To, a drop,
+  // and the Add Clips picker. Requests can overlap, so count them and restore
+  // the button once, after the last one; restoring what a racing call saved
+  // left the button stuck on Probing.
+  let pendingClipProbes = 0;
+  let addClipsIdleLabel = 'Add Clips...';
   let addClipsWasDisabled = false;
+
+  function beginClipProbe() {
+    const btn = document.getElementById('add-clips-btn');
+    if (pendingClipProbes === 0) {
+      addClipsIdleLabel = btn ? btn.textContent : 'Add Clips...';
+      addClipsWasDisabled = btn ? btn.disabled : false;
+    }
+    pendingClipProbes++;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Probing...';
+    }
+  }
+
+  function endClipProbe() {
+    const btn = document.getElementById('add-clips-btn');
+    pendingClipProbes = Math.max(0, pendingClipProbes - 1);
+    if (btn && pendingClipProbes === 0) {
+      btn.disabled = addClipsWasDisabled;
+      btn.textContent = addClipsIdleLabel;
+    }
+  }
 
   /** Add one or more files to Merge mode through the normal probe path. */
   async function addMergeClipsFromPaths(paths) {
     if (!Array.isArray(paths) || paths.length === 0) return false;
-    const addClipsBtn = document.getElementById('add-clips-btn');
-    if (pendingClipAdds === 0) {
-      addClipsIdleLabel = addClipsBtn ? addClipsBtn.textContent : 'Add Clips';
-      addClipsWasDisabled = addClipsBtn ? addClipsBtn.disabled : false;
-    }
-    pendingClipAdds++;
-    if (addClipsBtn) {
-      addClipsBtn.disabled = true;
-      addClipsBtn.textContent = 'Probing...';
-    }
+    beginClipProbe();
     try {
       const result = await window.clipSend.openSpecificMultipleFiles(paths);
       if (result && result.success) {
@@ -2066,11 +2079,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showErrorDialog('Failed to add clips: ' + err.message, { title: 'Failed to add clips' });
       return false;
     } finally {
-      pendingClipAdds = Math.max(0, pendingClipAdds - 1);
-      if (addClipsBtn && pendingClipAdds === 0) {
-        addClipsBtn.disabled = addClipsWasDisabled;
-        addClipsBtn.textContent = addClipsIdleLabel;
-      }
+      endClipProbe();
     }
   }
 
@@ -2319,12 +2328,10 @@ document.addEventListener('DOMContentLoaded', () => {
     mergeDragDepth = 0;
     hideMergeDropOverlays();
 
-    // Check if export is in progress by checking if addClipsBtn is disabled
+    // One probe at a time: a drop waits for the request already in flight, and
+    // a disabled button means an export has claimed the clip list.
     const addClipsBtn = document.getElementById('add-clips-btn');
-    if (addClipsBtn && addClipsBtn.disabled && addClipsBtn.textContent !== 'Add Clips...') {
-      console.log('Cannot add clips during export or probing');
-      return;
-    }
+    if (pendingClipProbes > 0 || (addClipsBtn && addClipsBtn.disabled)) return;
 
     const files = e.dataTransfer.files;
     if (!files || files.length === 0) return;
@@ -2354,10 +2361,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return; // No valid files dropped
     }
 
-    if (addClipsBtn) {
-      addClipsBtn.disabled = true;
-      addClipsBtn.textContent = 'Probing...';
-    }
+    beginClipProbe();
 
     try {
       const result = await window.clipSend.openSpecificMultipleFiles(validPaths);
@@ -2375,10 +2379,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {
       showErrorDialog('Failed to add clips: ' + err.message, { title: 'Failed to add clips' });
     } finally {
-      if (addClipsBtn) {
-        addClipsBtn.disabled = false;
-        addClipsBtn.textContent = 'Add Clips...';
-      }
+      endClipProbe();
     }
   }
 
@@ -4316,8 +4317,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const addClipsBtn = document.getElementById('add-clips-btn');
   addClipsBtn?.addEventListener('click', async () => {
-    addClipsBtn.disabled = true;
-    addClipsBtn.textContent = 'Probing...';
+    beginClipProbe();
     try {
       const result = await window.clipSend.openMultipleFiles();
       if (result && result.success) {
@@ -4334,8 +4334,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       showErrorDialog('Failed to add clips: ' + e.message, { title: 'Failed to add clips' });
     } finally {
-      addClipsBtn.disabled = false;
-      addClipsBtn.textContent = 'Add Clips...';
+      endClipProbe();
     }
   });
 
