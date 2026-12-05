@@ -241,6 +241,21 @@ async function assertDiskSpaceFor(targetDir, estimateBytes) {
 const encoder = new Encoder();
 const merger = new Merger();
 
+// Files this process finished exporting. The completion panel may delete only
+// these: the path crosses the IPC boundary, so main keeps its own list instead
+// of trusting whatever path the renderer sends.
+const deletableExports = new Set();
+const DELETABLE_EXPORT_LIMIT = 20;
+
+function rememberDeletableExport(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return;
+  const resolved = path.resolve(filePath);
+  deletableExports.add(resolved);
+  if (deletableExports.size > DELETABLE_EXPORT_LIMIT) {
+    deletableExports.delete(deletableExports.values().next().value);
+  }
+}
+
 function createProgressThrottler(sendFn, minIntervalMs = 100) {
   let lastTime = 0;
   let lastPercent = -1;
@@ -265,6 +280,9 @@ function finishExport(win, result, label, opts = {}) {
     return;
   }
   clearTaskbarProgress(win);
+  // The completion panel can offer to delete this file, and only files recorded
+  // here are deletable over IPC.
+  rememberDeletableExport(result.filePath);
   // Multi-segment merged exports encode each segment to a temp file first
   // (clipsend-seg-*); only the final merged output deserves a toast, so the
   // renderer suppresses notifications for those intermediate steps.
@@ -1081,12 +1099,16 @@ async function registerIpcHandlers() {
       return { success: false, error: 'No file path was given.' };
     }
     const resolvedPath = path.resolve(filePath);
+    if (!deletableExports.has(resolvedPath)) {
+      return { success: false, error: 'ClipSend can only delete a file it just exported.' };
+    }
     try {
       const stats = await fs.promises.lstat(resolvedPath);
       if (!stats.isFile()) {
         return { success: false, error: 'That path is not a file, so nothing was deleted.' };
       }
       await fs.promises.unlink(resolvedPath);
+      deletableExports.delete(resolvedPath);
       return { success: true };
     } catch (error) {
       return { success: false, error: describeDeleteFailure(error), code: error.code || null };
@@ -1277,4 +1299,4 @@ async function registerIpcHandlers() {
   });
 }
 
-module.exports = { registerIpcHandlers, _internals: { isSafeTempPath } };
+module.exports = { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } };

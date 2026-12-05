@@ -54,7 +54,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { registerIpcHandlers, _internals: { isSafeTempPath } } = require('../main/ipc-handlers');
+const { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } } = require('../main/ipc-handlers');
 const { detectDeadAir, detectSilence } = require('../main/silence-service');
 
 const tempRoot = path.resolve(os.tmpdir());
@@ -155,6 +155,7 @@ describe('registered IPC handlers', () => {
     fs.writeFileSync(exported, 'video');
     fs.writeFileSync(sibling, 'keep');
 
+    rememberDeletableExport(exported);
     try {
       await expect(handler('export:deleteFile')(null, exported)).resolves.toEqual({ success: true });
       expect(fs.existsSync(exported)).toBe(false);
@@ -165,14 +166,32 @@ describe('registered IPC handlers', () => {
     }
   });
 
+  test('export:deleteFile refuses a file this run did not export', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-unlisted-'));
+    const stranger = path.join(dir, 'user-document.mp4');
+    fs.writeFileSync(stranger, 'not ours');
+
+    try {
+      const refused = await handler('export:deleteFile')(null, stranger);
+      expect(refused.success).toBe(false);
+      expect(refused.error).toMatch(/just exported/i);
+      expect(fs.existsSync(stranger)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('export:deleteFile refuses a directory and explains a missing file', async () => {
     const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-delete-dir-'));
+    rememberDeletableExport(dir);
     try {
       const refused = await handler('export:deleteFile')(null, dir);
       expect(refused.success).toBe(false);
       expect(fs.existsSync(dir)).toBe(true);
 
-      const missing = await handler('export:deleteFile')(null, path.join(dir, 'gone.mp4'));
+      const gone = path.join(dir, 'gone.mp4');
+      rememberDeletableExport(gone);
+      const missing = await handler('export:deleteFile')(null, gone);
       expect(missing.success).toBe(false);
       expect(missing.error).toMatch(/already gone/i);
     } finally {
