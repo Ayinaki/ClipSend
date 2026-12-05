@@ -1542,6 +1542,40 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('merge-clip-list').textContent).toContain('batch-a.mp4');
   });
 
+  test('overlapping Open With batches leave Add Clips enabled', async () => {
+    document.getElementById('mode-merge-btn').click();
+    const button = document.getElementById('add-clips-btn');
+    let finishSecond;
+    const secondBatch = new Promise((resolve) => { finishSecond = resolve; });
+
+    window.clipSend.openSpecificMultipleFiles
+      .mockResolvedValueOnce({
+        success: true,
+        clips: [mergeClip('first-a', 10, 1920, 1080), mergeClip('first-b', 10, 1920, 1080)]
+      })
+      .mockReturnValueOnce(secondBatch);
+
+    // Two files per launch route to Merge, which is where the probe button lives.
+    openFilesHandler(['C:\\first-a.mp4', 'C:\\first-b.mp4']);
+    openFilesHandler(['C:\\second-a.mp4', 'C:\\second-b.mp4']);
+    await flushAsync();
+    // The first batch finished while the second is still probing.
+
+    finishSecond({
+      success: true,
+      clips: [mergeClip('second-a.mp4', 10, 1920, 1080), mergeClip('second-b.mp4', 10, 1920, 1080)]
+    });
+    await flushAsync();
+    await flushAsync();
+    expect(window.clipSend.openSpecificMultipleFiles).toHaveBeenCalledTimes(2);
+
+    // The race used to restore the state the second call saved, leaving the
+    // button disabled for good.
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).not.toBe('Probing...');
+    expect(document.getElementById('merge-clip-list').textContent).toContain('second-a.mp4');
+  });
+
   test('pasting a copied video file opens it', async () => {
     window.clipSend.openSpecificFile.mockResolvedValue({ success: false, error: 'not a video' });
     const event = new window.Event('paste', { bubbles: true, cancelable: true });
