@@ -1,5 +1,17 @@
 window.changelogData = [
   {
+    "version": "v2.5.1: Audio & Transport Fixes",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Matroska clips keep their waveform even when the audio stream has no duration field. ClipSend now reads the container's DURATION tag and time base instead of treating the track as unreadable.",
+      "Fix: Tighten and Remove Dead Air no longer stop with 'The selected audio track has no readable duration' on clips that do have audio.",
+      "Fix: Audio that starts before or after the video stays aligned in the waveform and in dead-air analysis.",
+      "Fix: Silence Analysis starts collapsed so the sidebar keeps its space for the clip controls.",
+      "Fix: The Trim and Merge transport rows no longer run into the In/Out/Dur readout. Audio cleanup and speed have their own clusters, and the row wraps when space is tight.",
+      "Fix: After an auto-update restart, the update window reports whether the new version installed. If it did not, Check Again runs a fresh check instead of leaving a dead Download & Install button."
+    ]
+  },
+  {
     "version": "v2.5.0: Dead Air Review & Merge Cleanup",
     "date": "December 2026",
     "changes": [

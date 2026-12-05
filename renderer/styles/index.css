@@ -1373,14 +1373,21 @@ select option:disabled {
   border-radius: 4px;
   overflow: hidden;
 }
+/* Both transports share the same responsive structure: fixed side columns
+   and a centre that can wrap instead of running through the In/Out readout. */
+.transport-bar,
 .merge-transport-bar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  padding: 4px 12px 8px;
+  gap: 4px 8px;
   background-color: var(--bg-secondary);
-  height: 40px; /* room for the grouped transport chips */
   box-sizing: border-box;
+}
+
+.merge-transport-bar {
+  padding: 4px 12px 8px;
+  min-height: 40px; /* room for the grouped transport chips */
   border-bottom: 1px solid var(--panel-border);
 }
 .merge-timecode-container {
@@ -1398,11 +1405,18 @@ select option:disabled {
   letter-spacing: 0.5px;
   line-height: 1;
 }
+/* Shared cluster row: wrapping at cluster boundaries keeps the right-hand
+   In/Out readout clear at narrow stage widths. */
+.transport-controls,
 .merge-transport-controls {
   display: flex;
-  gap: 6px; /* between clusters */
+  flex-wrap: wrap;
+  gap: 4px 6px; /* between clusters */
   align-items: center;
+  justify-content: center;
   justify-self: center;
+  width: 100%;
+  min-width: 0;
 }
 
 .merge-right-controls {
@@ -1787,29 +1801,17 @@ select option:disabled {
 
 /* Transport Bar
    The controls are grouped into segmented clusters (In / Playback / Out /
-   Loop) so a row of identical gray icons never blurs together: each cluster
-   is a recessed chip (surface-1), and the play button is the teal anchor.
-   The invisible 1px border + box-sizing keep the loop-active ring and any
-   future state from shifting the layout. */
+   Loop / Audio cleanup / Speed) so a row of identical gray icons never blurs
+   together: each cluster is a recessed chip (surface-1), and the play button
+   is the teal anchor. The invisible 1px border + box-sizing keep the
+   loop-active ring and any future state from shifting the layout. */
 .transport-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
   padding: 4px 12px;
-  background-color: var(--bg-secondary);
-  height: 36px;
-  box-sizing: border-box;
+  min-height: 36px;
   border-left: 1px solid var(--panel-border);
   border-right: 1px solid var(--panel-border);
   border-bottom: 1px solid var(--panel-border);
   border-radius: 0 0 4px 4px;
-}
-
-.transport-controls {
-  display: flex;
-  gap: 6px; /* between clusters */
-  align-items: center;
-  justify-self: center;
 }
 
 .transport-group {
@@ -1856,7 +1858,7 @@ select option:disabled {
   color: #fff;
 }
 
-/* The speed dropdown sits inside the loop cluster: strip its own border so
+/* The speed dropdown sits inside the speed cluster: strip its own border so
    it merges with the chip (its chevron still marks it as a picker). */
 .transport-group .cs-dropdown-btn {
   background-color: transparent;

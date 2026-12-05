@@ -113,6 +113,85 @@ describe('probeFile', () => {
     expect(info.audioTracks[0].durationSec).toBe(5.25);
   });
 
+  test('reads a Matroska DURATION tag when stream duration is N/A', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '159.424', size: '1048576' },
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1' },
+        {
+          codec_type: 'audio',
+          codec_name: 'opus',
+          channels: 2,
+          start_time: '0.000000',
+          duration: 'N/A',
+          tags: { DURATION: '00:02:39.424000000' }
+        }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\replay.mkv');
+    expect(info.audioTracks[0].durationSec).toBeCloseTo(159.424, 3);
+  });
+
+  test('derives audio duration from duration_ts and time_base', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1' },
+        {
+          codec_type: 'audio',
+          codec_name: 'aac',
+          channels: 2,
+          start_time: '0.0',
+          duration_ts: '480000',
+          time_base: '1/48000'
+        }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\timestamps.mp4');
+    expect(info.audioTracks[0].durationSec).toBe(10);
+  });
+
+  test('falls back to the remaining container duration when a stream has no duration metadata', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1' },
+        { codec_type: 'audio', codec_name: 'aac', channels: 2, start_time: '2.0', duration: 'N/A' }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\late-start.mkv');
+    expect(info.audioTracks[0].durationSec).toBe(8);
+  });
+
+  test('keeps a negative audio start when estimating container duration', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1' },
+        { codec_type: 'audio', codec_name: 'aac', channels: 2, start_time: '-2.0', duration: 'N/A' }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\early-audio.mkv');
+    expect(info.audioTracks[0].startSec).toBe(-2);
+    expect(info.audioTracks[0].durationSec).toBe(12);
+  });
+
   test('leaves videoDuration undefined when the stream has no duration field', async () => {
     const PROBE_JSON = JSON.stringify({
       format: { duration: '10.0', size: '1048576' },

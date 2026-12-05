@@ -44,6 +44,7 @@ function makeClipSendStub() {
     cancelExport: fn,
     onExportProgress: jest.fn(),
     onMergeProgress: jest.fn(),
+    checkForUpdates: jest.fn(async () => ({ available: false })),
     onUpdateAvailable: jest.fn(),
     onUpdateProgress: jest.fn(),
     onUpdateDownloaded: jest.fn(),
@@ -189,6 +190,60 @@ describe('built renderer bundle (smoke)', () => {
     expect(visibleModals()).toEqual([]);
   });
 
+  test('a startup install result replaces the update offer with installed state', () => {
+    const showResult = window.clipSend.onUpdateInstalledResult.mock.calls[0][0];
+    showResult({ success: true, version: '2.5.0', currentVersion: '2.5.0' });
+
+    expect(document.getElementById('update-modal').style.display).toBe('flex');
+    expect(document.getElementById('update-modal-title').textContent).toBe('Update Installed');
+    expect(document.getElementById('update-modal-version-info').textContent)
+      .toBe('ClipSend is now on version 2.5.0.');
+    expect(document.getElementById('update-notes-container').style.display).toBe('none');
+    expect(document.getElementById('start-update-btn').style.display).toBe('none');
+    expect(document.getElementById('update-later-btn').textContent).toBe('Close');
+    expect(document.getElementById('update-progress-status').textContent)
+      .toBe('Update 2.5.0 installed successfully.');
+
+    // A genuine newer release arriving while the report is open must replace
+    // the result with the real offer and its install action.
+    const showAvailable = window.clipSend.onUpdateAvailable.mock.calls[0][0];
+    showAvailable({ version: '2.5.1', currentVersion: '2.5.0', releaseNotes: '<p>Fix notes</p>' });
+
+    expect(document.getElementById('update-modal-title').textContent).toBe('Update Available');
+    expect(document.getElementById('update-notes-container').style.display).not.toBe('none');
+    expect(document.getElementById('update-notes-container').innerHTML).toContain('Fix notes');
+    expect(document.getElementById('start-update-btn').style.display).toBe('flex');
+    expect(document.getElementById('start-update-btn').textContent).toContain('Download & Install');
+    expect(document.getElementById('update-later-btn').textContent).toBe('Later');
+  });
+
+  test('a failed startup result offers a fresh check instead of a dead install button', async () => {
+    const showResult = window.clipSend.onUpdateInstalledResult.mock.calls[0][0];
+    showResult({ success: false, version: '2.5.1', currentVersion: '2.5.0' });
+
+    const primary = document.getElementById('start-update-btn');
+    expect(document.getElementById('update-modal-title').textContent).toBe('Update Not Applied');
+    expect(primary.style.display).toBe('flex');
+    expect(primary.textContent).toContain('Check Again');
+
+    primary.click();
+    await flushAsync();
+    expect(window.clipSend.checkForUpdates).toHaveBeenCalled();
+    expect(primary.textContent).toContain('Check Again');
+    expect(primary.disabled).toBe(false);
+    expect(document.getElementById('update-progress-status').textContent)
+      .toBe('No newer version was found. Check updater.log for details.');
+
+    // A failed check must explain itself and still leave the retry available.
+    window.clipSend.checkForUpdates.mockResolvedValueOnce({ available: false, error: 'network down' });
+    primary.click();
+    await flushAsync();
+    expect(document.getElementById('update-progress-status').textContent)
+      .toBe('Could not check for updates: network down');
+    expect(document.getElementById('update-progress-status').style.color).toBe('var(--error-color)');
+    expect(primary.disabled).toBe(false);
+  });
+
   // Drag-and-drop overlay regression: the overlay used to stay visible forever
   // after dragging a file in and dragging away without dropping, because the
   // hide listener lived on the overlay itself (pointer-events: none, so its
@@ -310,7 +365,7 @@ describe('built renderer bundle (smoke)', () => {
     }
   });
 
-  async function loadTrimForDeadAir() {
+  async function loadTrimForDeadAir(audioTrackOverrides = {}) {
     window.clipSend.openFile = jest.fn(async () => ({
       success: true,
       mediaInfo: {
@@ -328,7 +383,8 @@ describe('built renderer bundle (smoke)', () => {
           language: 'und',
           title: '',
           startSec: 0,
-          durationSec: 10
+          durationSec: 10,
+          ...audioTrackOverrides
         }]
       }
     }));
@@ -491,6 +547,36 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
     expect(button.disabled).toBe(false);
     expect(document.getElementById('tighten-btn').disabled).toBe(false);
+  });
+
+  test('audio analysis estimates a missing duration while preserving a late start', async () => {
+    await loadTrimForDeadAir({ startSec: 2, durationSec: undefined });
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: { segments: [], gaps: [], hasSilence: false, allSilent: false }
+    });
+
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    const options = window.clipSend.detectDeadAir.mock.calls.at(-1)[3];
+    expect(options.audioStartSec).toBe(2);
+    expect(options.audioDurationSec).toBe(8);
+  });
+
+  test('audio analysis covers the full span for an early start with no duration', async () => {
+    await loadTrimForDeadAir({ startSec: -2, durationSec: undefined });
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: { segments: [], gaps: [], hasSilence: false, allSilent: false }
+    });
+
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+
+    const options = window.clipSend.detectDeadAir.mock.calls.at(-1)[3];
+    expect(options.audioStartSec).toBe(-2);
+    expect(options.audioDurationSec).toBe(12);
   });
 
   test('a cleaned MP3 export writes mp3 spans and joins them through merge:export', async () => {
@@ -804,12 +890,15 @@ describe('built renderer bundle (smoke)', () => {
   test('sidebar collapsible panels act as an accordion (Cropping closes Audio Settings)', () => {
     const audioPanel = document.getElementById('audio-settings-panel');
     const cropPanel = document.getElementById('cropping-settings-panel');
+    const silencePanel = document.getElementById('silence-settings-panel');
     const audioHeader = audioPanel.querySelector('.collapsible-header');
     const cropHeader = cropPanel.querySelector('.collapsible-header');
 
-    // Initial state: Audio expanded, Cropping collapsed.
+    // Initial state: Audio expanded; Cropping and Silence Analysis collapsed.
     expect(audioPanel.classList.contains('collapsed')).toBe(false);
     expect(cropPanel.classList.contains('collapsed')).toBe(true);
+    expect(silencePanel.classList.contains('collapsed')).toBe(true);
+    expect(silencePanel.querySelector(':scope > .panel-content').style.display).toBe('none');
 
     // Opening Cropping must collapse Audio so Export Settings stays visible.
     cropHeader.click();

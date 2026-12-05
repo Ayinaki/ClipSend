@@ -133,12 +133,12 @@
 
         <!-- Shared by Trim and Merge: the Remove Dead Air button in either
              mode uses this preset and padding. -->
-        <div class="panel collapsible" id="silence-settings-panel">
+        <div class="panel collapsed collapsible" id="silence-settings-panel">
           <div class="panel-header collapsible-header" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
             Silence Analysis
-            <span class="chevron" style="font-family: 'Segoe MDL2 Assets'; font-size: 10px;">&#xE70D;</span>
+            <span class="chevron" style="font-family: 'Segoe MDL2 Assets'; font-size: 10px;">&#xE70E;</span>
           </div>
-          <div class="panel-content">
+          <div class="panel-content" style="display: none;">
             <div class="input-group">
               <label for="silence-preset-select">Silence preset</label>
               <select id="silence-preset-select" class="track-select full-width" title="Used by Tighten and Remove Dead Air">
@@ -445,8 +445,9 @@
             </div>
             
             <!-- Centered controls: grouped into clusters (In / Playback / Out /
-                 Loop) so the eye lands on the right button — the teal play
-                 button anchors the row. Titles carry the shortcut hints. -->
+                 Loop / Audio cleanup / Speed) so the eye lands on the right
+                 button — the teal play button anchors the row. Titles carry
+                 the shortcut hints. -->
             <div class="transport-controls center-controls">
               <div class="transport-group" role="group" aria-label="Trim start">
                 <button class="transport-btn jump-in-btn" title="Jump to In Point (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2.5"/></svg></button>
@@ -465,8 +466,12 @@
                 <button class="transport-btn loop-btn" id="trim-loop-btn" title="Loop playback (I / O to set range)">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                 </button>
+              </div>
+              <div class="transport-group" role="group" aria-label="Audio cleanup">
                 <button class="secondary-btn" id="tighten-btn" title="Trim silent lead-in and tail (dead air) from the clip" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Tighten</button>
                 <button class="secondary-btn" id="remove-dead-air-btn" title="Cut silent gaps inside the current trim and keep the audible parts" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Remove Dead Air</button>
+              </div>
+              <div class="transport-group" role="group" aria-label="Playback speed">
                 <select id="speed-select" class="speed-select" title="Playback speed (also applies to the export)" aria-label="Playback speed">
                   <option value="0.5">0.5×</option>
                   <option value="0.75">0.75×</option>
@@ -577,8 +582,10 @@
                 <button class="transport-btn set-out-btn" id="merge-set-out-btn" title="Set Trim Out (O)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
                 <button class="transport-btn jump-out-btn" id="merge-jump-out-btn" title="Jump to Trim Out (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2.5"/></svg></button>
               </div>
-              <div class="transport-group" role="group" aria-label="Loop playback">
+              <div class="transport-group" role="group" aria-label="Audio cleanup">
                 <button class="secondary-btn" id="merge-remove-dead-air-btn" title="Remove silent gaps from the active merge clip using the Silence Analysis preset" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Remove Dead Air</button>
+              </div>
+              <div class="transport-group" role="group" aria-label="Playback speed">
                 <select id="merge-speed-select" class="speed-select" title="Playback speed (also applies to the export)" aria-label="Playback speed">
                   <option value="0.5">0.5×</option>
                   <option value="0.75">0.75×</option>
@@ -588,6 +595,8 @@
                   <option value="2">2×</option>
                   <option value="3">3×</option>
                 </select>
+              </div>
+              <div class="transport-group" role="group" aria-label="Loop playback">
                 <button class="transport-btn loop-btn" id="merge-loop-btn" title="Loop playback (I / O to set range)">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                 </button>

@@ -40,6 +40,65 @@ function isVariableFrameRate(avgValue, baseValue) {
   return Math.abs(avg - base) / base > 0.01;
 }
 
+function parsePositiveNumber(value) {
+  const parsed = parseFloat(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+// Matroska streams routinely report duration as "N/A" but carry the real
+// value in a `DURATION` tag shaped like `00:02:39.424000000`.
+function parseClockDuration(value) {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(\d+):([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/.exec(value.trim());
+  if (!match) return undefined;
+  const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
+function parseTimeBase(value) {
+  if (typeof value !== 'string') return undefined;
+  const parts = value.split('/');
+  if (parts.length !== 2) return undefined;
+  const numerator = Number(parts[0]);
+  const denominator = Number(parts[1]);
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return undefined;
+  return numerator / denominator;
+}
+
+/**
+ * Resolve an audio stream's duration. Matroska/WebM files often omit
+ * `stream.duration`; without a value the waveform cannot be placed precisely
+ * and silence analysis has to fall back to the clip span, even though the
+ * track is perfectly readable. Prefer exact stream metadata, then the
+ * format-level duration. The container fallback is an estimate, but it keeps
+ * a readable track usable.
+ */
+function audioDurationFor(stream, containerDuration, startSec) {
+  const direct = parsePositiveNumber(stream.duration);
+  if (direct) return direct;
+
+  const ticks = parsePositiveNumber(stream.duration_ts);
+  const tickSeconds = parseTimeBase(stream.time_base);
+  if (ticks && tickSeconds) return ticks * tickSeconds;
+
+  const tags = stream.tags || {};
+  for (const key of Object.keys(tags)) {
+    if (key.toUpperCase() !== 'DURATION') continue;
+    const tagged = parseClockDuration(tags[key]);
+    if (tagged) return tagged;
+  }
+
+  if (containerDuration > 0) {
+    // Keep the signed start: a stream that begins before the video still runs
+    // through the end of the container, so subtracting a clamped zero would
+    // cut the estimated span short.
+    const remaining = containerDuration - (Number(startSec) || 0);
+    if (remaining > 0) return remaining;
+  }
+
+  return undefined;
+}
+
 function runFfprobe(filePath) {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(ffprobePath)) {
@@ -71,9 +130,10 @@ function runFfprobe(filePath) {
 async function probeFile(filePath) {
   const rawData = await runFfprobe(filePath);
   
-  const format = rawData.format;
-  const videoStream = rawData.streams.find(s => s.codec_type === 'video');
-  const audioStreams = rawData.streams.filter(s => s.codec_type === 'audio');
+  const format = rawData.format || {};
+  const streams = Array.isArray(rawData.streams) ? rawData.streams : [];
+  const videoStream = streams.find(s => s.codec_type === 'video');
+  const audioStreams = streams.filter(s => s.codec_type === 'audio');
 
   if (!videoStream) {
     throw new Error('No video stream found in file');
@@ -118,8 +178,8 @@ async function probeFile(filePath) {
       // Waveform samples start at the audio stream, not the container. These
       // let dead-air detection place them on the video timeline instead of
       // stretching a short track across the full clip.
-      const startSec = parseFloat(s.start_time);
-      const durationSec = parseFloat(s.duration);
+      const parsedStart = parseFloat(s.start_time);
+      const startSec = Number.isFinite(parsedStart) ? parsedStart : 0;
       return {
         audioOrdinal: index,
         streamIndex: s.index,
@@ -127,8 +187,8 @@ async function probeFile(filePath) {
         channels: s.channels,
         language: s.tags && s.tags.language ? s.tags.language : 'und',
         title: s.tags && s.tags.title ? s.tags.title : '',
-        startSec: Number.isFinite(startSec) ? startSec : 0,
-        durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : undefined
+        startSec,
+        durationSec: audioDurationFor(s, duration, startSec)
       };
     })
   };

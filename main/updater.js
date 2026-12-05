@@ -134,7 +134,13 @@ function processUpdateAttemptMarker() {
     const current = getAppVersion();
     const applied = computeUpdateApplied(marker.version, current);
     logUpdater(`Update attempt for ${marker.version}: applied=${applied} (current=${current}).`);
-    sendToRenderer('updater:installedResult', { success: applied, version: marker.version });
+    // currentVersion lets the startup report distinguish "now on 2.5.0" from
+    // "still on 2.4.1" without asking the renderer for it separately.
+    sendToRenderer('updater:installedResult', {
+      success: applied,
+      version: marker.version,
+      currentVersion: current
+    });
   } catch (e) {
     logUpdater('Failed processing update-attempt marker on start:', e);
     // A malformed marker would otherwise be reprocessed (and re-logged) every

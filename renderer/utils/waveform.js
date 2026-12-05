@@ -23,12 +23,17 @@ export function alignWaveformToClip(peaks, clipDurationSec, audioStartSec, audio
   // their display unchanged rather than hiding a waveform we cannot place.
   if (audioStartSec === undefined && audioDurationSec === undefined) return peaks;
 
-  const duration = Number(audioDurationSec);
-  if (!Number.isFinite(duration) || duration <= 0) return new Float32Array(0);
-
   // Keep a negative start_time: the stream begins before the video, so the
   // first video frame maps partway into the decoded peaks, not to peaks[0].
   const start = Math.min(clipDurationSec, Number(audioStartSec) || 0);
+  let duration = Number(audioDurationSec);
+  // Some containers (notably older Matroska probes) cannot report a track
+  // duration even though the audio itself decodes fine. Use the rest of the
+  // clip so a late-starting track stays anchored at its real start instead of
+  // disappearing or sliding back to 0:00.
+  if (!Number.isFinite(duration) || duration <= 0) {
+    duration = Math.max(0, clipDurationSec - start);
+  }
   if (Math.abs(start) <= 0.001 && Math.abs(duration - clipDurationSec) <= 0.001) return peaks;
 
   const end = Math.min(clipDurationSec, start + duration);
