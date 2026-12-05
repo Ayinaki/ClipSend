@@ -94,3 +94,28 @@ export function cleanupSegmentsWithEdgeFades(result) {
     return { ...segment, fadeInSec, fadeOutSec };
   });
 }
+
+/** The short ramp both export paths use for cleanup edges, capped at 60 ms. */
+export function cleanupEdgeFadeSec(paddingSec) {
+  const padding = Number(paddingSec);
+  if (!Number.isFinite(padding) || padding <= 0) return 0;
+  return Math.min(0.06, padding);
+}
+
+/**
+ * Per-edge fade lengths for one cleanup range, capped to the shared 60 ms
+ * limit. A range without fade metadata falls back to fading both edges; a
+ * zero at one edge means no room tone was kept there, so it stays zero.
+ */
+export function cleanupSegmentEdgeFades(segment, paddingSec) {
+  const cap = cleanupEdgeFadeSec(paddingSec);
+  const edge = (value) => {
+    if (!(cap > 0) || value == null) return cap;
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(cap, Math.max(0, number)) : cap;
+  };
+  return {
+    inSec: edge(segment && segment.fadeInSec),
+    outSec: edge(segment && segment.fadeOutSec)
+  };
+}

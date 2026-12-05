@@ -1,4 +1,11 @@
-import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds, cleanupSegmentsWithEdgeFades } from '../../renderer/kept-ranges.js';
+import {
+  keptRangesForClip,
+  keptDurationForClip,
+  matchesCleanedRangeBounds,
+  cleanupSegmentsWithEdgeFades,
+  cleanupEdgeFadeSec,
+  cleanupSegmentEdgeFades
+} from '../../renderer/kept-ranges.js';
 
 describe('keptRangesForClip', () => {
   test('returns the single trim window when the clip was not cleaned', () => {
@@ -93,5 +100,27 @@ describe('cleanupSegmentsWithEdgeFades', () => {
       paddingSec: 0
     });
     expect(segments).toEqual([{ startSec: 2, endSec: 5 }]);
+  });
+});
+
+describe('cleanup edge fade lengths', () => {
+  test('caps every cleanup ramp at 60 ms', () => {
+    expect(cleanupEdgeFadeSec(0.08)).toBe(0.06);
+    expect(cleanupEdgeFadeSec(0.25)).toBe(0.06);
+    expect(cleanupEdgeFadeSec(0)).toBe(0);
+    expect(cleanupEdgeFadeSec(null)).toBe(0);
+  });
+
+  test('uses each edge length but never exceeds the shared cap', () => {
+    expect(cleanupSegmentEdgeFades({ fadeInSec: 0, fadeOutSec: 0.08 }, 0.08))
+      .toEqual({ inSec: 0, outSec: 0.06 });
+    expect(cleanupSegmentEdgeFades({ fadeInSec: 0.02, fadeOutSec: 0.25 }, 0.25))
+      .toEqual({ inSec: 0.02, outSec: 0.06 });
+  });
+
+  test('falls back to both edges and ignores stale fields without padding', () => {
+    expect(cleanupSegmentEdgeFades({}, 0.08)).toEqual({ inSec: 0.06, outSec: 0.06 });
+    expect(cleanupSegmentEdgeFades({ fadeInSec: 0.06, fadeOutSec: 0.06 }, null))
+      .toEqual({ inSec: 0, outSec: 0 });
   });
 });

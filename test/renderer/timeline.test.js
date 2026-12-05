@@ -175,6 +175,35 @@ describe('Timeline segments from ranges', () => {
     ]);
   });
 
+  test('drops stale edge fades when a handle move invalidates cleanup', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+
+    timeline.setTrimIn(2);
+    const [segment] = timeline.getSegments();
+    expect(timeline.deadAirPaddingSec).toBeNull();
+    expect(segment).not.toHaveProperty('fadeInSec');
+    expect(segment).not.toHaveProperty('fadeOutSec');
+  });
+
+  test('drops edge fades when multi-trim is turned off or undo has no padding', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+    timeline.setMultiTrim(false);
+    expect(timeline.getSegments()[0]).not.toHaveProperty('fadeInSec');
+
+    timeline.setSegmentsFromRanges([
+      { startSec: 1.92, endSec: 5.08, fadeInSec: 0.08, fadeOutSec: 0.08 }
+    ], 0.08);
+    timeline.restoreState({ segments: timeline.getSegments(), multiTrim: true, deadAirPaddingSec: null });
+    expect(timeline.deadAirPaddingSec).toBeNull();
+    expect(timeline.getSegments()[0]).not.toHaveProperty('fadeOutSec');
+  });
+
   test('remembers the padding that shaped the ranges and restores it with undo', () => {
     const { timeline } = setup();
     timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);

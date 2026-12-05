@@ -152,7 +152,7 @@ export class Timeline {
 
   setMultiTrim(enabled) {
     this.isMultiTrim = enabled;
-    if (!enabled) this.deadAirPaddingSec = null;
+    if (!enabled) this._clearCleanupState();
     if (!enabled && this.segments.length > 1) {
       // Revert to single segment
       const first = this.segments[0];
@@ -227,11 +227,20 @@ export class Timeline {
     return true;
   }
 
+  /** Drop the padding and the per-edge fades that depended on it. */
+  _clearCleanupState() {
+    this.deadAirPaddingSec = null;
+    for (const segment of this.segments) {
+      delete segment.fadeInSec;
+      delete segment.fadeOutSec;
+    }
+  }
+
   /** Call once when media duration is known. */
   setDuration(duration) {
     this.duration = duration;
     this.previewGaps = [];
-    this.deadAirPaddingSec = null;
+    this._clearCleanupState();
     this._applyWaveform();
     this.segments = [{
       id: this.nextSegmentId++,
@@ -331,7 +340,7 @@ export class Timeline {
         this.segments.push(newSeg);
         this.segments.sort((a, b) => a.in - b.in);
         this.activeSegmentId = newSeg.id;
-        this.deadAirPaddingSec = null;
+        this._clearCleanupState();
         this._emitSegments();
         this._draw();
         return;
@@ -339,7 +348,7 @@ export class Timeline {
     }
     
     const nextIn = this._clampIn(active.id, seconds);
-    if (nextIn !== active.in) this.deadAirPaddingSec = null;
+    if (nextIn !== active.in) this._clearCleanupState();
     active.in = nextIn;
     this._emitSegments();
     this._draw();
@@ -350,7 +359,7 @@ export class Timeline {
     const active = this.getActiveSegment();
     if (!active) return;
     const nextOut = this._clampOut(active.id, seconds);
-    if (nextOut !== active.out) this.deadAirPaddingSec = null;
+    if (nextOut !== active.out) this._clearCleanupState();
     active.out = nextOut;
     this._emitSegments();
     this._draw();
@@ -409,7 +418,7 @@ export class Timeline {
 
   /** Collapse all segments back to a single full-range trim (Reset). */
   resetAll() {
-    this.deadAirPaddingSec = null;
+    this._clearCleanupState();
     this.segments = [{
       id: this.nextSegmentId++,
       in: 0,
@@ -450,6 +459,9 @@ export class Timeline {
     this.deadAirPaddingSec = Number.isFinite(Number(state.deadAirPaddingSec)) && Number(state.deadAirPaddingSec) > 0
       ? Number(state.deadAirPaddingSec)
       : null;
+    // A snapshot from before the cleanup or after a manual edit has no valid
+    // padding, so its segment fades must not outlive that cleanup state.
+    if (!this.isMultiTrim || !this.deadAirPaddingSec) this._clearCleanupState();
     this._emitSegments();
     this._draw();
   }
@@ -1034,7 +1046,7 @@ export class Timeline {
     }
 
     if (hit.type === 'trash') {
-      this.deadAirPaddingSec = null;
+      this._clearCleanupState();
       this.segments = this.segments.filter(s => s.id !== hit.id);
       if (this.activeSegmentId === hit.id) {
         this.activeSegmentId = this.segments[0].id;
@@ -1101,7 +1113,7 @@ export class Timeline {
       case 'in': {
         const seg = this.getSegment(this._dragging.id);
         const nextIn = this._clampIn(seg.id, seconds);
-        if (nextIn !== seg.in) this.deadAirPaddingSec = null;
+        if (nextIn !== seg.in) this._clearCleanupState();
         seg.in = nextIn;
         this._scheduleRedraw();
         this._emitSegments();
@@ -1111,7 +1123,7 @@ export class Timeline {
       case 'out': {
         const seg = this.getSegment(this._dragging.id);
         const nextOut = this._clampOut(seg.id, seconds);
-        if (nextOut !== seg.out) this.deadAirPaddingSec = null;
+        if (nextOut !== seg.out) this._clearCleanupState();
         seg.out = nextOut;
         this._scheduleRedraw();
         this._emitSegments();

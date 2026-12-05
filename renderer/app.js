@@ -22,7 +22,13 @@ import {
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
-import { keptDurationForClip, matchesCleanedRangeBounds, cleanupSegmentsWithEdgeFades } from './kept-ranges.js';
+import {
+  keptDurationForClip,
+  matchesCleanedRangeBounds,
+  cleanupSegmentsWithEdgeFades,
+  cleanupEdgeFadeSec,
+  cleanupSegmentEdgeFades
+} from './kept-ranges.js';
 import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
@@ -496,9 +502,7 @@ document.addEventListener('DOMContentLoaded', () => {
    * ramp would eat the first/last audio frame of speech.
    */
   function exportEdgeFadeSec(paddingSec = null) {
-    const padding = Number(paddingSec);
-    if (!Number.isFinite(padding) || padding <= 0) return 0;
-    return Math.min(0.06, padding);
+    return cleanupEdgeFadeSec(paddingSec);
   }
 
   /** Shortest padding across cleaned merge clips, so no clip fades into speech. */
@@ -1036,14 +1040,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const segments = timeline.getSegments();
-    const edgeFadeSec = timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0;
-    const firstSegment = segments[0];
-    const firstFadeInSec = firstSegment && Number.isFinite(Number(firstSegment.fadeInSec))
-      ? Math.max(0, Number(firstSegment.fadeInSec))
-      : edgeFadeSec;
-    const firstFadeOutSec = firstSegment && Number.isFinite(Number(firstSegment.fadeOutSec))
-      ? Math.max(0, Number(firstSegment.fadeOutSec))
-      : edgeFadeSec;
+    const cleanupPaddingSec = timeline.deadAirPaddingSec;
+    const edgeFadeSec = timeline.isMultiTrim ? exportEdgeFadeSec(cleanupPaddingSec) : 0;
+    const firstEdgeFades = cleanupSegmentEdgeFades(segments[0], cleanupPaddingSec);
 
     const settings = {
       mode: mode,
@@ -1065,8 +1064,8 @@ document.addEventListener('DOMContentLoaded', () => {
       // Cleanup ranges can lose the room tone at one edge, so each edge has
       // its own fade length rather than fading speech that starts at 0.
       audioEdgeFadeSec: edgeFadeSec,
-      audioEdgeFadeInSec: firstFadeInSec,
-      audioEdgeFadeOutSec: firstFadeOutSec,
+      audioEdgeFadeInSec: firstEdgeFades.inSec,
+      audioEdgeFadeOutSec: firstEdgeFades.outSec,
       // Export audio: the preview volume slider and mute button now reach the
       // file, so what you hear in the app is what the export sounds like.
       audio: { volume: playbackVolume(), muted: playbackMuted() }
@@ -1272,15 +1271,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
           // A cleaned span may have room tone on only one side. The per-chain
           // fade lengths travel with the segment so the planner does not ramp
-          // into speech at the other edge.
-          const segmentFadeInSec = Number(seg.fadeInSec);
-          const segmentFadeOutSec = Number(seg.fadeOutSec);
-          settings.audioEdgeFadeInSec = Number.isFinite(segmentFadeInSec)
-            ? Math.max(0, segmentFadeInSec)
-            : settings.audioEdgeFadeSec;
-          settings.audioEdgeFadeOutSec = Number.isFinite(segmentFadeOutSec)
-            ? Math.max(0, segmentFadeOutSec)
-            : settings.audioEdgeFadeSec;
+          // into speech at the other edge. Stale fields are ignored once the
+          // timeline drops the cleanup padding after a manual edit.
+          const edgeFades = cleanupSegmentEdgeFades(seg, timeline && timeline.deadAirPaddingSec);
+          settings.audioEdgeFadeInSec = edgeFades.inSec;
+          settings.audioEdgeFadeOutSec = edgeFades.outSec;
           
           console.log(`[Export] Calculating plan for segment ${i+1}/${segments.length}: in=${seg.in}, out=${seg.out}, mode=${settings.mode}`);
           
