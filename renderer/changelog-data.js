@@ -1,5 +1,18 @@
 window.changelogData = [
   {
+    "version": "v2.5.2: Menus, Export Cleanup & File Handling",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Video files open in ClipSend from Explorer's Open With and Send To menus. Several files opened at once become one merge, and each merge clip can use its own audio track.",
+      "Feature: Remove Dead Air no longer stops at 40 kept sections. A long recording cleans up in one pass, and the review still lists every kept span before Apply.",
+      "Feature: The export panel can delete the finished file after you drop it into Discord or another app. It asks first, names the file and its folder, and says why if Windows will not let go of it.",
+      "Fix: Open Recent and the other dropdowns stay open while their own list scrolls, so the wheel and the scrollbar work.",
+      "Fix: Open Recent rows match the rest of the menus, and the file already open is marked as selected.",
+      "Fix: A cleaned merge clip joins without the extra re-encode, and a long cleanup no longer overflows the Windows command line.",
+      "Fix: Adding clips from two Open With launches at once no longer leaves Add Clips stuck on Probing."
+    ]
+  },
+  {
     "version": "v2.5.1: Audio & Transport Fixes",
     "date": "December 2026",
     "changes": [
