@@ -33,7 +33,7 @@ import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
 import { createUndoManager } from './utils/undo-manager.js';
-import { enhanceAllSelects, refreshSelect } from './utils/dropdown.js';
+import { enhanceAllSelects, refreshSelect, placePopupMenu, attachPopupDismiss } from './utils/dropdown.js';
 import { audioTracksForClip, normalizeClipAudioOrdinal, audioTrackLabel } from './merge-audio.js';
 import { ALLOWED_EXTENSIONS } from './video-extensions.js';
 import { ICON_PLAY, ICON_PAUSE } from './utils/icons.js';
@@ -2048,30 +2048,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.body.appendChild(menu);
     recentMenuEl = menu;
-    // Anchor under the button, flipping above it when there is no room below
-    // and clamping to the viewport (the same placement rules the dropdown
-    // component applies to its menus).
-    const rect = recentFilesBtn.getBoundingClientRect();
-    const menuWidth = Math.max(menu.offsetWidth || 0, rect.width);
-    menu.style.minWidth = menuWidth + 'px';
-    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8)) + 'px';
-    const below = rect.bottom + 4;
-    const above = rect.top - menu.offsetHeight - 4;
-    menu.style.top = (below + menu.offsetHeight > window.innerHeight && above > 0 ? above : below) + 'px';
+    // Placement and dismissal come from the shared dropdown helpers, so this
+    // popup lands and closes exactly like every other menu in the app. In
+    // particular, scrolling this list is not a dismissal.
+    placePopupMenu(menu, recentFilesBtn);
     recentFilesBtn.setAttribute('aria-expanded', 'true');
-
-    const onPointerDown = (e) => {
-      if (!menu.contains(e.target) && !recentFilesBtn.contains(e.target)) closeRecentMenu();
-    };
-    const onScroll = () => closeRecentMenu();
-    document.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
-    recentMenuCleanup = () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
-    };
+    recentMenuCleanup = attachPopupDismiss(menu, recentFilesBtn, closeRecentMenu);
   }
 
   recentFilesBtn?.addEventListener('click', () => {
