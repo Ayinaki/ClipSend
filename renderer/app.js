@@ -33,7 +33,9 @@ import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
 import { createUndoManager } from './utils/undo-manager.js';
-import { enhanceAllSelects } from './utils/dropdown.js';
+import { enhanceAllSelects, refreshSelect } from './utils/dropdown.js';
+import { audioTracksForClip, normalizeClipAudioOrdinal, audioTrackLabel } from './merge-audio.js';
+import { ALLOWED_EXTENSIONS } from './video-extensions.js';
 import { ICON_PLAY, ICON_PAUSE } from './utils/icons.js';
 import { DEFAULT_BINDINGS, matchAction, bindingLabel, valueToBinding } from './utils/keymap.js';
 import { sanitizeReleaseNotes } from './utils/release-notes.js';
@@ -119,6 +121,11 @@ document.addEventListener('DOMContentLoaded', () => {
   function cloneMergeClips(clips) {
     return (clips || []).map(c => {
       const copy = { ...c };
+      // Preview-remux bookkeeping belongs to the live object, not an undo
+      // snapshot; restoring a stale pending flag would block a retry.
+      delete copy._audioPreviewToken;
+      delete copy._audioPreviewPending;
+      delete copy._audioPreviewOrdinal;
       if (c.mediaInfo) {
         copy.mediaInfo = {
           ...c.mediaInfo,
@@ -254,16 +261,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const option = document.createElement('option');
       // Use the audio ordinal to generate -map 0:a:<n> safely
       option.value = track.audioOrdinal;
-      
-      let label = `Track ${track.audioOrdinal + 1}: ${track.codec.toUpperCase()} (${track.channels}ch)`;
-      if (track.language && track.language !== 'und') {
-        label += ` [${track.language}]`;
-      }
-      if (track.title) {
-        label += ` - ${track.title}`;
-      }
-      
-      option.textContent = label;
+      option.textContent = audioTrackLabel(track);
       audioTrackSelect.appendChild(option);
     });
     
@@ -625,6 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
       mergeClips[source.clipIndex] === source.clip &&
       clipIn === source.trimIn &&
       clipOut === source.trimOut &&
+      normalizeClipAudioOrdinal(source.clip) === source.audioIndex &&
       (formatSelect ? formatSelect.value : 'mp4') === source.format;
   }
 
@@ -1453,14 +1452,26 @@ document.addEventListener('DOMContentLoaded', () => {
   const exportOkBtn = document.getElementById('export-ok-btn');
   const exportOpenFolderBtn = document.getElementById('export-open-folder-btn');
   const exportCopyClipboardBtn = document.getElementById('export-copy-clipboard-btn');
+  const exportDragTarget = document.getElementById('export-drag-target');
   const exportSavedTo = document.getElementById('export-saved-to');
   const exportFinalSize = document.getElementById('export-final-size');
 
   let currentExportFilePath = null;
+  let exportDragResetTimer = null;
+
+  function clearExportDragState() {
+    if (exportDragResetTimer) {
+      clearTimeout(exportDragResetTimer);
+      exportDragResetTimer = null;
+    }
+    if (exportDragTarget) exportDragTarget.classList.remove('dragging');
+  }
 
   function hideExportModal() {
     closeModal(exportModal);
     currentExportFilePath = null;
+    if (exportDragTarget) exportDragTarget.draggable = false;
+    clearExportDragState();
   }
 
   if (closeExportBtn) closeExportBtn.addEventListener('click', hideExportModal);
@@ -1477,6 +1488,21 @@ document.addEventListener('DOMContentLoaded', () => {
         window.clipSend.showItemInFolder(currentExportFilePath);
       }
     });
+  }
+
+  if (exportDragTarget) {
+    exportDragTarget.addEventListener('dragstart', (e) => {
+      e.preventDefault();
+      if (!currentExportFilePath || !window.clipSend.startFileDrag) return;
+      exportDragTarget.classList.add('dragging');
+      // Main starts the real OS drag; this renderer never carries file data.
+      window.clipSend.startFileDrag(currentExportFilePath);
+      // A native drag started from main does not reliably deliver dragend
+      // back to the page, so clear the pressed state on a short timer too.
+      if (exportDragResetTimer) clearTimeout(exportDragResetTimer);
+      exportDragResetTimer = setTimeout(clearExportDragState, 1200);
+    });
+    exportDragTarget.addEventListener('dragend', clearExportDragState);
   }
 
   if (exportCopyClipboardBtn) {
@@ -1517,6 +1543,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function showExportModal(filePath, sizeMB, mergeStrategy = null, withCopyButton = false, warnings = []) {
     currentExportFilePath = filePath;
+    if (exportDragTarget) exportDragTarget.draggable = !!filePath;
     if (exportSavedTo) exportSavedTo.textContent = `Saved to: ${filePath}`;
     if (exportFinalSize) exportFinalSize.textContent = `Final size: ${sizeMB} MB`;
     const warningsEl = document.getElementById('export-warnings');
@@ -1867,21 +1894,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function openRecentFile(filePath, resumeState = null) {
     closeRecentMenu();
     if (currentMergeMode) {
-      try {
-        const result = await window.clipSend.openSpecificMultipleFiles([filePath]);
-        if (!result || !result.success) {
-          showErrorDialog((result && result.error) || 'Could not open that file.', { title: 'Could not open file' });
-          return;
-        }
-        recordUndo('Add clips');
-        mergeClips.push(...result.clips);
-        showMergeWarnings([]); // new clips can change compatibility
-        updateMergeUI();
-        const n = result.clips.length;
-        toast('Added ' + n + ' clip' + (n === 1 ? '' : 's'), 'success');
-      } catch (err) {
-        showErrorDialog('Failed to add clips: ' + err.message, { title: 'Failed to add clips' });
-      }
+      await addMergeClipsFromPaths([filePath]);
       return;
     }
     openFileBtn.disabled = true;
@@ -1892,6 +1905,86 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {
       errorMessageDisplay.textContent = err.message;
       showState(errorState);
+    } finally {
+      openFileBtn.disabled = false;
+      openFileBtn.textContent = 'Open File...';
+    }
+  }
+
+  /** Add one or more files to Merge mode through the normal probe path. */
+  async function addMergeClipsFromPaths(paths) {
+    if (!Array.isArray(paths) || paths.length === 0) return false;
+    const addClipsBtn = document.getElementById('add-clips-btn');
+    const wasDisabled = addClipsBtn ? addClipsBtn.disabled : false;
+    const previousText = addClipsBtn ? addClipsBtn.textContent : '';
+    if (addClipsBtn) {
+      addClipsBtn.disabled = true;
+      addClipsBtn.textContent = 'Probing...';
+    }
+    try {
+      const result = await window.clipSend.openSpecificMultipleFiles(paths);
+      if (result && result.success) {
+        recordUndo('Add clips');
+        mergeClips.push(...result.clips);
+        // New clips can change compatibility (and the warning names indices).
+        showMergeWarnings([]);
+        updateMergeUI();
+        const n = result.clips.length;
+        toast(`Added ${n} clip${n === 1 ? '' : 's'}`, 'success');
+        return true;
+      }
+      if (result && result.error) {
+        showErrorDialog('Error adding clips: ' + result.error, { title: 'Error adding clips' });
+      }
+      return false;
+    } catch (err) {
+      showErrorDialog('Failed to add clips: ' + err.message, { title: 'Failed to add clips' });
+      return false;
+    } finally {
+      if (addClipsBtn) {
+        addClipsBtn.disabled = wasDisabled;
+        addClipsBtn.textContent = previousText;
+      }
+    }
+  }
+
+  /**
+   * Route files from Windows (Open With / Send To / second instance) or a
+   * paste. One file opens in Trim; several become a Merge batch.
+   */
+  async function handleSystemOpenPaths(paths) {
+    // Opening a file replaces the edit, so do not pull the rug out from under
+    // an export that is already using it.
+    if (exportInProgress() || mergeExportActive) {
+      toast('Wait for the current export to finish before opening another file.', 'info');
+      return;
+    }
+
+    const unique = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(paths) ? paths : [paths]) {
+      if (typeof raw !== 'string') continue;
+      const key = raw.toLowerCase();
+      if (!raw || seen.has(key)) continue;
+      seen.add(key);
+      unique.push(raw);
+    }
+    if (unique.length === 0) return;
+
+    if (unique.length > 1) {
+      if (!currentMergeMode) modeMergeBtn?.click();
+      await addMergeClipsFromPaths(unique);
+      return;
+    }
+
+    if (currentMergeMode) modeTrimBtn?.click();
+    openFileBtn.disabled = true;
+    openFileBtn.textContent = 'Probing...';
+    try {
+      const result = await window.clipSend.openSpecificFile(unique[0]);
+      await loadTrimFileFromResult(result);
+    } catch (err) {
+      showErrorDialog(err.message, { title: 'Could not open file' });
     } finally {
       openFileBtn.disabled = false;
       openFileBtn.textContent = 'Open File...';
@@ -1990,7 +2083,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const dropTrimStage = document.getElementById('trim-stage');
   const trimDropOverlay = document.getElementById('trim-drop-overlay');
   const dropModeTrimBtn = document.getElementById('mode-trim-btn');
-  const ALLOWED_EXTENSIONS = ['mp4', 'mkv', 'mov', 'avi', 'webm'];
 
   // Depth counter: dragenter/dragleave bubble, so moving between the stage's
   // children fires spurious dragleaves. Counting entries keeps the overlay
@@ -2596,6 +2688,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const mergeVideoEl = document.getElementById('merge-video');
   const mergePlayBtn = document.getElementById('merge-play-btn');
   const mergeClipIndicator = document.getElementById('merge-clip-indicator');
+  const mergeAudioSelect = document.getElementById('merge-audio-select');
+  const mergeAudioClipLabel = document.getElementById('merge-audio-clip-label');
 
   // Reorder drag helpers: a shared insertion caret element that shows exactly
   // where the dragged block will land, plus a ghosted block while dragging.
@@ -2780,11 +2874,77 @@ document.addEventListener('DOMContentLoaded', () => {
       if (mergeClipIndicator && mergeClips.length > 0) {
         mergeClipIndicator.textContent = `Clip ${index + 1} / ${mergeClips.length}`;
       }
+      updateMergeAudioPicker(index);
       updateMergeTrimDisplay();
     }
   });
 
   mergePlayBtn?.addEventListener('click', () => mergePlayer.togglePlay());
+
+  /**
+   * Build a preview remux for a non-default audio track. The original file
+   * stays the source for track 0; a remuxed temp gives the player the selected
+   * track without changing what the merge exports. Old remuxes are left for
+   * the startup temp sweep so an undo snapshot does not point at a deleted
+   * file.
+   */
+  async function previewMergeClipAudio(clip, ordinal) {
+    if (!clip || ordinal === 0 || !window.clipSend.generatePreviewRemux) return;
+    // A request for the same track is already in flight. A request for a
+    // different track supersedes it; the token check discards the old result.
+    if (clip._audioPreviewPending && clip._audioPreviewOrdinal === ordinal) return;
+    const token = (clip._audioPreviewToken || 0) + 1;
+    clip._audioPreviewToken = token;
+    clip._audioPreviewPending = true;
+    clip._audioPreviewOrdinal = ordinal;
+    try {
+      const result = await window.clipSend.generatePreviewRemux(clip.filePath, ordinal);
+      if (token !== clip._audioPreviewToken) {
+        if (result && result.success && result.tempPath && window.clipSend.cleanupPreviewRemux) {
+          window.clipSend.cleanupPreviewRemux(result.tempPath);
+        }
+        return;
+      }
+      if (result && result.success && result.tempPath) {
+        clip.previewPath = result.tempPath;
+        mergePlayer.setClips(mergeClips);
+      } else {
+        toast('Could not preview that audio track. The export will still use it.', 'error');
+      }
+    } catch (err) {
+      if (token === clip._audioPreviewToken) {
+        toast('Could not preview that audio track. The export will still use it.', 'error');
+      }
+    } finally {
+      if (token === clip._audioPreviewToken) {
+        clip._audioPreviewPending = false;
+        clip._audioPreviewOrdinal = null;
+      }
+    }
+  }
+
+  function applyMergeClipAudio(index, ordinal) {
+    const clip = mergeClips[index];
+    if (!clip) return;
+    const next = Number(ordinal);
+    if (!audioTracksForClip(clip).some(track => Number(track.audioOrdinal) === next)) return;
+    if (normalizeClipAudioOrdinal(clip) === next) return;
+
+    recordUndo('Change clip audio');
+    // Drop any stale preview before the player reloads; a new remux replaces
+    // it once the requested track is ready.
+    clip.previewPath = null;
+    clip._audioPreviewToken = (clip._audioPreviewToken || 0) + 1;
+    clip._audioPreviewPending = false;
+    clip._audioPreviewOrdinal = null;
+    clip.audioOrdinal = next;
+    showMergeWarnings([]);
+    updateMergeUI();
+  }
+
+  mergeAudioSelect?.addEventListener('change', (e) => {
+    applyMergeClipAudio(mergePlayer.currentClipIndex, Number(e.target.value));
+  });
 
   // Track mode for keyboard shortcuts
   // The shared Export Settings panel is mostly trim machinery (plan estimate,
@@ -2815,10 +2975,12 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function updateMergeUI() {
-    // Normalize per-clip trims (defaults to the full clip)
+    // Normalize per-clip trims (defaults to the full clip) and make sure the
+    // selected audio ordinal still exists after a probe or an undo.
     mergeClips.forEach(c => {
       if (typeof c.trimIn !== 'number') c.trimIn = 0;
       if (typeof c.trimOut !== 'number') c.trimOut = (c.mediaInfo && c.mediaInfo.duration) || 0;
+      c.audioOrdinal = normalizeClipAudioOrdinal(c);
     });
     // The output-size estimate must follow clip add/remove/reorder too; it
     // starts hidden and is only refreshed by preset/trim/format hooks.
@@ -2893,6 +3055,20 @@ document.addEventListener('DOMContentLoaded', () => {
           meta.textContent += Array.isArray(clip.segments) && clip.segments.length > 1
             ? ` • ${clip.segments.length} cleaned parts`
             : ' • cleaned';
+        }
+        const clipAudioTracks = audioTracksForClip(clip);
+        if (clipAudioTracks.length > 1) {
+          meta.appendChild(document.createTextNode(' • '));
+          const audioBtn = document.createElement('button');
+          audioBtn.type = 'button';
+          audioBtn.className = 'merge-clip-audio';
+          audioBtn.textContent = `Audio ${normalizeClipAudioOrdinal(clip) + 1}/${clipAudioTracks.length}`;
+          audioBtn.title = 'Choose the audio track for this clip';
+          audioBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            activateMergeClipForAudio(index);
+          });
+          meta.appendChild(audioBtn);
         }
         // Full info on hover (the line itself may be ellipsized)
         meta.title = meta.textContent;
@@ -3079,7 +3255,77 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 5. Sync player with current clip list
     mergePlayer.setClips(mergeClips);
+    updateMergeAudioPicker(mergePlayer.currentClipIndex);
     updateMergeTrimDisplay();
+  }
+
+  /** Select a merge clip and open the shared audio picker on it. */
+  function activateMergeClipForAudio(index) {
+    const boundary = mergePlayer && mergePlayer.boundaries ? mergePlayer.boundaries[index] : null;
+    if (boundary) mergePlayer.seekToGlobal(boundary.start);
+    const dropdownButton = mergeAudioSelect && mergeAudioSelect.nextElementSibling
+      ? mergeAudioSelect.nextElementSibling.querySelector('.cs-dropdown-btn')
+      : null;
+    if (dropdownButton) dropdownButton.click();
+    else if (mergeAudioSelect) mergeAudioSelect.focus();
+  }
+
+  /**
+   * Populate the active clip's audio picker. A single stable select (instead of
+   * one per clip row) keeps the custom dropdown from being recreated and its
+   * body-level menu from leaking on every list render. Every multi-track row
+   * gets an Audio badge that selects the clip and opens this picker.
+   */
+  function updateMergeAudioPicker(index) {
+    if (!mergeAudioSelect) return;
+    const clipIndex = Number.isInteger(index) ? index : (mergePlayer ? mergePlayer.currentClipIndex : 0);
+    const clip = mergeClips[clipIndex];
+    const tracks = audioTracksForClip(clip);
+
+    mergeAudioSelect.innerHTML = '';
+    if (!clip) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No clip selected';
+      mergeAudioSelect.appendChild(option);
+      mergeAudioSelect.disabled = true;
+      mergeAudioSelect.title = 'Select a clip to choose its audio track';
+      if (mergeAudioClipLabel) mergeAudioClipLabel.textContent = '';
+      refreshSelect(mergeAudioSelect);
+      return;
+    }
+
+    if (tracks.length === 0) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No audio';
+      mergeAudioSelect.appendChild(option);
+      mergeAudioSelect.disabled = true;
+      mergeAudioSelect.title = 'This clip has no audio track';
+      if (mergeAudioClipLabel) mergeAudioClipLabel.textContent = `Clip ${clipIndex + 1}`;
+      refreshSelect(mergeAudioSelect);
+      return;
+    }
+
+    tracks.forEach(track => {
+      const option = document.createElement('option');
+      option.value = String(track.audioOrdinal);
+      option.textContent = audioTrackLabel(track);
+      mergeAudioSelect.appendChild(option);
+    });
+    mergeAudioSelect.value = String(normalizeClipAudioOrdinal(clip));
+    mergeAudioSelect.disabled = tracks.length < 2;
+    mergeAudioSelect.title = tracks.length < 2
+      ? 'This clip has only one audio track'
+      : 'Audio track used when merging this clip';
+    if (mergeAudioClipLabel) mergeAudioClipLabel.textContent = `Clip ${clipIndex + 1}`;
+    refreshSelect(mergeAudioSelect);
+
+    const selectedOrdinal = normalizeClipAudioOrdinal(clip);
+    if (selectedOrdinal > 0 && !clip.previewPath &&
+        !(clip._audioPreviewPending && clip._audioPreviewOrdinal === selectedOrdinal)) {
+      previewMergeClipAudio(clip, selectedOrdinal);
+    }
   }
 
   // --- Merge dead-air cleanup ---
@@ -3093,9 +3339,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const clip = mergeClips[clipIndex];
     const info = clip && clip.mediaInfo;
     if (!clip || !info || !info.filePath) return;
-    const track = Array.isArray(info.audioTracks) && info.audioTracks.length > 0
-      ? info.audioTracks[0]
-      : null;
+    // Clean the track the merge will actually export. Reading audioTracks[0]
+    // here would analyse the game track while the user picked the mic.
+    const selectedOrdinal = normalizeClipAudioOrdinal(clip);
+    const track = audioTracksForClip(clip)
+      .find(candidate => Number(candidate.audioOrdinal) === selectedOrdinal) || null;
     if (!track) {
       toast('This clip has no audio track to clean.');
       return;
@@ -3134,7 +3382,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       );
       if (exportInProgress() || !currentMergeMode || mergeClips[clipIndex] !== clip ||
-          clip.trimIn !== trimIn || clip.trimOut !== trimOut) {
+          clip.trimIn !== trimIn || clip.trimOut !== trimOut ||
+          normalizeClipAudioOrdinal(clip) !== source.audioIndex) {
         toast('The merge changed while scanning, so dead air was not applied.');
         return;
       }
@@ -4083,9 +4332,13 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const filePaths = mergeClips.map(c => c.filePath);
       
-      // 1. Pre-export compatibility check
+      // 1. Pre-export compatibility check. Compare the audio track each clip
+      // will actually export, not always track 0.
       const mergeWarns = [];
-      const compatCheck = await window.clipSend.checkMergeCompat(filePaths);
+      const compatCheck = await window.clipSend.checkMergeCompat(
+        filePaths,
+        mergeClips.map(c => normalizeClipAudioOrdinal(c))
+      );
       if (compatCheck && compatCheck.success) {
         if (!compatCheck.compatible) {
           mergeWarns.push({ id: 'merge-reencode', title: 'Merge will re-encode', body: `Clips have different formats - merge will re-encode (slower). Reason: ${compatCheck.reason}` });
@@ -4202,6 +4455,83 @@ document.addEventListener('DOMContentLoaded', () => {
     // Drive the shared titlebar progress cluster (same as trim exports).
     progressUI.setPercent(percent, status);
     progressUI.enableCancel();
+  });
+
+  // --- Open With / Send To / paste ---
+  // Main validates and queues Windows launch paths; this is the one renderer
+  // entry point for them. A single file opens in Trim, several form a merge.
+  if (window.clipSend.onOpenFiles) {
+    window.clipSend.onOpenFiles((paths) => {
+      handleSystemOpenPaths(paths);
+    });
+  }
+
+  function isEditablePasteTarget(target) {
+    return !!(target && target.closest && target.closest(
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""]'
+    ));
+  }
+
+  function hasVisibleModal() {
+    return Array.from(document.querySelectorAll('.modal-overlay'))
+      .some(el => el.style.display === 'flex');
+  }
+
+  document.addEventListener('paste', async (e) => {
+    if (e.defaultPrevented || isEditablePasteTarget(e.target) || hasVisibleModal()) return;
+    if (exportInProgress() || mergeExportActive) return;
+
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const paths = [];
+    const files = clipboard.files ? Array.from(clipboard.files) : [];
+    for (const file of files) {
+      try {
+        const filePath = window.clipSend.getPathForFile(file);
+        if (filePath) paths.push(filePath);
+      } catch (err) {
+        // A clipboard image or virtual file has no path; ignore it.
+      }
+    }
+
+    // Explorer copies a file as CF_HDROP; "Copy as path" and pasted paths are
+    // the other common shape. Windows quotes Copy as path entries, so strip
+    // the quotes before handing the path to the probe. One path per line also
+    // covers a copied multi-selection.
+    const clipboardText = String(clipboard.getData('text/plain') || '').trim();
+    if (paths.length === 0 && clipboardText) {
+      const textPaths = clipboardText.split(/\r?\n/)
+        .map(line => line.trim().replace(/^"|"$/g, '').trim())
+        // Copy as path gives an absolute path. A bare filename cannot be
+        // resolved against the app directory, so leave it for the main-process
+        // clipboard reader below.
+        .filter(line => (/^[A-Za-z]:[\\/]/.test(line) || /^\\\\/.test(line)) &&
+          ALLOWED_EXTENSIONS.includes(line.split('.').pop().toLowerCase()));
+      if (textPaths.length > 0) paths.push(...textPaths.slice(0, 20));
+    }
+
+    // Chromium can hand pasted files to the page without a usable path and
+    // Explorer's CF_HDROP copy may not expose any File at all. Ask main to read
+    // the Windows file-drop list before giving up. preventDefault must happen
+    // before the await or the browser may perform the default paste first.
+    const textLooksLikeAFile = !clipboardText ||
+      new RegExp(`\\.(${ALLOWED_EXTENSIONS.join('|')})$`, 'i').test(clipboardText);
+    if (paths.length === 0 && textLooksLikeAFile && window.clipSend.readClipboardFiles) {
+      e.preventDefault();
+      try {
+        const result = await window.clipSend.readClipboardFiles();
+        if (result && result.success && Array.isArray(result.filePaths)) {
+          paths.push(...result.filePaths);
+        }
+      } catch (err) {
+        // A text/image clipboard is not an error the user needs to see.
+      }
+    }
+
+    if (paths.length === 0) return;
+    e.preventDefault();
+    await handleSystemOpenPaths(paths);
   });
 
   // Initial call to set empty states correctly

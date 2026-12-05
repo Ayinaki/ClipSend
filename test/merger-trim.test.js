@@ -1,4 +1,5 @@
 const { Merger, normalizeTrimPlan } = require('../main/merger');
+const { buildMergeTrims } = require('../renderer/export-runner');
 const child_process = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -15,10 +16,28 @@ describe('normalizeTrimPlan', () => {
   test('defaults to full range when no trims are provided', () => {
     const plan = normalizeTrimPlan(filePaths, undefined, durations);
     expect(plan).toEqual([
-      { filePath: 'a.mp4', duration: 100, trimIn: 0, trimOut: 100, trimDuration: 100, isTrimmed: false },
-      { filePath: 'b.mp4', duration: 50, trimIn: 0, trimOut: 50, trimDuration: 50, isTrimmed: false },
-      { filePath: 'c.mp4', duration: 30, trimIn: 0, trimOut: 30, trimDuration: 30, isTrimmed: false }
+      { filePath: 'a.mp4', duration: 100, trimIn: 0, trimOut: 100, trimDuration: 100, audioOrdinal: 0, isTrimmed: false },
+      { filePath: 'b.mp4', duration: 50, trimIn: 0, trimOut: 50, trimDuration: 50, audioOrdinal: 0, isTrimmed: false },
+      { filePath: 'c.mp4', duration: 30, trimIn: 0, trimOut: 30, trimDuration: 30, audioOrdinal: 0, isTrimmed: false }
     ]);
+  });
+
+  test('carries and clamps the per-clip audio ordinal', () => {
+    const plan = normalizeTrimPlan(filePaths, [
+      { audioOrdinal: 1 },
+      { audioOrdinal: -2 },
+      { audioOrdinal: '3' }
+    ], durations);
+    expect(plan.map(p => p.audioOrdinal)).toEqual([1, 0, 3]);
+  });
+
+  test('buildMergeTrims carries the selected audio ordinal', () => {
+    const trims = buildMergeTrims([
+      { trimIn: 1, trimOut: 2, audioOrdinal: 1, mediaInfo: { duration: 10 } },
+      { mediaInfo: { duration: 10 } }
+    ]);
+    expect(trims[0].audioOrdinal).toBe(1);
+    expect(trims[1]).not.toHaveProperty('audioOrdinal');
   });
 
   test('marks only clips with meaningful trims as trimmed', () => {
@@ -114,6 +133,24 @@ describe('Merger.runMerge with trims', () => {
     ],
     format: { duration: '10' }
   });
+
+  // OBS-style recording: two audio streams with the same format, so only the
+  // selected ordinal distinguishes them.
+  const MULTI_TRACK_PROBE_JSON = JSON.stringify({
+    streams: [
+      { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', pix_fmt: 'yuv420p' },
+      { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, channel_layout: 'stereo' },
+      { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, channel_layout: 'stereo' }
+    ],
+    format: { duration: '10' }
+  });
+
+  function useProbeJson(json) {
+    execFileMock.mockImplementation((bin, args, opts, cb) => {
+      if (typeof opts === 'function') cb = opts;
+      cb(null, json, '');
+    });
+  }
 
   function makeMockProcess() {
     return { stderr: { on: jest.fn() }, on: jest.fn(), kill: jest.fn() };
@@ -497,12 +534,111 @@ describe('Merger.runMerge with trims', () => {
     const args = mockSpawn.mock.calls[0][1];
     expect(args[args.indexOf('-f') + 1]).toBe('concat'); // the demuxer, not a filter graph
     expect(args).not.toContain('-filter_complex');
+    // Explicit maps keep the lossless output to one video + one optional audio
+    // stream instead of whatever FFmpeg's default selection picks.
+    expect(args[args.indexOf('-map') + 1]).toBe('0:v:0');
+    expect(args[args.indexOf('-map', args.indexOf('-map') + 1) + 1]).toBe('0:a:0?');
 
     completeProcess(processes[0]);
     await flush();
 
     const result = await runPromise;
     expect(result.strategy).toBe('concat_demuxer');
+  });
+
+  test('trim pre-encode maps the selected audio track, then the filter keeps it', async () => {
+    useProbeJson(MULTI_TRACK_PROBE_JSON);
+    const runPromise = merger.runMerge(
+      ['C:\\multi-a.mp4', 'C:\\multi-b.mp4'],
+      'C:\\out-audio.mp4',
+      onProgress,
+      {
+        trims: [
+          { trimIn: 2, trimOut: 4, audioOrdinal: 1 },
+          { trimIn: 0, trimOut: 10, audioOrdinal: 1 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const trimArgs = mockSpawn.mock.calls[0][1];
+    expect(trimArgs).toContain('0:a:1?');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    const concatArgs = mockSpawn.mock.calls[1][1];
+    const filter = concatArgs[concatArgs.indexOf('-filter_complex') + 1];
+    // The trimmed temp has one track (ordinal 0); the untouched source keeps
+    // the user's ordinal 1.
+    expect(filter).toContain('[0:a:0]');
+    expect(filter).toContain('[1:a:1]');
+
+    completeProcess(processes[1]);
+    const result = await runPromise;
+    expect(result.strategy).toBe('concat_filter (per-clip audio)');
+  });
+
+  test('multi-track sources that all select track 0 still take the lossless path', async () => {
+    useProbeJson(MULTI_TRACK_PROBE_JSON);
+    const runPromise = merger.runMerge(
+      ['C:\\track0-a.mp4', 'C:\\track0-b.mp4'],
+      'C:\\out-track0.mp4',
+      onProgress,
+      { trims: [{}, {}] }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const args = mockSpawn.mock.calls[0][1];
+    expect(args).toContain('concat');
+    expect(args).not.toContain('-filter_complex');
+    expect(args[args.indexOf('-map') + 1]).toBe('0:v:0');
+    expect(args[args.indexOf('-map', args.indexOf('-map') + 1) + 1]).toBe('0:a:0?');
+
+    completeProcess(processes[0]);
+    const result = await runPromise;
+    expect(result.strategy).toBe('concat_demuxer');
+  });
+
+  test('a mixed per-clip selection forces the filter and maps each source', async () => {
+    useProbeJson(MULTI_TRACK_PROBE_JSON);
+    const runPromise = merger.runMerge(
+      ['C:\\mix-a.mp4', 'C:\\mix-b.mp4'],
+      'C:\\out-mixed.mp4',
+      onProgress,
+      { trims: [{ audioOrdinal: 1 }, { audioOrdinal: 0 }] }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const args = mockSpawn.mock.calls[0][1];
+    expect(args).toContain('-filter_complex');
+    const filter = args[args.indexOf('-filter_complex') + 1];
+    expect(filter).toContain('[0:a:1]');
+    expect(filter).toContain('[1:a:0]');
+
+    completeProcess(processes[0]);
+    const result = await runPromise;
+    expect(result.strategy).toBe('concat_filter (per-clip audio)');
+  });
+
+  test('compatibility compares the selected track, not the first one', async () => {
+    useProbeJson(JSON.stringify({
+      streams: [
+        { codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, r_frame_rate: '30/1', pix_fmt: 'yuv420p' },
+        { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, channel_layout: 'stereo' },
+        { codec_type: 'audio', codec_name: 'opus', sample_rate: '48000', channels: 2, channel_layout: 'stereo' }
+      ],
+      format: { duration: '10' }
+    }));
+
+    const result = await merger.checkCompatibility(['C:\\codec-a.mp4', 'C:\\codec-b.mp4'], [0, 1]);
+    expect(result.compatible).toBe(false);
+    expect(result.reason).toContain('Audio codec mismatch');
+    expect(result.reason).toContain('aac');
+    expect(result.reason).toContain('opus');
   });
 
   test('a watermark forces the re-encode path and overlays the logo', async () => {

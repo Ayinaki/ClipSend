@@ -1110,6 +1110,21 @@ select option:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.merge-clip-audio {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--accent-color);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+.merge-clip-audio:hover {
+  color: var(--text-primary);
+}
 .merge-clip-remove {
   background: transparent;
   border: none;
@@ -1127,6 +1142,38 @@ select option:disabled {
 .merge-clip-remove:hover {
   background: rgba(244, 67, 54, 0.15);
   color: var(--error-color);
+}
+
+/* Active-clip audio picker above the merge clip list. One stable select keeps
+   the custom dropdown (and its body-level menu) from being rebuilt with every
+   clip-list render. */
+.merge-audio-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.merge-audio-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.merge-audio-head label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.merge-audio-clip-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.merge-audio-control .cs-dropdown-btn {
+  font-size: 11px;
+  padding: 5px 28px 5px 8px;
 }
 
 .merge-timeline-block {
@@ -1404,6 +1451,10 @@ select option:disabled {
   color: var(--timecode-color);
   letter-spacing: 0.5px;
   line-height: 1;
+  white-space: nowrap;
+  /* Digits keep one advance width, so a counting clock cannot jitter the
+     transport row it sits in. */
+  font-variant-numeric: tabular-nums;
 }
 /* Shared cluster row: wrapping at cluster boundaries keeps the right-hand
    In/Out readout clear at narrow stage widths. */
@@ -1919,6 +1970,10 @@ select.speed-select:hover {
   outline: none;
   letter-spacing: 0.5px;
   line-height: 1;
+  white-space: nowrap;
+  /* Digits keep one advance width, so a counting clock cannot jitter the
+     transport row it sits in. */
+  font-variant-numeric: tabular-nums;
 }
 
 .volume-container {
@@ -2251,6 +2306,54 @@ select.speed-select:hover {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+}
+
+/* The export modal's native drag handle. The renderer prevents the HTML5
+   drag and asks main to start an OS drag with the real file. */
+.export-drag-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: var(--hover-bg-soft);
+  cursor: grab;
+  user-select: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.export-drag-target:hover {
+  border-color: var(--accent-color);
+  background: var(--hover-bg);
+}
+.export-drag-target:active,
+.export-drag-target.dragging {
+  cursor: grabbing;
+}
+.export-drag-target.dragging {
+  opacity: 0.7;
+}
+.export-drag-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent-color);
+}
+.export-drag-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.export-drag-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.export-drag-copy span {
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
 .modal-content {

@@ -1,4 +1,4 @@
-const { ipcMain, BrowserWindow, app, shell } = require('electron');
+const { ipcMain, BrowserWindow, app, shell, nativeImage } = require('electron');
 const { spawn, execFile } = require('child_process');
 const { openFileDialog, openMultipleFilesDialog, showSaveDialog, pickDirectoryDialog, openImageDialog } = require('./file-manager');
 const { probeFile, extractThumbnail, getCreatedThumbnails } = require('./probe-service');
@@ -20,6 +20,7 @@ const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
+const { filePathsFromArgv } = require('./open-file');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -400,40 +401,54 @@ async function registerIpcHandlers() {
   ipcMain.handle('preview:remux', (event, { inputPath, audioOrdinal }) => {
     return new Promise((resolve) => {
       const tempDir = app.getPath('temp');
-      const tempName = `clipsend-preview-${Date.now()}-${Math.floor(Math.random() * 1000)}.mp4`;
-      const tempPath = path.join(tempDir, tempName);
+      const sourceExt = path.extname(String(inputPath || '')).toLowerCase();
 
-      const args = [
-        '-y',
-        '-i', inputPath,
-        '-map', '0:v:0',
-        '-map', `0:a:${audioOrdinal}`,
-        '-c', 'copy',
-        tempPath
-      ];
+      // MP4 is the most widely playable preview container, but a WebM source
+      // must stay WebM and an MKV may carry codecs MP4 cannot hold. Try MP4
+      // first for MKV (the OBS H.264/AAC case), then fall back to Matroska.
+      const attempt = (ext) => new Promise((finish) => {
+        const tempName = `clipsend-preview-${Date.now()}-${Math.floor(Math.random() * 1000)}${ext}`;
+        const tempPath = path.join(tempDir, tempName);
+        const args = [
+          '-y',
+          '-i', inputPath,
+          '-map', '0:v:0',
+          '-map', `0:a:${audioOrdinal}`,
+          '-c', 'copy',
+          tempPath
+        ];
 
-      const ffmpeg = spawn(ffmpegPath, args);
+        const ffmpeg = spawn(ffmpegPath, args);
 
-      // A failed remux can leave a partial file next to every other preview
-      // temp; remove it so a broken source cannot slowly fill %TEMP%.
-      const discardPartial = () => {
-        fs.promises.unlink(tempPath).catch(() => {});
-      };
+        // A failed remux can leave a partial file next to every other preview
+        // temp; remove it so a broken source cannot slowly fill %TEMP%.
+        const discardPartial = () => {
+          fs.promises.unlink(tempPath).catch(() => {});
+        };
 
-      ffmpeg.on('close', (code) => {
-        if (code === 0) {
-          activePreviews.add(tempPath);
-          resolve({ success: true, tempPath });
-        } else {
+        ffmpeg.on('close', (code) => {
+          if (code === 0) {
+            activePreviews.add(tempPath);
+            finish({ success: true, tempPath });
+          } else {
+            discardPartial();
+            finish({ success: false, error: `FFmpeg exited with code ${code}` });
+          }
+        });
+
+        ffmpeg.on('error', (err) => {
           discardPartial();
-          resolve({ success: false, error: `FFmpeg exited with code ${code}` });
-        }
+          finish({ success: false, error: err.message });
+        });
       });
 
-      ffmpeg.on('error', (err) => {
-        discardPartial();
-        resolve({ success: false, error: err.message });
-      });
+      (async () => {
+        let result = await attempt(sourceExt === '.webm' ? '.webm' : '.mp4');
+        if (!result.success && sourceExt === '.mkv') {
+          result = await attempt('.mkv');
+        }
+        resolve(result);
+      })().catch((err) => resolve({ success: false, error: err.message }));
     });
   });
 
@@ -647,9 +662,9 @@ async function registerIpcHandlers() {
 
   // --- Merge handlers ---
 
-  ipcMain.handle('merge:checkCompat', async (event, { filePaths }) => {
+  ipcMain.handle('merge:checkCompat', async (event, { filePaths, audioOrdinals = [] }) => {
     try {
-      const result = await merger.checkCompatibility(filePaths);
+      const result = await merger.checkCompatibility(filePaths, audioOrdinals);
       return {
         success: true,
         compatible: result.compatible,
@@ -1033,6 +1048,66 @@ async function registerIpcHandlers() {
 
   ipcMain.handle('shell:showItemInFolder', (event, filePath) => {
     shell.showItemInFolder(filePath);
+  });
+
+  // Native file drag for the export-complete modal. The renderer prevents the
+  // HTML5 drag and sends the path here; startDrag hands the real file to the
+  // OS, so Discord, Slack, Explorer, and folders all receive a file drop.
+  // Deliberately not a handle channel: startDrag is a synchronous OS gesture
+  // and has no useful return value.
+  ipcMain.on('export:startDrag', (event, filePath) => {
+    try {
+      const resolvedPath = path.resolve(String(filePath || ''));
+      if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) return;
+      if (!event.sender || typeof event.sender.startDrag !== 'function') return;
+
+      // electron-builder treats build/ as build resources and excludes it from
+      // app.asar, so the packaged icon is copied through extraResources instead.
+      // Use the source path in development and the resources copy when packaged.
+      const iconCandidates = app.isPackaged
+        ? [path.join(process.resourcesPath, 'icon.png'), path.join(process.resourcesPath, 'icon.ico')]
+        : [path.join(__dirname, '..', 'build', 'icon.png'), path.join(__dirname, '..', 'build', 'icon.ico')];
+      let icon = nativeImage.createFromPath(iconCandidates[0]);
+      for (let i = 1; icon.isEmpty() && i < iconCandidates.length; i++) {
+        icon = nativeImage.createFromPath(iconCandidates[i]);
+      }
+      // Electron needs a real image for the drag cursor. Bail rather than
+      // starting an invisible drag when a build is missing both.
+      if (icon.isEmpty()) return;
+      icon = icon.resize({ width: 64, height: 64 });
+
+      event.sender.startDrag({ file: resolvedPath, icon });
+    } catch (error) {
+      console.error('Failed to start file drag:', error);
+    }
+  });
+
+  // Explorer copies files as CF_HDROP, which Electron's clipboard module does
+  // not expose. Windows PowerShell can read that format, so paste falls back
+  // here when the renderer's File objects have no path. Keeping this in main
+  // also means the renderer never needs broad clipboard permissions.
+  ipcMain.handle('clipboard:readFiles', async () => {
+    if (process.platform !== 'win32') return { success: true, filePaths: [] };
+    try {
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Format FileDropList | ForEach-Object { $_.FullName }'
+          ],
+          { windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024 },
+          (error, output) => (error ? reject(error) : resolve(output))
+        );
+      });
+      const filePaths = filePathsFromArgv(String(stdout || '').split(/\r?\n/));
+      return { success: true, filePaths };
+    } catch (error) {
+      // A non-file clipboard (text, image) is the normal case for this error.
+      return { success: false, filePaths: [], error: error.message };
+    }
   });
 
   ipcMain.handle('clipboard:copyFile', async (event, filePath) => {

@@ -6,6 +6,7 @@ const { createWindowStateManager } = require('./window-state');
 const { computeWindowFit, clampWindowPosition, DESIGN_SIZE, WINDOW_MARGIN } = require('./window-fit');
 const { createTray } = require('./tray');
 const { initStores, getWindowStateStore } = require('./store');
+const { filePathsFromArgv, createOpenFileQueue } = require('./open-file');
 
 // Tray handle + quit flag: closing the window hides to the tray instead of
 // quitting (unless the user chose Quit from the tray, which sets isQuitting).
@@ -36,12 +37,39 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 
-app.on('second-instance', () => {
+// Paths from a second launch (Open With / Send To) wait in this queue until
+// the renderer has loaded; sending earlier would drop the event. The send
+// looks up the window lazily so a tray-restored window still receives it.
+const openFileQueue = createOpenFileQueue({
+  // Explorer can invoke one process per selected file when several files are
+  // opened together. A short trailing window joins those into one merge batch.
+  batchDelayMs: 250,
+  send: (paths) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win || win.isDestroyed()) return false;
+    win.webContents.send('app:openFiles', paths);
+    return true;
+  }
+});
+
+app.on('second-instance', (event, argv, workingDirectory) => {
   const win = BrowserWindow.getAllWindows()[0];
-  if (!win) return;
-  if (!win.isVisible()) win.show();
-  if (win.isMinimized()) win.restore();
-  win.focus();
+  if (win) {
+    if (!win.isVisible()) win.show();
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+  // A path can arrive before the window exists (very early second launch);
+  // the queue holds it until did-finish-load.
+  const paths = filePathsFromArgv(argv, { cwd: workingDirectory || process.cwd() });
+  if (paths.length > 0) openFileQueue.enqueue(paths);
+});
+
+// macOS can deliver files through this event; Windows uses argv above. Kept
+// small and harmless on Windows so the same handler serves both platforms.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  if (filePath) openFileQueue.enqueue([filePath]);
 });
 
 // Created in whenReady, after initStores(): electron-store 12 is ESM and its
@@ -190,7 +218,10 @@ function createWindow() {
 
   if (saved && saved.isMaximized) mainWindow.maximize();
   applyZoom();
-  mainWindow.webContents.on('did-finish-load', applyFit);
+  mainWindow.webContents.on('did-finish-load', () => {
+    applyFit();
+    openFileQueue.setReady(true);
+  });
 
   // The window hosts one local document. Nothing in it should open a second
   // window or navigate away from the app: external links go through
@@ -199,6 +230,9 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
 
+  // A new document starts with the gate closed. The queue flushes once the
+  // renderer has registered its app:openFiles listener in did-finish-load.
+  openFileQueue.setReady(false);
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   initUpdater(mainWindow);
 
@@ -249,6 +283,11 @@ app.whenReady().then(async () => {
   windowState = createWindowStateManager(getWindowStateStore());
   await registerIpcHandlers();
   createWindow();
+  // A launch such as `ClipSend.exe "C:\\clip.mp4"` (Open With / Send To)
+  // carries the file in argv. Queue it after the window starts loading so the
+  // renderer receives it once its listener exists.
+  const initialPaths = filePathsFromArgv(process.argv);
+  if (initialPaths.length > 0) openFileQueue.enqueue(initialPaths);
   tray = createTray(() => BrowserWindow.getAllWindows()[0] || null);
 
   app.on('activate', function () {

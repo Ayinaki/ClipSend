@@ -15,13 +15,20 @@ function formatTimecode(seconds, fps) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-  const f = Math.floor((seconds % 1) * fps);
+
+  // Frame numbers need a third digit above 99 fps (120/144/240 fps game
+  // clips). Pad to the widest frame number for this rate so the readout keeps
+  // one width for the whole clip; otherwise the frame field grows at 100 and
+  // the transport row shifts sideways as playback continues.
+  const maxFrame = Math.max(0, Math.ceil(fps) - 1);
+  const frameDigits = Math.max(2, String(maxFrame).length);
+  const f = Math.min(Math.floor((seconds % 1) * fps), maxFrame);
 
   return [
     h.toString().padStart(2, '0'),
     m.toString().padStart(2, '0'),
     s.toString().padStart(2, '0'),
-    f.toString().padStart(2, '0')
+    f.toString().padStart(frameDigits, '0')
   ].join(':');
 }
 

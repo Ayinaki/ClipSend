@@ -12,10 +12,20 @@
  */
 
 const mockHandlers = new Map();
+const mockListeners = new Map();
 const mockStoreData = { hwAccel: 'auto', videoCodec: 'h264' };
 
 jest.mock('electron', () => ({
-  ipcMain: { handle: (channel, fn) => mockHandlers.set(channel, fn) },
+  ipcMain: {
+    handle: (channel, fn) => mockHandlers.set(channel, fn),
+    on: (channel, fn) => mockListeners.set(channel, fn)
+  },
+  nativeImage: {
+    createFromPath: jest.fn(() => ({
+      isEmpty: () => false,
+      resize: jest.fn(function () { return this; })
+    }))
+  },
   BrowserWindow: class {},
   app: {
     on: jest.fn(),
@@ -56,6 +66,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   mockHandlers.clear();
+  mockListeners.clear();
 });
 
 describe('isSafeTempPath', () => {
@@ -114,6 +125,27 @@ describe('registered IPC handlers', () => {
       if (fs.existsSync(owned)) fs.unlinkSync(owned);
       if (fs.existsSync(foreign)) fs.unlinkSync(foreign);
     }
+  });
+
+  test('export:startDrag hands an existing file to the native OS drag', () => {
+    const dragged = path.join(tempRoot, `clipsend-drag-${process.pid}-${Date.now()}.mp4`);
+    fs.writeFileSync(dragged, 'video');
+    const startDrag = jest.fn();
+    try {
+      mockListeners.get('export:startDrag')({ sender: { startDrag } }, dragged);
+      expect(startDrag).toHaveBeenCalledWith(expect.objectContaining({
+        file: path.resolve(dragged),
+        icon: expect.anything()
+      }));
+    } finally {
+      if (fs.existsSync(dragged)) fs.unlinkSync(dragged);
+    }
+  });
+
+  test('export:startDrag ignores a path that is not an existing file', () => {
+    const startDrag = jest.fn();
+    mockListeners.get('export:startDrag')({ sender: { startDrag } }, path.join(tempRoot, 'clipsend-missing.mp4'));
+    expect(startDrag).not.toHaveBeenCalled();
   });
 
   test('trim:detectSilence forwards the selected audio track timing', async () => {

@@ -173,15 +173,21 @@ export function buildMergeDestination({ mediaInfo, plan } = {}) {
  * too; otherwise the merger treats it as a hand trim and drops its fade.
  */
 export function buildMergeTrims(clips = []) {
-  return clips.map(clip => ({
-    trimIn: typeof clip.trimIn === 'number' ? clip.trimIn : 0,
-    trimOut: typeof clip.trimOut === 'number'
-      ? clip.trimOut
-      : (clip.mediaInfo && clip.mediaInfo.duration) || 0,
-    ...(Array.isArray(clip.segments) && clip.segments.length > 0
-      ? { segments: clip.segments.map(segment => ({ ...segment })) }
-      : {})
-  }));
+  return clips.map(clip => {
+    const audioOrdinal = Number(clip.audioOrdinal);
+    return {
+      trimIn: typeof clip.trimIn === 'number' ? clip.trimIn : 0,
+      trimOut: typeof clip.trimOut === 'number'
+        ? clip.trimOut
+        : (clip.mediaInfo && clip.mediaInfo.duration) || 0,
+      ...(Number.isInteger(audioOrdinal) && audioOrdinal >= 0
+        ? { audioOrdinal }
+        : {}),
+      ...(Array.isArray(clip.segments) && clip.segments.length > 0
+        ? { segments: clip.segments.map(segment => ({ ...segment })) }
+        : {})
+    };
+  });
 }
 
 /** Options for the merge: segments are already final, so never reconvert. */
@@ -233,9 +239,11 @@ export function describeMergeStrategy(strategy) {
   const match = /^(concat_demuxer|concat_filter)(.*)$/.exec(strategy);
   if (!match) return strategy;
 
+  // The filter path also handles speed, a watermark, and per-clip audio, so
+  // naming only a format mismatch was wrong for every one of those exports.
   const label = match[1] === 'concat_demuxer'
     ? 'Lossless fast merge'
-    : 'Re-encoded (format mismatch)';
+    : 'Re-encoded';
   const rest = match[2].trim();
   if (!rest) return label;
 

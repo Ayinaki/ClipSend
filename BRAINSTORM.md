@@ -1,3 +1,5 @@
+> **Current menu:** The sections below are historical. The current ranked list is [Post-v2.5.1 follow-up menu](#post-v251-follow-up-menu) at the bottom of this file. Some features listed as open in the old sections have shipped.
+
 # ClipSend — Feature Brainstorm
 
 *Generated August 12, 2026 · grounded in a code audit of the v2.1.1 tree (`main/`, `renderer/`, `scripts/build-ffmpeg.sh`, tests, changelog).*
@@ -492,3 +494,224 @@ The merge itself was the gate. After that, waveform alignment and the CI cache w
 ## Pick for the next slice
 
 Review gaps before applying is the highest-value next move. It makes the feature trustworthy before adding more aggressive detection, and it gives the timeline a place to show what the analyzer found. Cut padding is the best companion because it improves the result of every removal without changing the review UI.
+
+---
+# Post-v2.5.1 follow-up menu
+
+*December 5, 2026. Grounded in the v2.5.1 tree at `6772cac` and the release audit. This section keeps the older menus for history. It does not repeat ideas that already shipped: platform presets, image watermark, playback speed, recent files, undo/redo, WebM, dead-air review and padding, persistent waveform cache, disk-space preflight, and single-file MP3 joins are in the app.*
+
+## Where the product is now
+
+ClipSend already does the core job well: load a clip, set In and Out, pick a size target, export, and paste the file into Discord. The last two releases fixed audio timing, waveform alignment, dead-air handling, and the transport layout. The next work should protect the quality of the output and remove the friction that remains around the edit.
+
+Five gaps stand out in the current tree:
+
+1. **HDR and 10-bit media are not understood.** `probe-service.js` reads codec, size, and frame rate, but not color transfer, primaries, or bit depth. `export-planner.js` always writes `-pix_fmt yuv420p`, and the merge path does the same. A phone or console HDR clip can therefore come out washed out or clipped without any warning.
+2. **Merge has no audio track picker.** The trimmed and re-encoded paths force `0:a:0?` and `[i:a:0]`; the lossless concat path uses FFmpeg's default selection and does not choose a track explicitly. In an OBS recording with game audio on one track and the microphone on another, the track the user wanted can be the one that is dropped.
+3. **The last mile stops at Copy.** The export modal offers Copy to Clipboard and Open Folder, but the finished file cannot be dragged into Discord or Explorer. Electron already has the native drag API.
+4. **Merge sessions are not persisted.** A single trim is remembered through Open Recent, but a merge clip list and its trims disappear on Quit or a crash. Closing the window hides to the tray, so an ordinary close is safe; the loss happens when the app really exits.
+5. **Every trim re-encodes.** The merge path has a lossless stream-copy fast path. Trim mode does not. A quick cut of an already-small clip still pays the encode time and a generation of quality loss.
+
+## How this list is ranked
+
+Ranked by user impact first, then by how often the moment occurs, then by fit with ClipSend's promise of a share-ready file. Uncertain payoffs sit lower even when their upside is high. Effort is listed but does not move an item up the list. **New** means the idea was not in the earlier menus. **Carried** means it was discussed before and is still open.
+
+## Ranked at a glance
+
+| Rank | Follow-up | Status | Effort | Impact | Build gate | One-line pitch |
+|---|---|---|---|---|---|---|
+| 1 | HDR detection and tone mapping | New | M-L | High | Yes | Stop HDR clips from exporting with flat or clipped colors. |
+| 2 | Per-clip audio track picker in Merge | Carried | S-M | High | No | Choose the game or mic track for each clip instead of relying on track 0. |
+| 3 | Drag the finished clip into Discord | New | S-M | Med-High | No | Move the exported file straight into chat or Explorer. |
+| 4 | Merge session autosave and recovery | Carried | M-L | Med-High | No | Restore a multi-clip edit after Quit or a crash. |
+| 5 | One trim, several size targets | New | S-M | Med-High | No | Re-export the same edit at another size without redoing the trim. |
+| 6 | Open with ClipSend, Send To, and paste | New | S-M | Med | No | Start from the file in Windows instead of Browse. |
+| 7 | Batch export queue | Carried | L | High for bulk | No | Queue many files or jobs and walk away. |
+| 8 | Installer and update smoke test | New | M / L | Med-High | No | Install and update the shipped build before users do. |
+| 9 | Audio-only input | New | M | Med-High | No | Trim and clean MP3, M4A, or WAV with the same tools. |
+| 10 | HEVC export option | Carried | M | Med-High | Yes | Smaller files than H.264 with wider playback than AV1, if the target supports it. |
+| 11 | OBS replay buffer handoff | New | L | High for streamers | No | Load the newest replay without hunting for the file. |
+| 12 | Fast lossless trim | New | M | Med | No | Cut at keyframes with no re-encode when the clip already fits. |
+| 13 | Loudness matching for merges | Carried | M | Med | No | Stop volume jumps between joined clips. |
+| 14 | Curated release notes automation | New | S | Med | No | Keep GitHub release notes as useful as the in-app changelog. |
+| 15 | Auto-highlight scan | New | L | High but uncertain | Partial | Propose the best moments from a long recording. |
+| 16 | Text watermark | New | S-M | Med | No | Put a handle on a clip without a logo file. |
+| 17 | Clip recipes | Carried | M | Med | No | Save and share a full export style. |
+| 18 | Long-scan progress and range analysis | Carried | S-M / M | Med | No | Keep long recordings responsive and analyze only the selected range. |
+
+*Build gate: Yes means the full idea needs a new FFmpeg build. Partial means part of it can ship with the current build, but the rest cannot.*
+
+## Ranked follow-ups
+
+### 1. HDR detection and tone mapping
+
+- **Status:** New
+- **What:** Detect HDR10, HLG, and Dolby Vision sources. Tone-map HDR10 and HLG to SDR Rec.709 by default. Treat Dolby Vision separately: profile 5 needs a dedicated conversion, so start with a clear warning rather than pretending a generic tone-map is enough.
+- **Where:** `main/probe-service.js` needs `color_transfer`, `color_primaries`, `color_space`, and bit depth. `main/export-planner.js` and `main/merger.js` need a color-management branch before the `yuv420p` conversion. `scripts/build-ffmpeg.sh` needs `zscale`, `tonemap`, and the libzimg dependency for the HDR10/HLG fix. The warning belongs in `renderer/export-flow.js`.
+- **Effort:** M-L
+- **Impact:** High
+- **Why now:** HDR capture is normal on phones and current consoles. The app promises a file that looks right when it is posted. A successful encode with wrong colors breaks that promise more badly than a failed encode, because the user only finds out after uploading.
+- **Smallest first slice:** Detect HDR10, HLG, and Dolby Vision and add a warning that names the source and explains what the export will do. That ships without a new FFmpeg build.
+- **Full slice:** Tone-map HDR10 and HLG, keep Dolby Vision on the warning path until a dedicated conversion exists, and add a pixel-level test against a small HDR fixture.
+- **Watch out for:** HDR to SDR is not a simple `format` change. Test skin tones, highlights, and a known color chart, not just whether FFmpeg exits zero.
+
+### 2. Per-clip audio track picker in Merge
+
+- **Status:** Carried from the earlier menu, still open
+- **What:** Give every merge clip its own audio track dropdown, plus a per-clip mute. Default to track 0 so existing projects behave the same.
+- **Where:** The merge clip list in `renderer/app.js`, the clip probe in `merger.js` (it currently keeps only the first audio stream's codec and sample rate), `_trimClipToTempFile` (`0:a:0?`), and `_runConcatFilter` (`[i:a:0]`). The lossless concat path, `_runConcatDemuxer`, has no explicit audio map at all, so it follows FFmpeg's default. The compatibility check must compare the chosen track, not always track 0.
+- **Effort:** S-M
+- **Impact:** High
+- **Why now:** Multi-track recordings are common in OBS workflows. A clip with game audio on track 1 and voice on track 2 currently merges with the wrong one, or with silence, and the only workaround is an external remux.
+- **Smallest first slice:** One dropdown per clip that maps the chosen ordinal through the trim and concat paths. Keep the value in the undo snapshot and the future session file.
+- **Later:** A small mixer for game plus mic, with separate levels. That needs an `amix` filter that the slim build does not ship today.
+
+### 3. Drag the finished clip into Discord
+
+- **Status:** New
+- **What:** Make the exported file draggable from the Export Complete modal straight into Discord, Slack, or Explorer. Keep Copy to Clipboard as the keyboard-friendly option.
+- **Where:** `renderer/index.html` export modal, `preload.js`, a new `shell:startDrag` handler in `main/ipc-handlers.js`, and `webContents.startDrag({ file, icon })` in the main process. The app icon is enough for the drag image; a thumbnail can come later.
+- **Effort:** S-M
+- **Impact:** Med-High
+- **Why now:** Copy and paste is the current last mile. Native drag removes a step, works with apps that ignore the clipboard file format, and matches how people move files in Windows.
+- **Smallest first slice:** A draggable file chip in the modal, using the app icon. Do not change the existing Copy button.
+- **Watch out for:** The drag has to start from a real user gesture. Do not build it as a click that begins a drag after an IPC round trip.
+
+### 4. Merge session autosave and recovery
+
+- **Status:** Carried, with a smaller first slice
+- **What:** Save the merge clip list, per-clip trims, kept ranges, selected audio, and export settings after each change. On launch, offer to restore the last merge after a Quit or a crash.
+- **Where:** `captureMergeState` in `renderer/app.js` currently captures only `clips`, `currentClipIndex`, and `watermark`. It is the starting point, not the finished snapshot: export settings, format, resolution, preset, speed, volume, and any future per-clip audio selection all need to be added. Crop is trim-only and is not part of the merge snapshot. Store the result under `userData` through `electron-store` or a small JSON file. Re-probe the clip paths on restore and drop missing files with a plain message. A full `.clipsend` project file can wait.
+- **Effort:** M-L for a complete restore
+- **Impact:** Med-High
+- **Why now:** Setting up a multi-clip merge takes real time. Quit from the tray, Windows shutdown, or a crash currently loses all of it. Single-file state already survives through Open Recent, so merge state is the odd one out.
+- **Smallest first slice:** Autosave the clip list and trims, then offer a "Restore last merge" prompt. Add the rest of the settings once the recovery path is proven.
+
+### 5. One trim, several size targets
+
+- **Status:** New
+- **What:** After a successful export, offer "Export another size" without losing the trim. The next step is a short target list for the current trim, so one edit can produce 20 MB and 50 MB versions without a second setup.
+- **Where:** The Export Complete modal in `renderer/app.js`, the export loop in `renderer/export-runner.js`, and a small queue around the existing `encoder` and `merger` singletons in `main/ipc-handlers.js`. The planner is already pure, so each target is just another plan.
+- **Effort:** S-M for the first slice, M for the queue
+- **Impact:** Med-High
+- **Why now:** The same clip often goes to a free server, a boosted server, and a friend's Nitro DM. Today that means closing the modal, changing the preset, and exporting again. The app already remembers the edit, so the repeat work is pure friction.
+- **Smallest first slice:** A button on the completion modal that reopens target selection with the current trim and settings intact.
+- **Boundary with #7:** This idea owns the one-click repeat for the current trim. The multi-file and multi-job queue belongs to the batch queue.
+
+### 6. Open with ClipSend, Send To, and paste a file
+
+- **Status:** New
+- **What:** Make ClipSend a normal Windows destination: register common video extensions, handle a file path passed on launch, route a second launch into the existing window, and accept Ctrl+V when Explorer has a file on the clipboard.
+- **Where:** `build.fileAssociations` in `package.json`, `process.argv` and `second-instance` in `main/main.js`, a renderer event that loads the incoming path, and a clipboard file reader that reuses the PowerShell approach already used by `clipboard:copyFile`.
+- **Effort:** S-M
+- **Impact:** Med
+- **Why now:** The app already enforces a single instance, but the second launch only focuses the window and ignores the file. There are no file associations. Opening a clip still starts with Browse or drag, even when Windows already knows which file the user means.
+- **Smallest first slice:** Open with for MP4, MKV, MOV, AVI, and WebM, plus routing the path from a second instance.
+- **Watch out for:** File associations are a per-user install choice. Do not make ClipSend the default handler silently.
+
+### 7. Batch export queue
+
+- **Status:** Carried, still open
+- **What:** Queue several files or several jobs, show per-job progress, allow cancel, and keep working in the tray while the queue runs.
+- **Where:** A small queue manager around the `encoder` and `merger` singletons in `main/ipc-handlers.js`. Reuse the existing throttled progress, taskbar, notification, and power-save helpers. The renderer needs a compact queue panel rather than a second export screen.
+- **Effort:** L
+- **Impact:** High for bulk users
+- **Why now:** Multi-segment exports already run sequentially, and the app already survives in the tray. A visible queue turns a one-clip tool into a batch prep tool without changing the encode pipeline.
+- **Boundary with #5:** This owns multiple files and a general job queue. The current-trim target list belongs to #5.
+- **Smallest first slice:** Queue multiple jobs for the current clip once the one-click repeat exists.
+
+### 8. Installer and update smoke test
+
+- **Status:** New
+- **What:** In CI, install the built app silently, launch it, check the version, and run one tiny real export. Add a second job that installs the previous release, updates to the new one, and verifies the relaunch.
+- **Where:** `.github/workflows/release.yml`, a new PowerShell script, and the existing FFmpeg fetch action. The sample clip can be generated in the job, so no fixture has to be checked in.
+- **Effort:** M for install, launch, and version check; L for the full update and relaunch test
+- **Impact:** Med-High
+- **Why now:** The release workflow builds and uploads the installer, but never installs it. v2.5.1 shipped without the packaged app or the live update path being exercised. Packaging, `app.asar` binary paths, and update metadata are exactly the failures that unit tests cannot see.
+- **Smallest first slice:** Silent install, launch, and version check. Add the tiny export once the launch check is stable.
+
+### 9. Audio-only input
+
+- **Status:** New
+- **What:** Accept MP3, M4A, WAV, and OGG files in Trim Mode. Show a waveform instead of video, keep Tighten and Remove Dead Air, and export MP3. Merge can follow later through the existing audio concat path.
+- **Where:** `main/probe-service.js` currently throws `No video stream found`. It needs an audio-only media shape with duration and tracks. `main/file-manager.js` needs audio extensions. The preview path needs a branch too: `preview:remux` in `main/ipc-handlers.js` maps `0:v:0` today, and `loadPreviewRemux` in `renderer/app.js` expects that file. `merger.concatAudio` already joins encoded MP3 spans.
+- **Effort:** M
+- **Impact:** Med-High for podcast and streamer users
+- **Why now:** The app already has the hard parts: waveform analysis, dead-air detection, MP3 export, and single-file MP3 joins. The only thing stopping an audio clip is the video guard at the front door.
+- **Smallest first slice:** One audio file, trim and dead-air cleanup, MP3 export. No merge, no thumbnails.
+- **Watch out for:** The timeline, crop, resolution, and video estimate paths all assume a video stream. Hide them rather than feeding them zero dimensions.
+
+### 10. HEVC export option
+
+- **Status:** Carried from the earlier menu, still open
+- **What:** Add H.265/HEVC as a third codec option alongside H.264 and AV1. It sits between them on quality per MB and plays on more devices than AV1, but platform playback is the gate, not the encoder.
+- **Where:** `main/encoder-profiles.js` needs `libx265`, `hevc_nvenc`, `hevc_qsv`, and `hevc_amf` profiles. `scripts/build-ffmpeg.sh` needs those encoders in `ENCODERS` and the matching capability assertions. The renderer codec picker and `main/export-planner.js` container rules need the new value. HEVC decode is already in the build.
+- **Effort:** M
+- **Impact:** Med-High, with playback risk
+- **Why now:** The app currently jumps from H.264 to AV1. HEVC is the middle rung for smaller files on hardware that supports it, and the build already decodes HEVC sources.
+- **Smallest first slice:** CPU `libx265` in MP4 only, with a clear compatibility warning. Add hardware encoders after the output is verified in Discord and the other presets.
+- **Watch out for:** Discord and browser playback of HEVC is inconsistent. Do not make it the default or promise universal playback. Test the actual share targets before shipping it.
+
+### 11. OBS replay buffer handoff
+
+- **Status:** New, strategic bet
+- **What:** Point ClipSend at the OBS replay buffer folder, or connect to OBS over its local WebSocket, and load the newest replay automatically when it appears. An optional global hotkey can trigger the replay save and open the clip.
+- **Where:** A new main-process watcher or local WebSocket client, a Settings section, and the existing `dialog:openSpecificFile` load path. The core editor does not need to change.
+- **Effort:** L
+- **Impact:** High for streamers
+- **Why now:** A common ClipSend workflow captures gameplay in OBS. Finding the replay file is the step before every trim. Removing that step is a bigger workflow win than another export option.
+- **Smallest first slice:** Watch folder plus "load newest clip" prompt. No OBS connection, no hotkey.
+- **Watch out for:** Keep it local and optional. Wait for the new file's size and timestamp to settle before probing, or a partial replay can be loaded. Do not add a cloud dependency or an OBS requirement.
+
+### 12. Fast lossless trim
+
+- **Status:** New
+- **What:** Add a "Fast cut" mode that stream-copies video and audio at keyframes instead of re-encoding. Label the tradeoff: the cut lands on the nearest keyframe, not the exact frame. Disable it when a filter, crop, watermark, speed change, or size target needs a real encode, and only allow stream copy when the source codec is legal in the chosen container (H.264/AAC or AV1/AAC in MP4, AV1/Opus or VP9/Opus in WebM).
+- **Where:** A new mode in `main/export-planner.js` and a stream-copy branch in `main/encoder.js`. The merge path already uses `-c copy`; this is the trim equivalent.
+- **Effort:** M
+- **Impact:** Med
+- **Why now:** Every trim currently re-encodes. For a clip that already fits, that costs time and a generation of quality for no size benefit. Keep the size-capped path as the default; offer this as an advanced choice.
+- **Smallest first slice:** Copy video and audio with a clear keyframe-accuracy warning. No exact-cut emulation.
+
+### 13. Loudness matching for merges
+
+- **Status:** Carried, narrower framing
+- **What:** Measure each merge clip's level and apply a gain so the joined clips do not jump in volume. Start with one common target, with an on/off setting. Attenuate only, or cap any boost and check peaks; the slim build has no limiter.
+- **Where:** `main/merger.js` already re-encodes trimmed clips and can apply the existing `volume` filter. Decode a short PCM sample with FFmpeg through the same `s16le` pipe the waveform worker uses, or extend the waveform payload to return RMS. The slim build has no `volumedetect` or `loudnorm` filter, so a full LUFS target can wait for a build change.
+- **Effort:** M
+- **Impact:** Med
+- **Why now:** Merges combine clips from different games, mics, and recording sessions. Per-clip trims are already re-encoded, so this is the natural place to even out the result.
+- **Smallest first slice:** Peak or RMS matching on the clips that are already being re-encoded.
+
+### 14. Curated release notes automation
+
+- **Status:** New
+- **What:** Generate the GitHub release body from the latest `renderer/changelog-data.js` entry, or from a small release-notes file, instead of relying on auto-generated PR titles.
+- **Where:** `.github/workflows/release.yml` currently sets `generate_release_notes: true`. Add a script that extracts the latest entry and pass it through `body_path`.
+- **Effort:** S
+- **Impact:** Med
+- **Why now:** The v2.5.1 release body had to be fixed by hand after publication. Without this, the next release returns to a bare PR title while the in-app changelog says something useful.
+
+## Later and optional
+
+These are worth keeping on the list, but they are below the first release-sized slice.
+
+- **15. Auto-highlight scan (New, L, High but uncertain).** Scan a long recording for loud moments or scene changes and propose 20 to 40 second candidates on the timeline. The first version can rank audio peaks with no machine learning; scene detection needs the `select` filter in the slim build. Start with the top five audio peaks as markers, and let the user pick one rather than auto-exporting.
+- **16. Text watermark (New, S-M, Med).** Add a typed handle or channel name as a watermark. Render the text to a transparent PNG on a canvas and send it through the existing `util:writeTempImage` path. That reuses the current `overlay` filter and avoids adding `drawtext` to the slim FFmpeg build.
+- **17. Clip recipes (Carried, M, Med).** Save a named recipe for target size, codec, resolution, crop, speed, watermark, and format. The plan settings object is already serializable; the export panel needs a picker and a small save dialog. A shared recipe that includes a watermark needs the image embedded or excluded, because a local path will not travel.
+- **18. Long-scan progress and range analysis (Carried, S-M / M, Med).** Show progress and allow cancel while a long waveform or dead-air scan runs, and extract only the selected In/Out range instead of decoding the whole file. This matters more if OBS or auto-highlight brings longer recordings into the app. Start with progress and cancel in `waveform-worker.js` and `trim:detectDeadAir`, then narrow the extraction range.
+- **Also still open, not ranked:** one-click Undo in the result toast, remembering the last dead-air settings, and batch cleanup across merge clips. They are useful polish but below the items above.
+
+## Recommended next slice
+
+Ship **HDR detection and merge audio selection** first, with HDR starting as detection and warning before tone mapping. Add **drag to Discord** as the small convenience, and treat **OBS replay handoff** as the next strategic bet.
+
+## Constraints carried forward
+
+- Windows only. No cross-platform work.
+- Local processing only. No uploads, accounts, telemetry, or cloud dependency.
+- The slim FFmpeg build gates every new filter. HDR10/HLG tone mapping and scene detection need `build-ffmpeg.sh` changes and CI assertions. Text watermark can avoid that by rendering to PNG in the renderer.
+- The fixed 1500x800 workbench is tight. New panels should collapse or replace existing controls, not add another permanent column.
+- Accessibility is not ranked here. The app already ships the OpenDyslexic font, visible focus rings, and reduced-motion handling; a full audit of canvas timeline semantics and high-contrast support is a separate quality track.
+- Code signing was considered and left out. The repository dropped the earlier SignPath plan, and signing remains a large first-run trust cost, but it is an identity and procurement task rather than a code feature in this menu.
+- User-facing copy follows the existing plain, human voice. No em dashes, no hype, no fake numbers.
