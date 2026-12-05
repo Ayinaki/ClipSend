@@ -45,6 +45,27 @@ describe('MergePlayer kept ranges', () => {
     expect(fake._onTrimOutReached).not.toHaveBeenCalled();
   });
 
+  test('an ordinary trimmed clip advances at its out-point instead of rewinding', () => {
+    const clip = { mediaInfo: { duration: 10 }, trimIn: 2, trimOut: 8 };
+    const fake = Object.assign(Object.create(MergePlayer.prototype), {
+      clips: [clip],
+      currentClipIndex: 0,
+      boundaries: [{ start: 0, end: 6 }],
+      totalDuration: 6,
+      isPlaying: true,
+      video: { currentTime: 8, duration: 10 },
+      _updateTimecodeDisplay: jest.fn(),
+      _scheduleRedraw: jest.fn(),
+      _preloadNext: jest.fn(),
+      _onTrimOutReached: jest.fn()
+    });
+
+    fake._onTimeUpdate();
+
+    expect(fake.video.currentTime).toBe(8);
+    expect(fake._onTrimOutReached).toHaveBeenCalledTimes(1);
+  });
+
   test('a new trim clears kept ranges from an earlier dead-air cleanup', () => {
     const clip = {
       mediaInfo: { duration: 10 },
@@ -112,6 +133,30 @@ describe('MergePlayer kept ranges', () => {
     };
 
     MergePlayer.prototype.setTrimForClip.call(fake, 0, 0, 10);
+
+    expect(clip.segments).toBeUndefined();
+    expect(clip.deadAirRemoved).toBeUndefined();
+    expect(clip.deadAirPaddingSec).toBeUndefined();
+  });
+
+  test('a small trim change clears a one-span cleanup', () => {
+    const clip = {
+      mediaInfo: { duration: 10 },
+      trimIn: 2,
+      trimOut: 8,
+      segments: [{ startSec: 2, endSec: 8 }],
+      deadAirRemoved: true,
+      deadAirPaddingSec: 0.12
+    };
+    const fake = {
+      clips: [clip],
+      currentClipIndex: 0,
+      video: { src: null },
+      _recalcBoundaries: jest.fn(),
+      _scheduleRedraw: jest.fn()
+    };
+
+    MergePlayer.prototype.setTrimForClip.call(fake, 0, 2.04, 8);
 
     expect(clip.segments).toBeUndefined();
     expect(clip.deadAirRemoved).toBeUndefined();

@@ -14,6 +14,7 @@ import {
   buildSegmentSettings,
   segmentOutputPath,
   buildMergeDestination,
+  buildMergeTrims,
   buildMergeOptions,
   summarizeResults,
   describeMergeStrategy,
@@ -21,7 +22,7 @@ import {
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
-import { keptDurationForClip } from './kept-ranges.js';
+import { keptDurationForClip, matchesCleanedRangeBounds } from './kept-ranges.js';
 import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
@@ -757,7 +758,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // GIF writes one file per segment; MP3 always joins, so neither offers a
       // choice. Video formats keep the explicit Output Mode selector.
       multiExportModeContainer.style.display =
-        (!isMerge && !isGif && currentSegments.length > 1) ? 'block' : 'none';
+        (!isMerge && !isMp3 && !isGif && currentSegments.length > 1) ? 'block' : 'none';
     }
   }
 
@@ -2840,8 +2841,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tIn > 0.05 || tOut < fullDur - 0.05) {
           meta.textContent += ` • ✂ ${formatTrimDur(tIn)}-${formatTrimDur(tOut)}`;
         }
-        if (Array.isArray(clip.segments) && clip.segments.length > 1) {
-          meta.textContent += ` • ${clip.segments.length} cleaned parts`;
+        if (clip.deadAirRemoved) {
+          meta.textContent += Array.isArray(clip.segments) && clip.segments.length > 1
+            ? ` • ${clip.segments.length} cleaned parts`
+            : ' • cleaned';
         }
         // Full info on hover (the line itself may be ellipsized)
         meta.title = meta.textContent;
@@ -3162,14 +3165,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // A manual trim after cleaning invalidates the kept-ranges list. Clearing
     // it here means the export falls back to the visible single range instead
     // of silently merging audio the user cannot see selected.
-    if (Array.isArray(clip.segments) && clip.segments.length > 1) {
-      const first = clip.segments[0];
-      const last = clip.segments[clip.segments.length - 1];
-      if (Math.abs(tin - first.startSec) > 0.05 || Math.abs(tout - last.endSec) > 0.05) {
-        delete clip.segments;
-        delete clip.deadAirRemoved;
-        delete clip.deadAirPaddingSec;
-      }
+    if (!matchesCleanedRangeBounds(clip, tin, tout)) {
+      delete clip.segments;
+      delete clip.deadAirRemoved;
+      delete clip.deadAirPaddingSec;
     }
     const dur = keptDurationForClip(clip, tin, tout);
 
@@ -4080,13 +4079,7 @@ document.addEventListener('DOMContentLoaded', () => {
       progressUI.setPercent(0, 'Merging...');
       progressUI.disableCancel();
 
-      const trims = mergeClips.map(c => ({
-        trimIn: typeof c.trimIn === 'number' ? c.trimIn : 0,
-        trimOut: typeof c.trimOut === 'number' ? c.trimOut : (c.mediaInfo && c.mediaInfo.duration) || 0,
-        ...(Array.isArray(c.segments) && c.segments.length > 1
-          ? { segments: c.segments.map(segment => ({ ...segment })) }
-          : {})
-      }));
+      const trims = buildMergeTrims(mergeClips);
 
       // Export settings from the shared panel. The selected preset always
       // applies (the dropdown is visible); "Auto (Best Quality)" (mode

@@ -1,4 +1,4 @@
-import { keptRangesForClip, keptDurationForClip } from '../../renderer/kept-ranges.js';
+import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds } from '../../renderer/kept-ranges.js';
 
 describe('keptRangesForClip', () => {
   test('returns the single trim window when the clip was not cleaned', () => {
@@ -40,5 +40,20 @@ describe('keptRangesForClip', () => {
     const clip = { trimIn: 8, trimOut: 2, mediaInfo: { duration: 10 } };
     expect(keptRangesForClip(clip)).toEqual([{ startSec: 8, endSec: 8 }]);
     expect(keptDurationForClip(clip)).toBe(0);
+  });
+
+  test('a 40 ms handle move no longer matches the cleaned bounds', () => {
+    const clip = {
+      segments: [{ startSec: 2, endSec: 4 }, { startSec: 6, endSec: 8 }]
+    };
+    expect(matchesCleanedRangeBounds(clip, 2, 8)).toBe(true);
+    expect(matchesCleanedRangeBounds(clip, 2.04, 8)).toBe(false);
+    expect(matchesCleanedRangeBounds(clip, 2, 7.96)).toBe(false);
+  });
+
+  test('one kept span is still invalidated by a handle move', () => {
+    const clip = { segments: [{ startSec: 2, endSec: 8 }] };
+    expect(matchesCleanedRangeBounds(clip, 2, 8)).toBe(true);
+    expect(matchesCleanedRangeBounds(clip, 2.04, 8)).toBe(false);
   });
 });

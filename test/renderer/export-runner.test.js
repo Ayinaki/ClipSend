@@ -5,6 +5,7 @@ const {
   buildSegmentSettings,
   segmentOutputPath,
   buildMergeDestination,
+  buildMergeTrims,
   buildMergeOptions,
   describeMergeStrategy,
   trimPlanWindow,
@@ -345,6 +346,31 @@ describe('trimPlanWindow', () => {
       segments: [{ in: 4, out: 9 }], selectedMode: 'merged', outputFormat: 'mp4',
       trimIn: 4, trimOut: 9, totalDuration: 5
     })).toEqual({ trimIn: 4, trimOut: 9 });
+  });
+});
+
+describe('buildMergeTrims', () => {
+  test('forwards a one-span cleanup so the merger can fade it', () => {
+    const [trim] = buildMergeTrims([{
+      trimIn: 2,
+      trimOut: 8,
+      segments: [{ startSec: 2, endSec: 8 }],
+      deadAirRemoved: true
+    }]);
+    expect(trim).toEqual({
+      trimIn: 2,
+      trimOut: 8,
+      segments: [{ startSec: 2, endSec: 8 }]
+    });
+  });
+
+  test('keeps multi-range cleanup and ignores a plain trim', () => {
+    const trims = buildMergeTrims([
+      { trimIn: 1, trimOut: 9, segments: [{ startSec: 1, endSec: 4 }, { startSec: 6, endSec: 9 }] },
+      { trimIn: 2, trimOut: 5, mediaInfo: { duration: 5 } }
+    ]);
+    expect(trims[0].segments).toHaveLength(2);
+    expect(trims[1]).toEqual({ trimIn: 2, trimOut: 5 });
   });
 });
 

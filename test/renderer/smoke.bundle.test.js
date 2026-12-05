@@ -514,6 +514,9 @@ describe('built renderer bundle (smoke)', () => {
     document.getElementById('dead-air-apply-btn').click();
     await flushAsync();
 
+    // MP3 always joins its spans, so it must not offer a separate-files mode.
+    expect(document.getElementById('multi-export-mode-container').style.display).toBe('none');
+
     window.clipSend.getTempPath = jest.fn(async () => 'C:\\Temp');
     window.clipSend.resolveMergeDestination = jest.fn(async () => 'C:\\out.mp3');
     window.clipSend.calculatePlan = jest.fn(async ({ trimIn, trimOut }) => ({

@@ -1107,9 +1107,24 @@ describe('calculatePlan — playback speed', () => {
     const chain = afArg(plan.pass2Args);
     expect(chain).toContain('atempo=2.000');
     expect(chain).toContain("volume=volume='");
-    expect(chain).toContain('t/0.02');
-    expect(chain).toContain('(30-t)/0.02');
+    // 0.02s of source room tone at 2x is 0.01s on the output clock.
+    expect(chain).toContain('t/0.01');
+    expect(chain).toContain('(30-t)/0.01');
     expect(chain).toContain(':eval=frame');
+  });
+
+  test('edge fades stay inside padding after a speed change', () => {
+    const plan = calculatePlan(media1080p, 0, 60, sizeLimitSettings(10, {
+      playbackSpeed: 3,
+      audioEdgeFadeSec: 0.06,
+      hwAccel: 'cpu',
+      encoders: CAPS_WITH_ATEMPO
+    }));
+    const chain = afArg(plan.pass2Args);
+    expect(chain).toContain('atempo=2,atempo=1.500');
+    // 0.06s of source room tone at 3x is 0.02s after atempo.
+    expect(chain).toContain('t/0.02');
+    expect(chain).not.toContain('t/0.06');
   });
 
   test('MP3 edge fades also use the volume expression', () => {

@@ -65,6 +65,14 @@ describe('normalizeTrimPlan', () => {
     ]);
   });
 
+  test('keeps a single cleaned span so its fade survives normalization', () => {
+    const plan = normalizeTrimPlan(['a.mp4'], [{
+      segments: [{ startSec: 2, endSec: 8 }]
+    }], [10]);
+    expect(plan[0]).toMatchObject({ trimIn: 2, trimOut: 8, trimDuration: 6, isTrimmed: true });
+    expect(plan[0].segments).toEqual([{ startSec: 2, endSec: 8 }]);
+  });
+
   test('clamps kept ranges to the clip and ignores unusable ones', () => {
     const plan = normalizeTrimPlan(['a.mp4'], [{
       segments: [
@@ -267,6 +275,36 @@ describe('Merger.runMerge with trims', () => {
 
     completeProcess(processes[0]);
     await flush();
+    await runPromise;
+  });
+
+  test('a one-span cleanup still applies its edge fade', async () => {
+    const runPromise = merger.runMerge(
+      ['C:\\a.mp4', 'C:\\b.mp4'],
+      'C:\\out.mp4',
+      onProgress,
+      {
+        audioEdgeFadeSec: 0.06,
+        trims: [
+          { segments: [{ startSec: 2, endSec: 8 }] },
+          { trimIn: 0, trimOut: 10 }
+        ]
+      }
+    );
+
+    await flush();
+    expect(processes.length).toBe(1);
+    const trimArgs = mockSpawn.mock.calls[0][1];
+    expect(trimArgs[trimArgs.indexOf('-ss') + 1]).toBe('2.000');
+    expect(trimArgs[trimArgs.indexOf('-t') + 1]).toBe('6.000');
+    const fadeArg = trimArgs[trimArgs.indexOf('-af') + 1];
+    expect(fadeArg).toContain("volume=volume='");
+    expect(fadeArg).toContain('t/0.06');
+    completeProcess(processes[0]);
+
+    await flush();
+    expect(processes.length).toBe(2);
+    completeProcess(processes[1]);
     await runPromise;
   });
 

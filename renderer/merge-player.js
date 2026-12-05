@@ -7,7 +7,7 @@
  */
 
 import { toFileUrl } from './utils/file-url.js';
-import { keptRangesForClip, keptDurationForClip } from './kept-ranges.js';
+import { keptRangesForClip, keptDurationForClip, matchesCleanedRangeBounds } from './kept-ranges.js';
 
 // --- Scrubber layout constants ---
 const SCRUBBER_HEIGHT = 12;
@@ -151,16 +151,15 @@ export class MergePlayer {
     const tIn = Math.max(0, Math.min(typeof trimIn === 'number' ? trimIn : 0, full));
     const minDur = Math.min(MIN_TRIM_SECONDS, Math.max(0, full - tIn));
     const tOut = Math.min(full, Math.max(typeof trimOut === 'number' ? trimOut : full, tIn + minDur));
-        const boundsChanged = Math.abs((clip.trimIn || 0) - tIn) > 0.001 ||
-      Math.abs((clip.trimOut === undefined ? full : clip.trimOut) - tOut) > 0.001;
     const resetToFull = tIn === 0 && Math.abs(tOut - full) <= 0.001;
     clip.trimIn = tIn;
     clip.trimOut = tOut;
     // A kept-ranges list belongs to the trim it was scanned from. A no-op Set
     // In/Out should leave a cleaned clip alone; any real bounds change (or
     // Reset, which returns to the full clip) invalidates the ranges, padding
-    // and the cleaned badge so the export matches the visible trim.
-    if (boundsChanged || resetToFull) {
+    // and the cleaned badge so the export matches the visible trim. One helper
+    // owns that rule so the drag path and this path cannot drift.
+    if (resetToFull || !matchesCleanedRangeBounds(clip, tIn, tOut)) {
       delete clip.segments;
       delete clip.deadAirRemoved;
       delete clip.deadAirPaddingSec;
@@ -219,20 +218,25 @@ export class MergePlayer {
     return ranges[ranges.length - 1].endSec;
   }
 
-  /** Find the kept range under a source timestamp and the local offset there. */
+  /**
+   * Find the kept range under a source timestamp and the local offset there.
+   * rangeIndex travels with the range because _getKeptRanges returns a fresh
+   * array each call: callers must not use indexOf on the returned object.
+   */
   _localStateForSource(index, sourceTime) {
     let offset = 0;
     const ranges = this._getKeptRanges(index);
-    for (const range of ranges) {
+    for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
+      const range = ranges[rangeIndex];
       if (sourceTime < range.startSec - 0.02) {
-        return { local: offset, range, gap: true };
+        return { local: offset, range, rangeIndex, gap: true };
       }
       if (sourceTime <= range.endSec + 0.02) {
-        return { local: offset + Math.max(0, sourceTime - range.startSec), range, gap: false };
+        return { local: offset + Math.max(0, sourceTime - range.startSec), range, rangeIndex, gap: false };
       }
       offset += range.endSec - range.startSec;
     }
-    return { local: offset, range: ranges[ranges.length - 1], gap: true };
+    return { local: offset, range: ranges[ranges.length - 1], rangeIndex: ranges.length - 1, gap: true };
   }
 
   /** Duration a clip contributes to the merged sequence (trimmed length). */
@@ -502,8 +506,7 @@ export class MergePlayer {
     // clip, or advance clips once the last range is done. A fully untouched
     // final clip still falls through to the native 'ended' event.
     if (this.isPlaying && currentTime >= state.range.endSec - 0.02) {
-      const rangeIndex = ranges.indexOf(state.range);
-      const nextRange = ranges[rangeIndex + 1];
+      const nextRange = ranges[state.rangeIndex + 1];
       if (nextRange) {
         this.video.currentTime = nextRange.startSec;
         this._updateTimecodeDisplay(this.getGlobalTime());

@@ -158,12 +158,14 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   const speed = normalizeSpeed(settings.playbackSpeed);
   const clipDuration = sourceDuration / speed;
   // A tiny gain ramp at each exported segment edge removes the hard click
-  // when a dead-air cut lands on a waveform zero crossing. It is opt-in per
-  // segment (the renderer sets it for multi-trim exports) and never longer
-  // than a quarter of the segment.
+  // when a dead-air cut lands on a waveform zero crossing. The renderer sends
+  // the source-side padding, but the filter runs after atempo, so scale the
+  // fade to output seconds before capping it to a quarter of the segment.
+  // Without that division a 3x clip fades .06s into .027s of room tone and
+  // softens speech.
   const edgeFadeSec = Math.min(
     Math.min(0.1, clipDuration / 4),
-    Math.max(0, Number(settings.audioEdgeFadeSec) || 0)
+    Math.max(0, Number(settings.audioEdgeFadeSec) || 0) / speed
   );
   // Export-audio request from the transport controls. Muted (or zero volume)
   // means no audio stream is written at all, so a size-capped plan must not

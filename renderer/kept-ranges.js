@@ -44,3 +44,18 @@ export function keptDurationForClip(clip, trimIn, trimOut, fullDuration) {
   return keptRangesForClip(clip, trimIn, trimOut, fullDuration)
     .reduce((sum, range) => sum + (range.endSec - range.startSec), 0);
 }
+
+/**
+ * Whether the current trim still matches the bounds the cleanup was applied
+ * to. A handle drag can move a bound by only a few milliseconds, so the
+ * comparison stays tight; anything real must invalidate the kept ranges or
+ * the export would ignore the visible trim.
+ */
+export function matchesCleanedRangeBounds(clip, trimIn, trimOut, toleranceSec = 0.001) {
+  if (!clip || !Array.isArray(clip.segments) || clip.segments.length === 0) return true;
+  const first = clip.segments[0];
+  const last = clip.segments[clip.segments.length - 1];
+  const tolerance = Math.max(0, Number(toleranceSec) || 0);
+  return Math.abs(Number(trimIn) - Number(first.startSec)) <= tolerance &&
+    Math.abs(Number(trimOut) - Number(last.endSec)) <= tolerance;
+}

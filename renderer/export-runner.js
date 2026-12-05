@@ -167,6 +167,23 @@ export function buildMergeDestination({ mediaInfo, plan } = {}) {
   };
 }
 
+/**
+ * Per-clip trims for the merge. Cleanup can leave one kept span when the
+ * detector only removes a leading or trailing run, so length one must travel
+ * too; otherwise the merger treats it as a hand trim and drops its fade.
+ */
+export function buildMergeTrims(clips = []) {
+  return clips.map(clip => ({
+    trimIn: typeof clip.trimIn === 'number' ? clip.trimIn : 0,
+    trimOut: typeof clip.trimOut === 'number'
+      ? clip.trimOut
+      : (clip.mediaInfo && clip.mediaInfo.duration) || 0,
+    ...(Array.isArray(clip.segments) && clip.segments.length > 0
+      ? { segments: clip.segments.map(segment => ({ ...segment })) }
+      : {})
+  }));
+}
+
 /** Options for the merge: segments are already final, so never reconvert. */
 export function buildMergeOptions({ outputFormat, codec, targetSizeMB, totalDurationSec, hasAudio } = {}) {
   return {
