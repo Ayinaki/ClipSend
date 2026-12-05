@@ -2022,6 +2022,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       files.forEach(entry => {
         const row = recentMenuRow(entry.name || entry.path, entry.path);
+        // The file already loaded is this menu's current value, so it gets the
+        // same teal selection state as the value in every other dropdown.
+        if (currentMediaInfo && entry.path === currentMediaInfo.filePath) row.classList.add('selected');
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'transport-btn recent-file-remove';

@@ -807,12 +807,16 @@ select option:disabled {
   background-color: transparent;
 }
 /* Recent files: each row is a dropdown option plus a remove button that only
-   appears on hover, so the list reads as a clean file picker at rest. */
+   appears on hover, so the list reads as a clean file picker at rest. The
+   vertical padding is trimmed so the 24px remove button does not make these
+   rows taller than the plain options in every other menu. */
 .recent-file-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 .recent-file-option .recent-file-remove {
   opacity: 0;
