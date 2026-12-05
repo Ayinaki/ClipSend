@@ -264,8 +264,8 @@ main/      (CommonJS, Node.js + Electron APIs)
   - `silence-service.js` — pure leading/trailing-silence detection over the waveform
     envelope for "Tighten", plus all-gap detection for "Remove Dead Air" (no extra FFmpeg
     pass). The latter scans only the current In/Out range and returns audible spans that the
-    renderer applies as multi-trim segments; it refuses past 40 segments because each one is
-    a separate encode.
+    renderer applies as multi-trim segments. Each kept span is one encode run in sequence
+    through the single encoder, so there is no cap on how many one pass may produce.
   - `filename-template.js` — pure `{name}/{date}/{codec}/{res}/{size}` filename rendering
     and Windows-safe sanitizing.
   - `diagnostics.js` — builds the plain-text support report (no Electron at module load).

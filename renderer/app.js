@@ -3389,10 +3389,6 @@ document.addEventListener('DOMContentLoaded', () => {
         toast('No usable audible sections found.');
         return;
       }
-      if (result.tooManySegments) {
-        toast(`This clip would become ${result.segments.length} sections. The limit is ${result.maxSegments}, so trim a smaller range and try again.`, 'error');
-        return;
-      }
       showDeadAirReview({ source, result, mode: 'merge' });
     } catch (err) {
       showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
@@ -4001,10 +3997,6 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (!Array.isArray(result.segments) || result.segments.length === 0) {
         toast('No usable audible sections found.');
-        return;
-      }
-      if (result.tooManySegments) {
-        toast(`This clip has ${result.segments.length} audible sections. Remove Dead Air is limited to ${result.maxSegments} at a time, so trim a smaller range and run it again.`, 'error');
         return;
       }
 

@@ -13,7 +13,6 @@ const {
   DEAD_AIR_PRESETS,
   estimateAdaptiveThreshold,
   resolveDeadAirOptions,
-  MAX_DEAD_AIR_SEGMENTS,
   DEAD_AIR_POINTS_PER_SEC,
   detectSilenceBounds,
   detectDeadAirSegments,
@@ -324,16 +323,18 @@ describe('dead air detection', () => {
     expect(result.allSilent).toBe(allSilent);
   });
 
-  test('flags a clip with too many audible sections instead of queueing dozens of encodes', () => {
+  test('returns every audible section when a long source has many gaps', () => {
+    // Each kept span is one encode, run one after another through the single
+    // encoder, so the number of edits is not a processing limit. A recording
+    // full of pauses has to clean up in one action.
     const peaks = [];
-    for (let i = 0; i <= MAX_DEAD_AIR_SEGMENTS; i++) {
-      peaks.push(1); // one second of sound
-      if (i < MAX_DEAD_AIR_SEGMENTS) peaks.push(0); // one second of silence
+    for (let i = 0; i < 120; i++) {
+      peaks.push(1, 0, 0); // one second of sound, two of silence
     }
 
     const result = detectDeadAirSegments(peaks, peaks.length);
-    expect(result.segments).toHaveLength(MAX_DEAD_AIR_SEGMENTS + 1);
-    expect(result.tooManySegments).toBe(true);
+    expect(result.segments).toHaveLength(120);
+    expect(result.tooManySegments).toBeUndefined();
   });
 
   test('detectDeadAir returns null when the waveform cannot be produced', async () => {
