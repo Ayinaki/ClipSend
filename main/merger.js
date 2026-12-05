@@ -8,6 +8,7 @@ const {
   _internals: {
     planSizeLimitBudget,
     atempoFilter,
+    audioFadeFilter,
     normalizeSpeed,
     ABSOLUTE_MIN_VIDEO_BITRATE_KBPS,
     minimumTargetSizeMB,
@@ -111,11 +112,33 @@ function normalizeTrimPlan(filePaths, trims, clipDurations) {
     const t = trims && trims[i];
     const rawIn = t && typeof t.trimIn === 'number' ? t.trimIn : 0;
     const rawOut = t && typeof t.trimOut === 'number' ? t.trimOut : duration;
-    const trimIn = Math.max(0, Math.min(rawIn, duration));
-    const trimOut = Math.max(trimIn, Math.min(rawOut, duration));
-    const trimDuration = trimOut - trimIn;
-    const isTrimmed = trimIn > 0.05 || trimOut < duration - 0.05;
-    return { filePath: fp, duration, trimIn, trimOut, trimDuration, isTrimmed };
+    let trimIn = Math.max(0, Math.min(rawIn, duration));
+    let trimOut = Math.max(trimIn, Math.min(rawOut, duration));
+    let trimDuration = trimOut - trimIn;
+    let isTrimmed = trimIn > 0.05 || trimOut < duration - 0.05;
+
+    // A clip cleaned by Remove Dead Air carries several kept ranges. Normalize
+    // them once here so the merge loop, validation and progress all agree on
+    // what will be encoded. Invalid ranges fall back to the ordinary trim.
+    const segments = Array.isArray(t && t.segments)
+      ? t.segments
+        .map(segment => ({
+          startSec: Math.max(0, Math.min(duration, Number(segment && (segment.startSec != null ? segment.startSec : segment.in)))),
+          endSec: Math.max(0, Math.min(duration, Number(segment && (segment.endSec != null ? segment.endSec : segment.out))))
+        }))
+        .filter(segment => Number.isFinite(segment.startSec) && Number.isFinite(segment.endSec) && segment.endSec - segment.startSec >= 0.2)
+        .sort((a, b) => a.startSec - b.startSec)
+      : [];
+    if (segments.length > 0) {
+      trimIn = segments[0].startSec;
+      trimOut = segments[segments.length - 1].endSec;
+      trimDuration = segments.reduce((total, segment) => total + (segment.endSec - segment.startSec), 0);
+      isTrimmed = true;
+    }
+
+    const plan = { filePath: fp, duration, trimIn, trimOut, trimDuration, isTrimmed };
+    if (segments.length > 0) plan.segments = segments;
+    return plan;
   });
 }
 
@@ -234,6 +257,7 @@ class Merger {
       return Math.min(1, Math.max(0, n));
     })();
     const audioFiltered = audioMuted || audioGain < 1;
+    const audioEdgeFadeSec = Math.min(0.1, Math.max(0, Number(options.audioEdgeFadeSec) || 0));
 
     const compat = await this.checkCompatibility(filePaths);
     const trimPlan = normalizeTrimPlan(filePaths, trims, compat.clips.map(c => c.duration));
@@ -247,29 +271,67 @@ class Merger {
       }
     }
 
-    const trimmedTasks = trimPlan.filter(c => c.isTrimmed);
-    const trimTotal = trimmedTasks.reduce((s, c) => s + c.trimDuration, 0);
+    // One trim run per kept range. A clip cleaned by Remove Dead Air has
+    // several ranges and therefore several temp files; an ordinary trim has
+    // one. Keeping this list flat lets the concat step stay unchanged.
+    const trimRuns = [];
+    const trimmedPlanIndices = new Set();
+    trimPlan.forEach((task, planIndex) => {
+      if (Array.isArray(task.segments) && task.segments.length > 0) {
+        trimmedPlanIndices.add(planIndex);
+        task.segments.forEach((segment, segmentIndex) => {
+          trimRuns.push({
+            task,
+            planIndex,
+            segmentIndex,
+            segmentCount: task.segments.length,
+            trimIn: segment.startSec,
+            trimDuration: segment.endSec - segment.startSec,
+            edgeFadeSec: audioEdgeFadeSec,
+            hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
+          });
+        });
+      } else if (task.isTrimmed) {
+        trimmedPlanIndices.add(planIndex);
+        trimRuns.push({
+          task,
+          planIndex,
+          segmentIndex: 0,
+          segmentCount: 1,
+          trimIn: task.trimIn,
+          trimDuration: task.trimDuration,
+          // A hand-trimmed clip can end on speech; only the cleaned ranges
+          // have padding to fade inside, so leave ordinary trims untouched.
+          edgeFadeSec: 0,
+          hasAudio: !!(compat.clips[planIndex] && compat.clips[planIndex].audioCodec)
+        });
+      }
+    });
+
+    const trimTotal = trimRuns.reduce((s, run) => s + run.trimDuration, 0);
     const outputTotal = trimPlan.reduce((s, c) => s + c.trimDuration, 0);
     const totalWork = trimTotal + outputTotal;
     const trimWeight = totalWork > 0 ? trimTotal / totalWork : 0;
 
     const tempFiles = [];
+    const effectiveByClip = trimPlan.map((task, index) => [task.filePath]);
     let effectivePaths = filePaths.slice();
     let strategy;
 
     try {
-      // Phase 1: trim pass — re-encode each trimmed clip to a uniform temp file
-      if (trimmedTasks.length > 0) {
+      // Phase 1: trim pass — re-encode each kept range to a uniform temp file
+      if (trimRuns.length > 0) {
         let accumulated = 0;
-        for (let i = 0; i < trimmedTasks.length; i++) {
+        for (let i = 0; i < trimRuns.length; i++) {
           if (this.cancelled) {
             throw new Error('Merge cancelled by user.');
           }
-          const task = trimmedTasks[i];
-          const planIndex = trimPlan.indexOf(task);
-          const label = `Trimming clip ${planIndex + 1}/${trimPlan.length}...`;
+          const run = trimRuns[i];
+          const clipLabel = run.segmentCount > 1
+            ? `Trimming clip ${run.planIndex + 1}/${trimPlan.length} (part ${run.segmentIndex + 1}/${run.segmentCount})...`
+            : `Trimming clip ${run.planIndex + 1}/${trimPlan.length}...`;
 
-          if (onProgress) onProgress((accumulated / totalWork) * 100, label);
+          if (onProgress) onProgress((accumulated / totalWork) * 100, clipLabel);
 
           // Register the temp path BEFORE encoding so a failure/cancel still cleans it up
           const tempPath = path.join(
@@ -277,15 +339,24 @@ class Merger {
             `clipsend-merge-trim-${Date.now()}-${Math.floor(Math.random() * 100000)}.mp4`
           );
           tempFiles.push(tempPath);
-          await this._trimClipToTempFile(task, tempPath, encoder, (pct) => {
+          await this._trimClipToTempFile({
+            filePath: run.task.filePath,
+            trimIn: run.trimIn,
+            trimDuration: run.trimDuration
+          }, tempPath, encoder, (pct) => {
             if (onProgress) {
-              const done = accumulated + (pct / 100) * task.trimDuration;
-              onProgress((done / totalWork) * 100, label);
+              const done = accumulated + (pct / 100) * run.trimDuration;
+              onProgress((done / totalWork) * 100, clipLabel);
             }
-          });
-          effectivePaths[planIndex] = tempPath;
-          accumulated += task.trimDuration;
+          }, run.hasAudio ? run.edgeFadeSec : 0);
+          if (effectiveByClip[run.planIndex].length === 1 &&
+              effectiveByClip[run.planIndex][0] === run.task.filePath) {
+            effectiveByClip[run.planIndex] = [];
+          }
+          effectiveByClip[run.planIndex].push(tempPath);
+          accumulated += run.trimDuration;
         }
+        effectivePaths = effectiveByClip.flat();
       }
 
       // Phase 2: concat the effective file list (temps + untouched originals)
@@ -331,7 +402,7 @@ class Merger {
         finalSizeMB: parseFloat(sizeMB.toFixed(2)),
         strategy,
         reason: effCompat.reason || null,
-        trimmedClips: trimmedTasks.length
+        trimmedClips: trimmedPlanIndices.size
       };
 
     } catch (err) {
@@ -356,6 +427,56 @@ class Merger {
           /* ignore missing file */
         }
       }
+    }
+  }
+
+  /**
+   * Join already-encoded audio files without re-encoding. The trim export
+   * writes one MP3 per audible span; this turns those spans back into one
+   * file, preserving the per-segment fades and avoiding another lossy pass.
+   */
+  async concatAudio(filePaths, outputPath, onProgress, totalDurationSec = 0) {
+    this.cancelled = false;
+    if (!Array.isArray(filePaths) || filePaths.length === 0) {
+      throw new Error('No audio segments to join.');
+    }
+    const listPath = path.join(os.tmpdir(), `merge-audio-list-${Date.now()}.txt`);
+    try {
+      const lines = filePaths.map(fp => {
+        // The concat demuxer resolves relative entries from the list's own
+        // directory (the temp folder), not the caller's cwd. Absolute paths
+        // keep a save-dialog result and a temp segment in the same list.
+        const escaped = path.resolve(fp).replace(/\\/g, '/').replace(/'/g, "'\\''");
+        return `file '${escaped}'`;
+      });
+      await fs.promises.writeFile(listPath, lines.join('\n'), 'utf8');
+      const args = [
+        '-y',
+        '-f', 'concat',
+        '-safe', '0',
+        '-i', listPath,
+        '-c:a', 'copy',
+        ...STRIP_METADATA_ARGS,
+        outputPath
+      ];
+      if (onProgress) onProgress(0, 'Joining audio...');
+      await this._runProcess(args, totalDurationSec, (pct) => {
+        if (onProgress) onProgress(pct, 'Joining audio...');
+      });
+      const stats = await fs.promises.stat(outputPath);
+      return {
+        success: true,
+        filePath: outputPath,
+        finalSizeMB: parseFloat((stats.size / (1024 * 1024)).toFixed(2)),
+        strategy: 'Audio concat',
+        trimmedClips: 0
+      };
+    } catch (err) {
+      try { await fs.promises.unlink(outputPath); } catch (e) { /* no partial */ }
+      if (this.cancelled) return { success: false, cancelled: true };
+      throw err;
+    } finally {
+      try { await fs.promises.unlink(listPath); } catch (e) { /* ignore */ }
     }
   }
 
@@ -462,7 +583,7 @@ class Merger {
    * @param {string} tempPath  — pre-registered temp output path
    * @returns {Promise<string>} temp file path
    */
-  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress) {
+  async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeSec = 0) {
     // Temp trim files are always MP4/H.264 (they must stay stream-compatible
     // with the untouched source clips for the lossless concat step); the final
     // container/codec is applied later by postConvertMerged when needed.
@@ -484,6 +605,11 @@ class Merger {
       ...videoCodecArgs,
       '-c:a', 'aac',
       '-b:a', '192k',
+      // A cleaned clip's temp parts are joined back-to-back, so each edge gets
+      // the same short ramp the trim export uses. A no-op filter is skipped.
+      ...(audioEdgeFadeSec > 0
+        ? ['-af', audioFadeFilter(task.trimDuration, audioEdgeFadeSec)]
+        : []),
       '-pix_fmt', 'yuv420p',
       // Keep source GPS/device metadata and chapter names out of the
       // intermediate too; the final concat also strips them, but a temp file
@@ -508,7 +634,10 @@ class Merger {
 
     try {
       const lines = filePaths.map(fp => {
-        const escaped = fp.replace(/\\/g, '/').replace(/'/g, "'\\''");
+        // The concat demuxer resolves relative entries from the list's own
+        // directory (the temp folder), not the caller's cwd. Absolute paths
+        // keep a save-dialog result and a temp segment in the same list.
+        const escaped = path.resolve(fp).replace(/\\/g, '/').replace(/'/g, "'\\''");
         return `file '${escaped}'`;
       });
       await fs.promises.writeFile(listPath, lines.join('\n'), 'utf8');

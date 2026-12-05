@@ -157,6 +157,14 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   // size estimates, and encoder progress all work on the OUTPUT duration.
   const speed = normalizeSpeed(settings.playbackSpeed);
   const clipDuration = sourceDuration / speed;
+  // A tiny gain ramp at each exported segment edge removes the hard click
+  // when a dead-air cut lands on a waveform zero crossing. It is opt-in per
+  // segment (the renderer sets it for multi-trim exports) and never longer
+  // than a quarter of the segment.
+  const edgeFadeSec = Math.min(
+    Math.min(0.1, clipDuration / 4),
+    Math.max(0, Number(settings.audioEdgeFadeSec) || 0)
+  );
   // Export-audio request from the transport controls. Muted (or zero volume)
   // means no audio stream is written at all, so a size-capped plan must not
   // reserve audio bitrate for a track it will never encode.
@@ -432,18 +440,22 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     }
   }
 
-  // Volume below unity needs FFmpeg's volume filter. Probe it like atempo and
-  // overlay (encoder:detect -> settings.encoders.volume) so a build that lacks
-  // it fails with a clear message instead of a cryptic "No such filter".
-  // Muting needs no filter at all (it drops the stream), so it is never gated.
-  if (!audioMuted && audioGain < 1 && settings.outputFormat !== 'mp3') {
+  // Volume below unity and the multi-segment edge fades both need FFmpeg's
+  // volume filter. Probe it like atempo and overlay (encoder:detect ->
+  // settings.encoders.volume) so a build that lacks it fails with a clear
+  // message instead of a cryptic "No such filter". Muting needs no filter at
+  // all (it drops the stream), so it is never gated. MP3 ignores the transport
+  // gain but still needs the filter when a fade was requested.
+  const needsVolumeFilter = hasAudio &&
+    (edgeFadeSec > 0 || (!audioMuted && audioGain < 1 && settings.outputFormat !== 'mp3'));
+  if (needsVolumeFilter) {
     const capsKnown = !!(settings.encoders &&
       typeof settings.encoders === 'object' &&
       Object.keys(settings.encoders).length !== 0);
     if (capsKnown && !settings.encoders.volume) {
       throw new Error(
-        'Adjusting the export volume needs the volume filter, which this FFmpeg build does not ship. ' +
-        'Update ClipSend to a build with the latest bundled FFmpeg, or set the volume back to 100%.'
+        'The export needs the volume filter for gain or segment fades, which this FFmpeg build does not ship. ' +
+        'Update ClipSend to a build with the latest bundled FFmpeg, or disable multi-trim fades.'
       );
     }
   }
@@ -492,8 +504,11 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     ];
 
     // Tempo change is audio-only, so the atempo chain applies here too.
-    if (speed !== 1) {
-      singlePassArgs.push('-af', atempoFilter(speed));
+    const mp3AudioFilters = [];
+    if (speed !== 1) mp3AudioFilters.push(atempoFilter(speed));
+    if (edgeFadeSec > 0) mp3AudioFilters.push(audioFadeFilter(clipDuration, edgeFadeSec));
+    if (mp3AudioFilters.length > 0) {
+      singlePassArgs.push('-af', mp3AudioFilters.join(','));
     }
 
     const estimatedSizeMB = (mp3BitrateKbps * 1000 * clipDuration / 8) / (1024 * 1024);
@@ -551,7 +566,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       speed,
       watermark,
       volume: audioGain,
-      muted: audioMuted
+      muted: audioMuted,
+      edgeFadeSec
     });
 
     return {
@@ -601,7 +617,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     speed,
     watermark,
     volume: audioGain,
-    muted: audioMuted
+    muted: audioMuted,
+    edgeFadeSec
   });
 
   const pass2Args = buildPassArgs({
@@ -624,7 +641,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     speed,
     watermark,
     volume: audioGain,
-    muted: audioMuted
+    muted: audioMuted,
+    edgeFadeSec
   });
 
   // ------ Estimated output size ------
@@ -1030,6 +1048,19 @@ function normalizeAudio(audio) {
  * into chained instances whose product equals the target (e.g. 3x = 1.5x × 2x).
  * Modern builds allow 0.5–100 in one filter, but the chain is universally safe.
  */
+function audioFadeExpression(clipDurationSec, fadeSec) {
+  const duration = Math.max(0.001, Number(clipDurationSec) || 0);
+  const fade = Math.min(Math.max(0, Number(fadeSec) || 0), duration / 4);
+  if (!(fade > 0)) return '1';
+  return `if(lt(t,${fade}),t/${fade},if(gt(t,${duration - fade}),(${duration}-t)/${fade},1))`;
+}
+
+/** A volume-filter chain that ramps in and out over the segment edges. */
+function audioFadeFilter(clipDurationSec, fadeSec) {
+  const expression = audioFadeExpression(clipDurationSec, fadeSec);
+  return `volume=volume='${expression}':eval=frame`;
+}
+
 function atempoFilter(speed) {
   const parts = [];
   let remaining = speed;
@@ -1190,7 +1221,8 @@ function buildPassArgs(opts) {
     speed = 1,
     watermark = null,
     volume = 1,
-    muted = false
+    muted = false,
+    edgeFadeSec = 0
   } = opts;
 
   const args = [
@@ -1301,8 +1333,14 @@ function buildPassArgs(opts) {
       if (speed !== 1 && outputFormat !== 'gif') {
         audioFilters.push(atempoFilter(speed));
       }
-      if (volume < 1) {
-        audioFilters.push(`volume=${volume}`);
+      // Volume and edge fades share one volume filter: a second volume pass
+      // would cost another full audio decode for no benefit. The fade
+      // expression is frame-evaluated, so it ramps rather than stepping.
+      if (volume < 1 || edgeFadeSec > 0) {
+        const factors = [];
+        if (volume < 1) factors.push(String(volume));
+        if (edgeFadeSec > 0) factors.push(audioFadeExpression(seekTimes.duration / speed, edgeFadeSec));
+        audioFilters.push(`volume=volume='${factors.join('*')}':eval=frame`);
       }
       if (audioFilters.length > 0) {
         args.push('-af', audioFilters.join(','));
@@ -1455,6 +1493,8 @@ module.exports = {
     normalizeSpeed,
     normalizeAudio,
     atempoFilter,
+    audioFadeExpression,
+    audioFadeFilter,
     applyVideoFilters,
     normalizeWatermark,
     watermarkFilterParts,

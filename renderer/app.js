@@ -21,6 +21,7 @@ import {
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
+import { keptDurationForClip } from './kept-ranges.js';
 import { openModal, closeModal, closeAllModals } from './utils/modals.js';
 import { toast, clearToasts } from './utils/toast.js';
 import { createOnboardingController } from './onboarding.js';
@@ -116,6 +117,9 @@ document.addEventListener('DOMContentLoaded', () => {
           audioTracks: (c.mediaInfo.audioTracks || []).map(t => ({ ...t }))
         };
       }
+      if (Array.isArray(c.segments)) {
+        copy.segments = c.segments.map(segment => ({ ...segment }));
+      }
       return copy;
     });
   }
@@ -128,6 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
       segments: timeline ? timeline.getSegments() : [],
       activeSegmentId: timeline ? timeline.activeSegmentId : null,
       multiTrim: timeline ? timeline.isMultiTrim : false,
+      deadAirPaddingSec: timeline ? timeline.deadAirPaddingSec : null,
       crop: cropManager ? cropManager.getCropSettings() : { enable: false },
       watermark: snapshotWatermark()
     };
@@ -455,6 +460,234 @@ document.addEventListener('DOMContentLoaded', () => {
   // trim/preset/format update cannot re-enable either button mid-scan.
   let audioAnalysisBusy = false;
 
+  const silencePresetSelect = document.getElementById('silence-preset-select');
+  const silencePaddingInput = document.getElementById('silence-padding');
+
+  /**
+   * The detector settings shared by Trim and Merge cleanup. The main process
+   * owns the preset behavior; the renderer sends the chosen name plus the
+   * visible padding value, so both modes and the input agree on the cut.
+   */
+  // Keep the visible padding in step with the preset the way the detector
+  // does. The main process still owns the numbers; this only mirrors the
+  // preset's starting value so picking podcast does not silently keep natural
+  // padding in the input. A later hand edit still wins.
+  const PRESET_PADDING_SEC = { natural: 0.08, podcast: 0.12, aggressive: 0.04, auto: 0.08 };
+  silencePresetSelect?.addEventListener('change', () => {
+    if (!silencePaddingInput) return;
+    const next = PRESET_PADDING_SEC[silencePresetSelect.value];
+    if (Number.isFinite(next)) silencePaddingInput.value = String(next);
+  });
+
+  function silenceAnalysisOptions() {
+    const padding = parseFloat(silencePaddingInput ? silencePaddingInput.value : '');
+    return {
+      preset: silencePresetSelect ? silencePresetSelect.value : 'natural',
+      paddingSec: Number.isFinite(padding) ? Math.min(0.25, Math.max(0, padding)) : 0.08
+    };
+  }
+
+  /**
+   * Fade inside the room tone that the cleanup actually kept. The fade is
+   * capped by that stored padding (not the live control), so changing padding
+   * after Apply cannot quietly reramp a cut that was already reviewed. Zero
+   * padding means no fade: there is no room tone to spend on it, and a forced
+   * ramp would eat the first/last audio frame of speech.
+   */
+  function exportEdgeFadeSec(paddingSec = null) {
+    const padding = Number(paddingSec);
+    if (!Number.isFinite(padding) || padding <= 0) return 0;
+    return Math.min(0.06, padding);
+  }
+
+  /** Shortest padding across cleaned merge clips, so no clip fades into speech. */
+  function mergeEdgeFadeSec() {
+    const paddings = mergeClips
+      .filter(clip => clip.deadAirRemoved)
+      .map(clip => Number(clip.deadAirPaddingSec) || 0);
+    return paddings.length > 0 ? exportEdgeFadeSec(Math.min(...paddings)) : 0;
+  }
+
+  // A scanned result waits here while the review modal is open. Nothing is
+  // applied until Apply, and the captured edit is checked again at that point.
+  let pendingDeadAir = null;
+  const deadAirModal = document.getElementById('dead-air-modal');
+  const deadAirSummary = document.getElementById('dead-air-summary');
+  const deadAirPreview = document.getElementById('dead-air-preview');
+  const deadAirGapList = document.getElementById('dead-air-gap-list');
+  const deadAirApplyBtn = document.getElementById('dead-air-apply-btn');
+  const deadAirHint = document.getElementById('dead-air-hint');
+  const deadAirCancelBtn = document.getElementById('dead-air-cancel-btn');
+  const closeDeadAirModalBtn = document.getElementById('close-dead-air-modal-btn');
+
+  function closeDeadAirReview() {
+    pendingDeadAir = null;
+    if (timeline) timeline.setPreviewGaps([]);
+    if (deadAirPreview) deadAirPreview.innerHTML = '';
+    if (deadAirModal) closeModal(deadAirModal);
+  }
+
+  /** The parts of the scan that will actually be removed, after padding. */
+  function removedRangesBetween(segments, startSec, endSec) {
+    const removed = [];
+    let cursor = startSec;
+    for (const segment of segments) {
+      if (segment.startSec > cursor) removed.push({ startSec: cursor, endSec: segment.startSec });
+      cursor = Math.max(cursor, segment.endSec);
+    }
+    if (cursor < endSec) removed.push({ startSec: cursor, endSec });
+    return removed;
+  }
+
+  /** Draw the whole trimmed clip with its removed spans in red. */
+  function renderDeadAirPreview(sections, startSec, endSec) {
+    if (!deadAirPreview) return;
+    deadAirPreview.innerHTML = '';
+    const span = Math.max(0, endSec - startSec);
+    if (span <= 0) return;
+    for (const gap of removedRangesBetween(sections, startSec, endSec)) {
+      const band = document.createElement('div');
+      band.className = 'dead-air-preview-gap';
+      band.style.left = `${((gap.startSec - startSec) / span) * 100}%`;
+      band.style.width = `${((gap.endSec - gap.startSec) / span) * 100}%`;
+      deadAirPreview.appendChild(band);
+    }
+  }
+
+  function showDeadAirReview(pending) {
+    pendingDeadAir = pending;
+    const { result, mode, source } = pending;
+    const gaps = Array.isArray(result.gaps) ? result.gaps : [];
+    const sections = Array.isArray(result.segments) ? result.segments : [];
+    const gapLabel = gaps.length === 1 ? 'gap' : 'gaps';
+    const removedLabel = result.removedSec >= 1
+      ? formatTrimDur(result.removedSec)
+      : `${result.removedSec.toFixed(1)}s`;
+
+    if (deadAirSummary) {
+      const where = mode === 'merge'
+        ? `clip ${source.clipIndex + 1}`
+        : `the ${formatTrimDur(source.trimIn)}-${formatTrimDur(source.trimOut)} range`;
+      deadAirSummary.textContent =
+        `Found ${gaps.length} ${gapLabel} in ${where}. ` +
+        `Applying keeps ${sections.length} audible ${sections.length === 1 ? 'section' : 'sections'} ` +
+        `and removes ${removedLabel}.`;
+    }
+
+    if (deadAirGapList) {
+      deadAirGapList.innerHTML = '';
+      // Sub-second pauses are common; m:ss would render both ends as 0:00.
+      const gapTime = (seconds) => seconds < 1
+        ? `${Number(seconds).toFixed(2)}s`
+        : formatTrimDur(seconds);
+      gaps.slice(0, 8).forEach((gap) => {
+        const row = document.createElement('div');
+        row.textContent = `${gapTime(gap.startSec)} - ${gapTime(gap.endSec)}`;
+        deadAirGapList.appendChild(row);
+      });
+      if (gaps.length > 8) {
+        const more = document.createElement('div');
+        more.textContent = `+ ${gaps.length - 8} more`;
+        deadAirGapList.appendChild(more);
+      }
+    }
+
+    // Show the padded cut, not the raw silent run: the kept room tone should
+    // not look like it is about to disappear. The modal bar is the only
+    // pre-Apply view in Merge Mode, where the clip strip sits behind it.
+    renderDeadAirPreview(sections, source.trimIn, source.trimOut);
+    if (mode === 'trim' && timeline) {
+      timeline.setPreviewGaps(removedRangesBetween(sections, source.trimIn, source.trimOut));
+    }
+    if (deadAirHint) {
+      deadAirHint.textContent = mode === 'merge'
+        ? 'Applying keeps the listed ranges; the merge preview and export will skip the removed gaps. This records an undo step.'
+        : 'The red bands on the timeline show what will be removed. Applying still records an undo step.';
+    }
+    if (deadAirModal) openModal(deadAirModal);
+  }
+
+  function pendingEditStillValid() {
+    if (!pendingDeadAir) return false;
+    if (exportInProgress()) return false;
+    if (pendingDeadAir.mode === 'trim') return !audioEditChanged(pendingDeadAir.source);
+    const { source } = pendingDeadAir;
+    const clipIn = typeof source.clip.trimIn === 'number' ? source.clip.trimIn : 0;
+    const clipOut = typeof source.clip.trimOut === 'number'
+      ? source.clip.trimOut
+      : (source.clip.mediaInfo && source.clip.mediaInfo.duration) || 0;
+    return currentMergeMode &&
+      mergeClips[source.clipIndex] === source.clip &&
+      clipIn === source.trimIn &&
+      clipOut === source.trimOut &&
+      (formatSelect ? formatSelect.value : 'mp4') === source.format;
+  }
+
+  function applyTrimDeadAir(pending) {
+    const { source, result } = pending;
+    // Capture first, push only after the timeline accepts the ranges. A
+    // rejected apply must not leave an identical snapshot on the undo stack.
+    const undoSnapshot = captureCurrentState();
+    const applied = timeline.setSegmentsFromRanges(result.segments, result.paddingSec);
+    if (!applied) {
+      toast('No usable audible sections found.');
+      return;
+    }
+    pushUndoSnapshot(undoSnapshot);
+    if (multiTrimEnable) multiTrimEnable.checked = true;
+    timeline.resetView();
+
+    const first = result.segments[0];
+    timeline.setPlayhead(first.startSec);
+    if (videoPreview) {
+      videoPreview.pause();
+      videoPreview.seekTo(first.startSec);
+    }
+    if (controlBar) controlBar.updateTimecode(first.startSec);
+    updateTrimDisplay();
+    invalidateExportPlan();
+
+    const rangeLabel = `${formatTrimDur(source.trimIn)}-${formatTrimDur(source.trimOut)}`;
+    const removedLabel = result.removedSec >= 1
+      ? formatTrimDur(result.removedSec)
+      : `${result.removedSec.toFixed(1)}s`;
+    const gapLabel = result.gaps.length === 1 ? 'gap' : 'gaps';
+    toast(`Removed ${removedLabel} of dead air from ${rangeLabel} across ${result.gaps.length} ${gapLabel}.`, 'success');
+  }
+
+  function applyMergeDeadAir(pending) {
+    const { source, result } = pending;
+    recordUndo('Remove dead air');
+    source.clip.segments = result.segments.map(segment => ({ startSec: segment.startSec, endSec: segment.endSec }));
+    source.clip.trimIn = result.segments[0].startSec;
+    source.clip.trimOut = result.segments[result.segments.length - 1].endSec;
+    source.clip.deadAirRemoved = true;
+    source.clip.deadAirPaddingSec = Number(result.paddingSec) || 0;
+    updateMergeUI();
+    const removedLabel = result.removedSec >= 1
+      ? formatTrimDur(result.removedSec)
+      : `${result.removedSec.toFixed(1)}s`;
+    toast(`Removed ${removedLabel} of dead air from clip ${source.clipIndex + 1}.`, 'success');
+  }
+
+  deadAirApplyBtn?.addEventListener('click', () => {
+    if (!pendingDeadAir) return;
+    if (!pendingEditStillValid()) {
+      closeDeadAirReview();
+      toast('The edit changed while the gaps were under review, so nothing was applied.');
+      return;
+    }
+    const pending = pendingDeadAir;
+    closeDeadAirReview();
+    if (pending.mode === 'merge') applyMergeDeadAir(pending);
+    else applyTrimDeadAir(pending);
+  });
+  deadAirCancelBtn?.addEventListener('click', closeDeadAirReview);
+  closeDeadAirModalBtn?.addEventListener('click', closeDeadAirReview);
+  deadAirModal?.addEventListener('click', (e) => {
+    if (e.target === deadAirModal) closeDeadAirReview();
+  });
+
   /**
    * Reconcile the shared Export Settings controls with the current format and
    * mode. This used to be three partial copies (format change, trim display,
@@ -488,18 +721,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (resolutionSelect) resolutionSelect.disabled = isMp3;
 
-    // Remove Dead Air writes one file per segment. MP3 and GIF exports already
-    // force that separate-file path, so the button would turn one click into a
-    // save dialog per audible span. It also only makes sense on a single trim:
-    // after it creates segments, there is no one range left to scan.
+    // Remove Dead Air creates several kept spans. MP4/WebM and MP3 can join
+    // those spans into one file; GIF cannot, so it keeps the separate-file
+    // guard. After a multi-trim exists there is no single range left to scan.
     const currentSegments = timeline && timeline.getSegments ? timeline.getSegments() : [];
     const hasMultiTrimSegments = !!(timeline && timeline.isMultiTrim && currentSegments.length > 1);
     const deadAirBtn = document.getElementById('remove-dead-air-btn');
     if (deadAirBtn) {
-      const deadAirBlocked = isMp3 || isGif || hasMultiTrimSegments;
+      const deadAirBlocked = isGif || hasMultiTrimSegments;
       deadAirBtn.disabled = deadAirBlocked || audioAnalysisBusy;
-      deadAirBtn.title = (isMp3 || isGif)
-        ? 'Remove Dead Air is available for MP4 and WebM, which merge the segments back into one file'
+      deadAirBtn.title = isGif
+        ? 'Remove Dead Air is available for MP4, WebM, and MP3, which merge the segments back into one file'
         : (hasMultiTrimSegments
           ? 'Turn off Multi-Trim to scan a single trim range'
           : 'Cut silent gaps inside the current trim and keep the audible parts');
@@ -522,10 +754,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const multiExportModeContainer = document.getElementById('multi-export-mode-container');
     if (multiExportModeContainer) {
-      // MP3 and GIF write one file per segment; neither has a merged pipeline,
-      // so the option is hidden rather than silently ignored.
+      // GIF writes one file per segment; MP3 always joins, so neither offers a
+      // choice. Video formats keep the explicit Output Mode selector.
       multiExportModeContainer.style.display =
-        (!isMerge && !isMp3 && !isGif && currentSegments.length > 1) ? 'block' : 'none';
+        (!isMerge && !isGif && currentSegments.length > 1) ? 'block' : 'none';
     }
   }
 
@@ -815,6 +1047,9 @@ document.addEventListener('DOMContentLoaded', () => {
       maxQuality: await window.clipSend.getSetting('maxQuality'),
       playbackSpeed: exportState.playbackSpeed,
       watermark: await watermarkForExport(),
+      // Multi-segment exports are usually cut at silence boundaries; a very
+      // short ramp keeps the joins from clicking without changing the sound.
+      audioEdgeFadeSec: timeline && timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0,
       // Export audio: the preview volume slider and mute button now reach the
       // file, so what you hear in the app is what the export sounds like.
       audio: { volume: playbackVolume(), muted: playbackMuted() }
@@ -823,9 +1058,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const exportModeSelect = document.getElementById('export-mode-select');
     const segments = timeline.getSegments();
 
-    // Plan the same window the export will write. GIF and MP3 are always
-    // separate, and separate multi-segment exports write one file per segment,
-    // so planning their full span can fail a limit that each segment fits.
+    // Plan the same window the export will write. GIF stays separate and
+    // writes one file per segment, so planning its full span can fail a limit
+    // that each segment fits. MP4/WebM/MP3 join the spans and plan the whole
+    // selection.
     const { trimIn: calcTrimIn, trimOut: calcTrimOut } = trimPlanWindow({
       segments,
       selectedMode: exportModeSelect ? exportModeSelect.value : 'separate',
@@ -912,7 +1148,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const exportModeSelect = document.getElementById('export-mode-select');
     const segments = timeline.getSegments().sort((a, b) => a.in - b.in);
     const isMulti = timeline.isMultiTrim && segments.length > 1;
-    // Format/mode rules (GIF and MP3 always separate, merged needs multiple
+    // Format/mode rules (GIF stays separate, MP3 joins, merged needs multiple
     // segments) live in export-runner.js so they can be tested on their own.
     const { isMp3, exportMode, isMerged } = resolveExportMode({
       outputFormat: basePlan.outputFormat,
@@ -1013,6 +1249,7 @@ document.addEventListener('DOMContentLoaded', () => {
               maxQuality: await window.clipSend.getSetting('maxQuality'),
               playbackSpeed: exportState.playbackSpeed,
               watermark: await watermarkForExport(),
+              audioEdgeFadeSec: timeline && timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0,
               audio: { volume: playbackVolume(), muted: playbackMuted() }
             }
           });
@@ -1111,6 +1348,11 @@ document.addEventListener('DOMContentLoaded', () => {
         await doCleanup();
         
         if (!mergeResult) {
+          progressUI.hide();
+          return;
+        }
+        if (mergeResult.cancelled) {
+          // Cancelling the final MP3 join is a user action, not a failure.
           progressUI.hide();
           return;
         }
@@ -1392,6 +1634,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   async function loadTrimFileFromResult(result, resumeState = null) {
+    // A review belongs to the file that was scanned. Opening another clip must
+    // not leave its gaps hovering over the new timeline.
+    closeDeadAirReview();
     if (!result) return;
     if (result.success) {
       currentMediaInfo = result.mediaInfo;
@@ -2208,6 +2453,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      // Escape used to hide the review modal without clearing pendingDeadAir,
+      // leaving stale red bands and an Apply that could still fire later.
+      if (pendingDeadAir) closeDeadAirReview();
       closeAllModals();
     }
   });
@@ -2258,6 +2506,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   modeTrimBtn?.addEventListener('click', () => {
+    closeDeadAirReview();
     currentMergeMode = false;
     modeTrimBtn.classList.add('active');
     modeMergeBtn.classList.remove('active');
@@ -2273,6 +2522,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   modeMergeBtn?.addEventListener('click', () => {
+    closeDeadAirReview();
     currentMergeMode = true;
     modeMergeBtn.classList.add('active');
     modeTrimBtn.classList.remove('active');
@@ -2590,6 +2840,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tIn > 0.05 || tOut < fullDur - 0.05) {
           meta.textContent += ` • ✂ ${formatTrimDur(tIn)}-${formatTrimDur(tOut)}`;
         }
+        if (Array.isArray(clip.segments) && clip.segments.length > 1) {
+          meta.textContent += ` • ${clip.segments.length} cleaned parts`;
+        }
         // Full info on hover (the line itself may be ellipsized)
         meta.title = meta.textContent;
         
@@ -2637,7 +2890,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const full = (clip.mediaInfo && clip.mediaInfo.duration) || 0;
         const tin = typeof clip.trimIn === 'number' ? Math.max(0, Math.min(clip.trimIn, full)) : 0;
         const tout = typeof clip.trimOut === 'number' ? Math.max(0, Math.min(clip.trimOut, full)) : full;
-        const dur = mergePlayer.getClipDuration(clip);
+        // Read from the clip itself, not mergePlayer.clips: after undo/redo the
+        // redrawn blocks are clones that the player has not adopted yet.
+        const dur = keptDurationForClip(clip, tin, tout);
         const inPct = full > 0 ? (tin / full) * 100 : 0;
         const outPct = full > 0 ? (tout / full) * 100 : 100;
         const isTrimmed = tin > 0.05 || tout < full - 0.05;
@@ -2680,6 +2935,25 @@ document.addEventListener('DOMContentLoaded', () => {
         keepWin.style.left = `${inPct}%`;
         keepWin.style.width = `${Math.max(0, outPct - inPct)}%`;
         if (!isTrimmed) keepWin.style.display = 'none';
+
+        // Show the gaps removed from a cleaned clip inside the keep window.
+        // The block is still one clip, so without this the red gaps would only
+        // exist in the review modal and then vanish from the timeline.
+        const keptRanges = Array.isArray(clip.segments) && clip.segments.length > 1
+          ? clip.segments.map(segment => ({
+            startSec: Math.max(tin, Number(segment.startSec)),
+            endSec: Math.min(tout, Number(segment.endSec))
+          }))
+          : [];
+        if (keptRanges.length > 0) {
+          for (const gap of removedRangesBetween(keptRanges, tin, tout)) {
+            const gapEl = document.createElement('div');
+            gapEl.className = 'merge-trim-gap';
+            gapEl.style.left = `${full > 0 ? (gap.startSec / full) * 100 : 0}%`;
+            gapEl.style.width = `${full > 0 ? ((gap.endSec - gap.startSec) / full) * 100 : 0}%`;
+            block.appendChild(gapEl);
+          }
+        }
         
         const handleIn = document.createElement('div');
         handleIn.className = 'merge-trim-handle merge-trim-handle-in';
@@ -2757,6 +3031,94 @@ document.addEventListener('DOMContentLoaded', () => {
     updateMergeTrimDisplay();
   }
 
+  // --- Merge dead-air cleanup ---
+  // Each merge clip keeps its own audible ranges. The merger expands those
+  // ranges into one pre-encoded temp per range, so a cleaned clip can drop
+  // several gaps without becoming several clips in the timeline.
+  const mergeRemoveDeadAirBtn = document.getElementById('merge-remove-dead-air-btn');
+  mergeRemoveDeadAirBtn?.addEventListener('click', async () => {
+    if (!currentMergeMode || audioAnalysisBusy || exportInProgress()) return;
+    const clipIndex = mergePlayer.currentClipIndex;
+    const clip = mergeClips[clipIndex];
+    const info = clip && clip.mediaInfo;
+    if (!clip || !info || !info.filePath) return;
+    const track = Array.isArray(info.audioTracks) && info.audioTracks.length > 0
+      ? info.audioTracks[0]
+      : null;
+    if (!track) {
+      toast('This clip has no audio track to clean.');
+      return;
+    }
+    const duration = Number(info.duration) || 0;
+    const trimIn = typeof clip.trimIn === 'number' ? clip.trimIn : 0;
+    const trimOut = typeof clip.trimOut === 'number' ? clip.trimOut : duration;
+    if (!(duration > 0) || !(trimOut > trimIn)) return;
+
+    const source = {
+      clip,
+      clipIndex,
+      trimIn,
+      trimOut,
+      info,
+      format: formatSelect ? formatSelect.value : 'mp4',
+      audioIndex: track.audioOrdinal,
+      audioStartSec: Number.isFinite(Number(track.startSec)) ? Number(track.startSec) : 0,
+      audioDurationSec: track.durationSec
+    };
+
+    audioAnalysisBusy = true;
+    syncExportControlsForFormat();
+    const originalLabel = mergeRemoveDeadAirBtn.textContent;
+    mergeRemoveDeadAirBtn.textContent = 'Finding gaps...';
+    try {
+      const res = await window.clipSend.detectDeadAir(
+        info.filePath,
+        source.audioIndex,
+        duration,
+        {
+          ...silenceAnalysisOptions(),
+          startSec: trimIn,
+          endSec: trimOut,
+          audioStartSec: source.audioStartSec,
+          audioDurationSec: source.audioDurationSec
+        }
+      );
+      if (exportInProgress() || !currentMergeMode || mergeClips[clipIndex] !== clip ||
+          clip.trimIn !== trimIn || clip.trimOut !== trimOut) {
+        toast('The merge changed while scanning, so dead air was not applied.');
+        return;
+      }
+      if (!res || !res.success) {
+        showErrorDialog((res && res.error) || 'Could not analyse this clip\'s audio.', { title: 'Remove Dead Air failed' });
+        return;
+      }
+      const result = res.result;
+      if (!result || result.allSilent) {
+        toast('This clip has no audible sections to keep.');
+        return;
+      }
+      if (!Array.isArray(result.gaps) || result.gaps.length === 0) {
+        toast('No dead air found in the active clip.');
+        return;
+      }
+      if (!Array.isArray(result.segments) || result.segments.length === 0) {
+        toast('No usable audible sections found.');
+        return;
+      }
+      if (result.tooManySegments) {
+        toast(`This clip would become ${result.segments.length} sections. The limit is ${result.maxSegments}, so trim a smaller range and try again.`, 'error');
+        return;
+      }
+      showDeadAirReview({ source, result, mode: 'merge' });
+    } catch (err) {
+      showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
+    } finally {
+      audioAnalysisBusy = false;
+      mergeRemoveDeadAirBtn.textContent = originalLabel;
+      syncExportControlsForFormat();
+    }
+  });
+
   // --- Merge trim helpers ---
 
   /** Format seconds as m:ss for the merge trim readout. */
@@ -2767,6 +3129,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return `${m}:${sec}`;
   }
 
+  /** What a merge clip actually contributes, after any removed gaps. */
   /** Update the In / Out / Dur readout for the active clip. */
   function updateMergeTrimDisplay() {
     updateMergeEstimate();
@@ -2785,7 +3148,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tout = typeof clip.trimOut === 'number' ? clip.trimOut : full;
     if (inEl) inEl.textContent = formatTrimDur(tin);
     if (outEl) outEl.textContent = formatTrimDur(tout);
-    if (durEl) durEl.textContent = formatTrimDur(tout - tin);
+    if (durEl) durEl.textContent = formatTrimDur(keptDurationForClip(clip, tin, tout));
   }
 
   /** Update a block's dim overlays/handles/duration label without rebuilding. */
@@ -2795,7 +3158,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const tout = typeof clip.trimOut === 'number' ? Math.max(0, Math.min(clip.trimOut, full)) : full;
     const inPct = full > 0 ? (tin / full) * 100 : 0;
     const outPct = full > 0 ? (tout / full) * 100 : 100;
-    const dur = Math.max(0, tout - tin);
+
+    // A manual trim after cleaning invalidates the kept-ranges list. Clearing
+    // it here means the export falls back to the visible single range instead
+    // of silently merging audio the user cannot see selected.
+    if (Array.isArray(clip.segments) && clip.segments.length > 1) {
+      const first = clip.segments[0];
+      const last = clip.segments[clip.segments.length - 1];
+      if (Math.abs(tin - first.startSec) > 0.05 || Math.abs(tout - last.endSec) > 0.05) {
+        delete clip.segments;
+        delete clip.deadAirRemoved;
+        delete clip.deadAirPaddingSec;
+      }
+    }
+    const dur = keptDurationForClip(clip, tin, tout);
 
     const dimL = blockEl.querySelector('.merge-trim-dim-left');
     const dimR = blockEl.querySelector('.merge-trim-dim-right');
@@ -3231,6 +3607,7 @@ document.addEventListener('DOMContentLoaded', () => {
         source.audioIndex,
         duration,
         {
+          ...silenceAnalysisOptions(),
           audioStartSec: source.audioStartSec,
           audioDurationSec: source.audioDurationSec
         }
@@ -3279,9 +3656,10 @@ document.addEventListener('DOMContentLoaded', () => {
       toast('Wait for the current export to finish before removing dead air.');
       return;
     }
-    // The button is disabled for these formats, but a programmatic click or a
-    // format change mid-analysis must not start a one-file-per-segment export.
-    if (formatSelect && (formatSelect.value === 'mp3' || formatSelect.value === 'gif')) return;
+    // GIF would turn this into one file per segment; MP4/WebM/MP3 all have a
+    // single-file export path. Re-check here in case the format changed during
+    // analysis despite the disabled state.
+    if (formatSelect && formatSelect.value === 'gif') return;
     // Once the timeline has multiple segments there is no single range to
     // scan. The user can undo or turn Multi-Trim off first.
     if (timeline.isMultiTrim && timeline.getSegments().length > 1) return;
@@ -3303,6 +3681,7 @@ document.addEventListener('DOMContentLoaded', () => {
         source.audioIndex,
         duration,
         {
+          ...silenceAnalysisOptions(),
           startSec: source.trimIn,
           endSec: source.trimOut,
           audioStartSec: source.audioStartSec,
@@ -3349,44 +3728,16 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      // Capture first, push only after the timeline accepts the ranges. A
-      // rejected apply must not leave an identical snapshot on the undo stack.
-      const undoSnapshot = captureCurrentState();
-      const applied = timeline.setSegmentsFromRanges(result.segments);
-      if (!applied) {
-        toast('No usable audible sections found.');
-        return;
-      }
-      pushUndoSnapshot(undoSnapshot);
-      if (multiTrimEnable) multiTrimEnable.checked = true;
-      // The new edit can start anywhere in the clip; a zoomed-in view would
-      // otherwise show a region the segments no longer cover.
-      timeline.resetView();
-
-      const first = result.segments[0];
-      timeline.setPlayhead(first.startSec);
-      if (videoPreview) {
-        videoPreview.pause();
-        videoPreview.seekTo(first.startSec);
-      }
-      if (controlBar) controlBar.updateTimecode(first.startSec);
-      updateTrimDisplay();
-      invalidateExportPlan();
-
-      const gaps = result.gaps.length;
-      const gapLabel = gaps === 1 ? 'gap' : 'gaps';
-      const removedLabel = result.removedSec >= 1
-        ? formatTrimDur(result.removedSec)
-        : `${result.removedSec.toFixed(1)}s`;
-      const rangeLabel = `${formatTrimDur(source.trimIn)}-${formatTrimDur(source.trimOut)}`;
-      toast(`Removed ${removedLabel} of dead air from ${rangeLabel} across ${gaps} ${gapLabel}.`, 'success');
+      // Review before applying. The result stays pending until Apply, and the
+      // edit is checked again then in case a shortcut or mode switch moved it.
+      showDeadAirReview({ source, result, mode: 'trim' });
     } catch (err) {
       showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
     } finally {
       audioAnalysisBusy = false;
       removeDeadAirBtn.textContent = originalLabel;
-      // Re-apply format rules instead of blanket-enabling: MP3 and GIF must
-      // stay disabled if the user changed format during analysis.
+      // Re-apply format rules instead of blanket-enabling: GIF must stay
+      // disabled if the user changed format during analysis.
       syncExportControlsForFormat();
     }
   });
@@ -3657,9 +4008,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const fileSize = Number(c.mediaInfo && c.mediaInfo.fileSize) || 0;
       if (fileSize > 0) clipsWithSize++;
       const dur = (c.mediaInfo && c.mediaInfo.duration) || 0;
-      const keep = (typeof c.trimIn === 'number' && typeof c.trimOut === 'number' && dur > 0)
-        ? Math.min(1, Math.max(0, (c.trimOut - c.trimIn) / dur))
-        : 1;
+      const tin = typeof c.trimIn === 'number' ? c.trimIn : 0;
+      const tout = typeof c.trimOut === 'number' ? c.trimOut : dur;
+      const keptSec = keptDurationForClip(c, tin, tout);
+      const keep = dur > 0 ? Math.min(1, Math.max(0, keptSec / dur)) : 1;
       totalBytes += fileSize * keep;
     });
     if (clipsWithSize === 0) {
@@ -3730,7 +4082,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const trims = mergeClips.map(c => ({
         trimIn: typeof c.trimIn === 'number' ? c.trimIn : 0,
-        trimOut: typeof c.trimOut === 'number' ? c.trimOut : (c.mediaInfo && c.mediaInfo.duration) || 0
+        trimOut: typeof c.trimOut === 'number' ? c.trimOut : (c.mediaInfo && c.mediaInfo.duration) || 0,
+        ...(Array.isArray(c.segments) && c.segments.length > 1
+          ? { segments: c.segments.map(segment => ({ ...segment })) }
+          : {})
       }));
 
       // Export settings from the shared panel. The selected preset always
@@ -3745,12 +4100,19 @@ document.addEventListener('DOMContentLoaded', () => {
         ? presetTargetSizeMB(exportPreset)
         : null;
 
+      const keptDurationSec = mergeClips.reduce((sum, c) => {
+        const clipDur = (c.mediaInfo && c.mediaInfo.duration) || 0;
+        const tin = typeof c.trimIn === 'number' ? c.trimIn : 0;
+        const tout = typeof c.trimOut === 'number' ? c.trimOut : clipDur;
+        return sum + keptDurationForClip(c, tin, tout);
+      }, 0);
+
       const result = await window.clipSend.startMerge(filePaths, undefined, trims, {
         format: exportFormat,
         resolution: exportResolution,
         // A merged GIF cannot honor a byte cap, so do not send one.
         targetSizeMB: exportFormat === 'gif' ? null : exportTargetSizeMB,
-        totalDurationSec: mergePlayer.totalDuration || 0,
+        totalDurationSec: keptDurationSec,
         // The transport speed applies to the merged export too: the merge
         // retimes the joined output (setpts/atempo) instead of taking the
         // lossless copy path.
@@ -3759,7 +4121,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Same export audio as the trim path: the merged file matches the
         // transport's volume and mute state.
         muted: playbackMuted(),
-        volume: playbackVolume()
+        volume: playbackVolume(),
+        // Cleaned merge clips get short edge ramps on every kept range.
+        audioEdgeFadeSec: mergeEdgeFadeSec()
       });
       
       if (!result) {

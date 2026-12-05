@@ -164,6 +164,30 @@ describe('Timeline segments from ranges', () => {
     expect(timeline.playhead).toBe(10);
   });
 
+  test('remembers the padding that shaped the ranges and restores it with undo', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    expect(timeline.deadAirPaddingSec).toBe(0.12);
+
+    const segments = timeline.getSegments();
+    timeline.restoreState({ segments, multiTrim: true, deadAirPaddingSec: 0.08 });
+    expect(timeline.deadAirPaddingSec).toBe(0.08);
+
+    timeline.setMultiTrim(false);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+  });
+
+  test('a manual trim change drops the cleanup padding', () => {
+    const { timeline } = setup();
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    timeline.setTrimIn(3);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+
+    timeline.setSegmentsFromRanges([{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }], 0.12);
+    timeline.setTrimOut(8);
+    expect(timeline.deadAirPaddingSec).toBeNull();
+  });
+
   test('clamps ranges to the clip and rejects empty or sub-0.2s spans', () => {
     const { timeline } = setup();
 
@@ -200,6 +224,36 @@ describe('Timeline theme awareness', () => {
     document.documentElement.dataset.theme = 'dark';
     expect(timeline._themeColor('bg')).toBe('#1a1a1a');
     document.documentElement.dataset.theme = '';
+  });
+
+  test('preview gaps are validated, cleared by a new edit, and never left on the canvas', () => {
+    const { timeline } = setup();
+    timeline.setPreviewGaps([
+      { startSec: 2, endSec: 5 },
+      { startSec: 'x', endSec: 9 },
+      { startSec: 8, endSec: 7 }
+    ]);
+    expect(timeline.previewGaps).toEqual([{ startSec: 2, endSec: 5 }]);
+
+    timeline.setSegmentsFromRanges([{ startSec: 4, endSec: 8 }]);
+    expect(timeline.previewGaps).toEqual([]);
+    timeline.setPreviewGaps([{ startSec: 1, endSec: 2 }]);
+    timeline.setDuration(100);
+    expect(timeline.previewGaps).toEqual([]);
+  });
+
+  test('draws review gaps over the kept segment fill, not behind it', () => {
+    const { timeline } = setup();
+    const calls = [];
+    timeline.ctx.fillRect = (x, y, width, height) => {
+      calls.push({ style: timeline.ctx.fillStyle, width });
+    };
+    timeline.setPreviewGaps([{ startSec: 2, endSec: 5 }]);
+
+    const segmentFill = calls.findIndex(c => c.width > 0 && c.style !== 'rgba(248, 113, 113, 0.32)');
+    const redFill = calls.findIndex(c => c.style === 'rgba(248, 113, 113, 0.32)');
+    expect(segmentFill).toBeGreaterThanOrEqual(0);
+    expect(redFill).toBeGreaterThan(segmentFill);
   });
 
   test('redraws when the app theme changes', () => {

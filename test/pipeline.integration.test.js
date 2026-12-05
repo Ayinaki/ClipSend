@@ -238,6 +238,29 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(outputTags['location-eng']).toBeUndefined();
   });
 
+  test('audio-only concat joins encoded MP3 spans into one playable file', async () => {
+    const first = path.join(dir, 'span-a.mp3');
+    const second = path.join(dir, 'span-b.mp3');
+    for (const [file, freq] of [[first, 300], [second, 660]]) {
+      const wav = path.join(dir, `span-${freq}.wav`);
+      fs.writeFileSync(wav, toneWav(0.4, freq));
+      run(['-hide_banner', '-y', '-i', wav, '-t', '0.4', '-c:a', 'libmp3lame', '-b:a', '128k', file]);
+    }
+
+    const outputPath = path.join(dir, 'joined.mp3');
+    const result = await new Merger().concatAudio([first, second], outputPath, null, 0.8);
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toBe('Audio concat');
+    expect(fs.existsSync(outputPath)).toBe(true);
+    const raw = execFileSync(FFPROBE, ['-v', 'quiet', '-print_format', 'json', '-show_format', outputPath], {
+      encoding: 'utf8'
+    });
+    const duration = Number(JSON.parse(raw).format.duration);
+    expect(duration).toBeGreaterThan(0.7);
+    expect(duration).toBeLessThan(0.95);
+  });
+
   test('compatible clips merge losslessly into one file', async () => {
     const outputPath = path.join(dir, 'merged.mp4');
     const merger = new Merger();

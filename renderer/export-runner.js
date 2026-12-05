@@ -11,11 +11,11 @@
 /**
  * Decide how a trim export is written.
  *
- * MP3 and GIF always write one file per segment: there is no merged pipeline
- * for either (GIF has its own exporter, MP3 is audio-only), and routing GIF
- * through the H.264 merge path produced a broken concat. For video formats the
- * user's Output Mode applies, but "merged" only means anything with more than
- * one segment.
+ * GIF always writes one file per segment because routing it through the video
+ * merge path produced a broken concat. Multi-segment MP3 exports now join the
+ * encoded spans back into one file (audio concat, no second lossy encode), so
+ * Remove Dead Air works for podcasts. For video formats the user's Output Mode
+ * applies, but "merged" only means anything with more than one segment.
  *
  * @param {object} input
  * @param {string} [input.outputFormat] - 'mp4' | 'webm' | 'gif' | 'mp3'
@@ -26,8 +26,12 @@
 export function resolveExportMode({ outputFormat, isMultiTrim, selectedMode } = {}) {
   const isMp3 = outputFormat === 'mp3';
   const isGif = outputFormat === 'gif';
-  const exportMode = (isMp3 || isGif) ? 'separate' : (selectedMode || 'separate');
-  const isMerged = Boolean(isMultiTrim) && exportMode === 'merged' && !isMp3;
+  // MP3 has no separate-file mode: once the trim has several spans, joining
+  // them is the only result that matches "export this clip as audio".
+  const exportMode = isGif
+    ? 'separate'
+    : (isMp3 ? (isMultiTrim ? 'merged' : 'separate') : (selectedMode || 'separate'));
+  const isMerged = Boolean(isMultiTrim) && exportMode === 'merged' && !isGif;
   return { isMp3, isGif, exportMode, isMerged };
 }
 
@@ -141,7 +145,7 @@ export function buildSegmentSettings({ basePlan, preset, isMp3, exportMode, fall
  * written into an .mp4 name.
  */
 export function segmentOutputPath({ tempDir, index, outputFormat, timestamp = Date.now() } = {}) {
-  const ext = outputFormat === 'webm' ? 'webm' : 'mp4';
+  const ext = outputFormat === 'webm' ? 'webm' : outputFormat === 'mp3' ? 'mp3' : 'mp4';
   return `${tempDir}\\clipsend-seg-${timestamp}-${index}.${ext}`;
 }
 
@@ -167,6 +171,7 @@ export function buildMergeDestination({ mediaInfo, plan } = {}) {
 export function buildMergeOptions({ outputFormat, codec, targetSizeMB, totalDurationSec, hasAudio } = {}) {
   return {
     skipConvert: true,
+    audioOnly: outputFormat === 'mp3',
     format: outputFormat,
     codec,
     // Segments are already encoded; whether any of them carry audio decides
@@ -230,11 +235,11 @@ export function describeMergeStrategy(strategy) {
 /**
  * Trim window to plan for the preview estimate.
  *
- * Merged video plans the whole selection. Separate multi-segment exports
- * (video separate, plus GIF/MP3, which are always separate) write one file per
- * segment, so planning the full span overstates the duration and can fail a
- * GIF on its frame-dump limit even though each real segment fits. The longest
- * segment is the honest single-file estimate and the best worst case.
+ * Merged video and MP3 plan the whole selection because their spans are joined
+ * into one file. Separate video and GIF exports write one file per segment, so
+ * planning the full span overstates the duration and can fail a GIF on its
+ * frame-dump limit even though each real segment fits. The longest segment is
+ * the honest single-file estimate and the best worst case.
  */
 export function trimPlanWindow({ segments = [], selectedMode, outputFormat, trimIn, trimOut, totalDuration } = {}) {
   const isMultiTrim = segments.length > 1;

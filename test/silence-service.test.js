@@ -10,6 +10,9 @@ const { extractWaveform } = require('../main/waveform-service');
 const {
   DEFAULT_SILENCE_OPTIONS,
   DEFAULT_DEAD_AIR_OPTIONS,
+  DEAD_AIR_PRESETS,
+  estimateAdaptiveThreshold,
+  resolveDeadAirOptions,
   MAX_DEAD_AIR_SEGMENTS,
   DEAD_AIR_POINTS_PER_SEC,
   detectSilenceBounds,
@@ -26,6 +29,51 @@ describe('silence-service detection', () => {
 
   test('exposes conservative defaults', () => {
     expect(DEFAULT_SILENCE_OPTIONS).toEqual({ threshold: 0.02, minSilenceSec: 0.35 });
+  });
+
+  test('podcast preset changes the floor, gap length, and padding together', () => {
+    const resolved = resolveDeadAirOptions({ preset: 'podcast' });
+    expect(resolved).toMatchObject({
+      threshold: DEAD_AIR_PRESETS.podcast.threshold,
+      minSilenceSec: 1.1,
+      paddingSec: 0.12,
+      adaptive: false
+    });
+  });
+
+  test('explicit values override a preset', () => {
+    expect(resolveDeadAirOptions({
+      preset: 'aggressive',
+      threshold: 0.07,
+      minSilenceSec: 2,
+      paddingSec: 0.2
+    })).toMatchObject({ threshold: 0.07, minSilenceSec: 2, paddingSec: 0.2 });
+  });
+
+  test('auto derives its floor from the quiet part of the scanned range', () => {
+    const peaks = [0.01, 0.01, 0.01, 0.4, 0.5, 0.6];
+    const threshold = estimateAdaptiveThreshold(peaks, 0, peaks.length);
+    expect(threshold).toBeCloseTo(0.025, 5);
+    expect(resolveDeadAirOptions({ preset: 'auto' }, peaks).adaptive).toBe(true);
+  });
+
+  test('adaptive floor stays inside its safe bounds', () => {
+    expect(estimateAdaptiveThreshold([0, 0, 0])).toBe(0.005);
+    expect(estimateAdaptiveThreshold([0.9, 0.9, 0.9])).toBe(0.08);
+  });
+
+  test('Tighten honors a preset minimum silence run', () => {
+    const peaks = new Array(100).fill(0.5);
+    for (let i = 0; i < 9; i++) peaks[i] = 0; // 0.9s at 10s / 100 buckets
+    expect(detectSilenceBounds(peaks, 10, { preset: 'natural' }).leadingSilenceSec).toBeCloseTo(0.9, 5);
+    expect(detectSilenceBounds(peaks, 10, { preset: 'podcast' }).leadingSilenceSec).toBe(0);
+  });
+
+  test('the natural preset keeps Tighten\'s original 0.35s floor', () => {
+    const peaks = new Array(100).fill(0.5);
+    for (let i = 0; i < 5; i++) peaks[i] = 0; // 0.5s
+    expect(detectSilenceBounds(peaks, 10, { preset: 'natural' }).leadingSilenceSec).toBeCloseTo(0.5, 5);
+    expect(detectSilenceBounds(peaks, 10).leadingSilenceSec).toBeCloseTo(0.5, 5);
   });
 
   test('returns null when there are no peaks to analyze', () => {
@@ -162,7 +210,8 @@ describe('dead air detection', () => {
     expect(DEFAULT_DEAD_AIR_OPTIONS).toEqual({
       threshold: 0.02,
       minSilenceSec: 0.8,
-      minSegmentSec: 0.2
+      minSegmentSec: 0.2,
+      paddingSec: 0.08
     });
   });
 
@@ -170,9 +219,10 @@ describe('dead air detection', () => {
     // One bucket per second: two seconds of silence at each end and in the
     // middle, with two two-second audible islands.
     const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0], 10);
+    // The default 80 ms pad keeps a little room tone on each side of a cut.
     expect(result.segments).toEqual([
-      { startSec: 2, endSec: 4 },
-      { startSec: 6, endSec: 8 }
+      { startSec: 1.92, endSec: 4.08 },
+      { startSec: 5.92, endSec: 8.08 }
     ]);
     expect(result.gaps).toEqual([
       { startSec: 0, endSec: 2 },
@@ -180,16 +230,16 @@ describe('dead air detection', () => {
       { startSec: 8, endSec: 10 }
     ]);
     expect(result.gaps.length).toBe(3);
-    expect(result.removedSec).toBe(6);
+    expect(result.removedSec).toBeCloseTo(5.68, 5);
     expect(result.hasSilence).toBe(true);
     expect(result.allSilent).toBe(false);
   });
 
   test('crops leading and trailing silence around one audible span', () => {
     const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0.5, 0, 0], 7);
-    expect(result.segments).toEqual([{ startSec: 2, endSec: 5 }]);
+    expect(result.segments).toEqual([{ startSec: 1.92, endSec: 5.08 }]);
     expect(result.gaps.length).toBe(2);
-    expect(result.removedSec).toBe(4);
+    expect(result.removedSec).toBeCloseTo(3.84, 5);
   });
 
   test('ignores a pause shorter than the minimum', () => {
@@ -212,6 +262,12 @@ describe('dead air detection', () => {
     expect(result.hasSilence).toBe(false);
   });
 
+  test('padding can be turned off for exact cut points', () => {
+    const result = detectDeadAirSegments([0, 0, 0.5, 0.5, 0, 0], 6, { paddingSec: 0 });
+    expect(result.segments).toEqual([{ startSec: 2, endSec: 4 }]);
+    expect(result.removedSec).toBe(4);
+  });
+
   test('drops an audible island shorter than the 0.2s segment floor', () => {
     const peaks = new Array(100).fill(0);
     peaks[50] = 0.5;
@@ -226,9 +282,9 @@ describe('dead air detection', () => {
       startSec: 4,
       endSec: 8
     });
-    expect(result.segments).toEqual([{ startSec: 6, endSec: 8 }]);
+    expect(result.segments).toEqual([{ startSec: 5.92, endSec: 8 }]);
     expect(result.gaps).toEqual([{ startSec: 4, endSec: 6 }]);
-    expect(result.removedSec).toBe(2);
+    expect(result.removedSec).toBeCloseTo(1.92, 5);
   });
 
   test('reports no gaps for a fully audible range', () => {
@@ -245,9 +301,9 @@ describe('dead air detection', () => {
       peaks: [0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0],
       duration: 8,
       range: { startSec: 1.5, endSec: 6.5 },
-      segments: [{ startSec: 1.5, endSec: 3 }, { startSec: 5, endSec: 6.5 }],
+      segments: [{ startSec: 1.5, endSec: 3.08 }, { startSec: 4.92, endSec: 6.5 }],
       gaps: [{ startSec: 3, endSec: 5 }],
-      removedSec: 2,
+      removedSec: 1.84,
       allSilent: false
     },
     {
@@ -293,8 +349,8 @@ describe('dead air detection', () => {
     const result = await detectDeadAir('clip.mp4', 1, 4, { minSilenceSec: 0.5 });
     expect(extractWaveform).toHaveBeenCalledTimes(1);
     expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 1, 100);
-    expect(result.segments).toEqual([{ startSec: 2, endSec: 4 }]);
-    expect(result.removedSec).toBe(2);
+    expect(result.segments).toEqual([{ startSec: 1.92, endSec: 4 }]);
+    expect(result.removedSec).toBeCloseTo(1.92, 5);
   });
 
   test('aligns a late audio track to the clip and preserves video outside it', () => {
@@ -329,8 +385,8 @@ describe('dead air detection', () => {
     for (let i = 41; i <= 55; i++) peaks[i] = 0;
     const result = detectDeadAirSegments(peaks, 10);
     expect(result.gaps).toEqual([{ startSec: 2.05, endSec: 2.8 }]);
-    expect(result.segments).toEqual([{ startSec: 0, endSec: 2.05 }, { startSec: 2.8, endSec: 10 }]);
-    expect(result.removedSec).toBe(0.75);
+    expect(result.segments).toEqual([{ startSec: 0, endSec: 2.13 }, { startSec: 2.72, endSec: 10 }]);
+    expect(result.removedSec).toBeCloseTo(0.59, 5);
   });
 
   test('does not cut the lead-in before a late audio track starts', async () => {
@@ -339,7 +395,7 @@ describe('dead air detection', () => {
       audioStartSec: 2,
       audioDurationSec: 5
     });
-    expect(result.segments[0]).toEqual({ startSec: 0, endSec: 2 });
+    expect(result.segments[0]).toEqual({ startSec: 0, endSec: 2.08 });
     expect(result.gaps).not.toContainEqual({ startSec: 0, endSec: 2 });
   });
 

@@ -43,9 +43,14 @@ describe('resolveExportMode', () => {
     expect(mode).toMatchObject({ isGif: true, exportMode: 'separate', isMerged: false });
   });
 
-  test('MP3 is always separate and audio-only', () => {
-    const mode = resolveExportMode({ outputFormat: 'mp3', isMultiTrim: true, selectedMode: 'merged' });
-    expect(mode).toMatchObject({ isMp3: true, exportMode: 'separate', isMerged: false });
+  test('MP3 joins multiple spans into one audio file', () => {
+    const mode = resolveExportMode({ outputFormat: 'mp3', isMultiTrim: true, selectedMode: 'separate' });
+    expect(mode).toMatchObject({ isMp3: true, exportMode: 'merged', isMerged: true });
+  });
+
+  test('a single-span MP3 ignores a stale merged selection', () => {
+    expect(resolveExportMode({ outputFormat: 'mp3', isMultiTrim: false, selectedMode: 'merged' }))
+      .toMatchObject({ exportMode: 'separate', isMerged: false });
   });
 
   test('defaults to separate when no mode is supplied', () => {
@@ -225,6 +230,11 @@ describe('segmentOutputPath', () => {
     expect(segmentOutputPath({ tempDir: 'C:\\Temp', index: 1, outputFormat: 'gif', timestamp: 99 }))
       .toBe('C:\\Temp\\clipsend-seg-99-1.mp4');
   });
+
+  test('uses .mp3 for audio spans that get joined afterwards', () => {
+    expect(segmentOutputPath({ tempDir: 'C:\\Temp', index: 0, outputFormat: 'mp3', timestamp: 99 }))
+      .toBe('C:\\Temp\\clipsend-seg-99-0.mp3');
+  });
 });
 
 describe('buildMergeDestination', () => {
@@ -264,7 +274,11 @@ describe('buildMergeDestination', () => {
 describe('buildMergeOptions', () => {
   test('always skips conversion, carries the cap, duration and audio flag', () => {
     expect(buildMergeOptions({ outputFormat: 'webm', codec: 'vp9', targetSizeMB: 20, totalDurationSec: 12.5, hasAudio: false }))
-      .toEqual({ skipConvert: true, format: 'webm', codec: 'vp9', hasAudio: false, targetSizeMB: 20, totalDurationSec: 12.5 });
+      .toEqual({ skipConvert: true, audioOnly: false, format: 'webm', codec: 'vp9', hasAudio: false, targetSizeMB: 20, totalDurationSec: 12.5 });
+  });
+
+  test('marks MP3 joins as audio-only', () => {
+    expect(buildMergeOptions({ outputFormat: 'mp3' })).toMatchObject({ audioOnly: true });
   });
 
   test('normalizes a missing target and duration to null', () => {
@@ -307,18 +321,23 @@ describe('trimPlanWindow', () => {
     })).toEqual({ trimIn: 0, trimOut: 18 });
   });
 
-  test('uses the longest segment for separate output, including GIF and MP3', () => {
+  test('uses the longest segment for separate output, including GIF', () => {
     expect(trimPlanWindow({
       segments, selectedMode: 'separate', outputFormat: 'mp4',
       trimIn: 2, trimOut: 33, totalDuration: 18
     })).toEqual({ trimIn: 10, trimOut: 22 });
 
-    for (const outputFormat of ['gif', 'mp3']) {
-      expect(trimPlanWindow({
-        segments, selectedMode: 'merged', outputFormat,
-        trimIn: 2, trimOut: 33, totalDuration: 18
-      })).toEqual({ trimIn: 10, trimOut: 22 });
-    }
+    expect(trimPlanWindow({
+      segments, selectedMode: 'merged', outputFormat: 'gif',
+      trimIn: 2, trimOut: 33, totalDuration: 18
+    })).toEqual({ trimIn: 10, trimOut: 22 });
+  });
+
+  test('MP3 forces the full selection because it joins the spans', () => {
+    expect(trimPlanWindow({
+      segments, selectedMode: 'separate', outputFormat: 'mp3',
+      trimIn: 2, trimOut: 33, totalDuration: 18
+    })).toEqual({ trimIn: 0, trimOut: 18 });
   });
 
   test('leaves a single segment unchanged', () => {

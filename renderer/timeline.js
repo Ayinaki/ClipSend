@@ -123,6 +123,12 @@ export class Timeline {
     this._waveformSource = null;
     this._waveformTiming = null;
     this.showWaveform = true;
+    // Gaps the dead-air scan proposes. Drawn as red bands until the user
+    // applies or cancels, so the destructive edit is visible before it lands.
+    this.previewGaps = [];
+    // Padding used by the dead-air scan that created the current segments.
+    // Exports fade with this value, not whatever the control says later.
+    this.deadAirPaddingSec = null;
 
     // Overlay state
     this.isPlaying = false;
@@ -146,6 +152,7 @@ export class Timeline {
 
   setMultiTrim(enabled) {
     this.isMultiTrim = enabled;
+    if (!enabled) this.deadAirPaddingSec = null;
     if (!enabled && this.segments.length > 1) {
       // Revert to single segment
       const first = this.segments[0];
@@ -167,7 +174,7 @@ export class Timeline {
    * @param {Array<{startSec:number,endSec:number}|{in:number,out:number}>} ranges
    * @returns {boolean}
    */
-  setSegmentsFromRanges(ranges) {
+  setSegmentsFromRanges(ranges, paddingSec = null) {
     if (!Array.isArray(ranges) || ranges.length === 0 || this.duration <= 0) return false;
 
     const cleaned = [];
@@ -182,6 +189,10 @@ export class Timeline {
     if (cleaned.length === 0) return false;
 
     cleaned.sort((a, b) => a.in - b.in);
+    this.previewGaps = [];
+    this.deadAirPaddingSec = Number.isFinite(Number(paddingSec)) && Number(paddingSec) > 0
+      ? Number(paddingSec)
+      : null;
     this.isMultiTrim = true;
     this.segments = cleaned.map((range, index) => ({
       id: this.nextSegmentId++,
@@ -199,6 +210,8 @@ export class Timeline {
   /** Call once when media duration is known. */
   setDuration(duration) {
     this.duration = duration;
+    this.previewGaps = [];
+    this.deadAirPaddingSec = null;
     this._applyWaveform();
     this.segments = [{
       id: this.nextSegmentId++,
@@ -298,13 +311,16 @@ export class Timeline {
         this.segments.push(newSeg);
         this.segments.sort((a, b) => a.in - b.in);
         this.activeSegmentId = newSeg.id;
+        this.deadAirPaddingSec = null;
         this._emitSegments();
         this._draw();
         return;
       }
     }
     
-    active.in = this._clampIn(active.id, seconds);
+    const nextIn = this._clampIn(active.id, seconds);
+    if (nextIn !== active.in) this.deadAirPaddingSec = null;
+    active.in = nextIn;
     this._emitSegments();
     this._draw();
   }
@@ -313,7 +329,9 @@ export class Timeline {
   setTrimOut(seconds) {
     const active = this.getActiveSegment();
     if (!active) return;
-    active.out = this._clampOut(active.id, seconds);
+    const nextOut = this._clampOut(active.id, seconds);
+    if (nextOut !== active.out) this.deadAirPaddingSec = null;
+    active.out = nextOut;
     this._emitSegments();
     this._draw();
   }
@@ -327,6 +345,16 @@ export class Timeline {
   getTrimOut() { return this.getActiveSegment()?.out || this.duration; }
   getTrimDuration() { 
     return this.segments.reduce((total, s) => total + (s.out - s.in), 0);
+  }
+
+  /** Show detected gaps on the track without changing the trim. */
+  setPreviewGaps(gaps) {
+    this.previewGaps = Array.isArray(gaps)
+      ? gaps
+        .map(g => ({ startSec: Number(g.startSec), endSec: Number(g.endSec) }))
+        .filter(g => Number.isFinite(g.startSec) && Number.isFinite(g.endSec) && g.endSec > g.startSec)
+      : [];
+    this._draw();
   }
 
   setWaveformData(peaks, timing = null) {
@@ -361,6 +389,7 @@ export class Timeline {
 
   /** Collapse all segments back to a single full-range trim (Reset). */
   resetAll() {
+    this.deadAirPaddingSec = null;
     this.segments = [{
       id: this.nextSegmentId++,
       in: 0,
@@ -398,6 +427,9 @@ export class Timeline {
         this.segments = [this.segments[0]];
       }
     }
+    this.deadAirPaddingSec = Number.isFinite(Number(state.deadAirPaddingSec)) && Number(state.deadAirPaddingSec) > 0
+      ? Number(state.deadAirPaddingSec)
+      : null;
     this._emitSegments();
     this._draw();
   }
@@ -621,6 +653,26 @@ export class Timeline {
       // Trash Icon (if multi-trim and more than 1 segment)
       if (this.isMultiTrim && this.segments.length > 1) {
         this._drawTrashIcon(ctx, inX, outX, seg.color);
+      }
+    }
+
+    // --- Proposed dead-air gaps (review only) ---
+    // Draw after the kept segment fills. A single trim covers the whole track,
+    // so drawing these first hid every red band behind that opaque fill.
+    if (this.previewGaps.length > 0) {
+      const top = trackY + 2;
+      const height = TRACK_HEIGHT - 4;
+      ctx.fillStyle = 'rgba(248, 113, 113, 0.32)';
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.9)';
+      ctx.lineWidth = 1;
+      for (const gap of this.previewGaps) {
+        const x0 = this._secondsToX(Math.max(0, gap.startSec));
+        const x1 = this._secondsToX(Math.min(this.duration, gap.endSec));
+        if (x1 <= this._trackLeft || x0 >= this._trackRight || x1 <= x0) continue;
+        const left = Math.max(this._trackLeft, x0);
+        const right = Math.min(this._trackRight, x1);
+        ctx.fillRect(left, top, right - left, height);
+        ctx.strokeRect(left + 0.5, top + 0.5, Math.max(0, right - left - 1), height - 1);
       }
     }
 
@@ -962,6 +1014,7 @@ export class Timeline {
     }
 
     if (hit.type === 'trash') {
+      this.deadAirPaddingSec = null;
       this.segments = this.segments.filter(s => s.id !== hit.id);
       if (this.activeSegmentId === hit.id) {
         this.activeSegmentId = this.segments[0].id;
@@ -1027,7 +1080,9 @@ export class Timeline {
     switch (this._dragging.type) {
       case 'in': {
         const seg = this.getSegment(this._dragging.id);
-        seg.in = this._clampIn(seg.id, seconds);
+        const nextIn = this._clampIn(seg.id, seconds);
+        if (nextIn !== seg.in) this.deadAirPaddingSec = null;
+        seg.in = nextIn;
         this._scheduleRedraw();
         this._emitSegments();
         if (this.callbacks.onSeek) this.callbacks.onSeek(seg.in);
@@ -1035,7 +1090,9 @@ export class Timeline {
       }
       case 'out': {
         const seg = this.getSegment(this._dragging.id);
-        seg.out = this._clampOut(seg.id, seconds);
+        const nextOut = this._clampOut(seg.id, seconds);
+        if (nextOut !== seg.out) this.deadAirPaddingSec = null;
+        seg.out = nextOut;
         this._scheduleRedraw();
         this._emitSegments();
         if (this.callbacks.onSeek) this.callbacks.onSeek(seg.out);
