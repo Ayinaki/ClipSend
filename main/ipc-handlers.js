@@ -11,7 +11,7 @@ const { planMergePostConvert, createMergeConverter } = require('./merge-export')
 const { updateTaskbarProgress, clearTaskbarProgress, setTaskbarError, notifyExportComplete } = require('./taskbar');
 const { startExportSleepBlocker, stopExportSleepBlocker } = require('./power-save');
 const { Encoder } = require('./encoder');
-const { Merger, normalizeTrimPlan } = require('./merger');
+const { Merger, normalizeTrimPlan, FILTER_JOIN_CHUNK } = require('./merger');
 const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
 const { extractWaveform, configureDiskCache } = require('./waveform-service');
 const { detectSilence, detectDeadAir } = require('./silence-service');
@@ -148,23 +148,68 @@ function sweepOrphanedTempFiles() {
   });
 }
 
-async function getUniqueFilePath(basePath) {
+// Names this session holds by creating them. The export itself writes to a
+// sibling and promotes it, so a placeholder is never written to: it becomes the
+// finished file when the promote replaces it, or is removed when the export
+// does not finish.
+const reservedOutputPaths = new Map();
+
+function reservedPathKey(filePath) {
+  return path.resolve(filePath);
+}
+
+/**
+ * Hold a name by creating it exclusively. Checking with `access` only asked
+ * whether the name was free: another app could create it while a long encode
+ * ran, and the promoted export then replaced that file with no prompt. The
+ * create is atomic, so of two exports racing for the same name the second gets
+ * EEXIST and takes the next one. Returns false when the name is taken.
+ */
+async function reserveUniquePath(candidatePath) {
   try {
-    await fs.promises.access(basePath);
-  } catch (e) {
-    return basePath;
+    const handle = await fs.promises.open(candidatePath, 'wx');
+    await handle.close();
+  } catch (error) {
+    if (error && error.code === 'EEXIST') return false;
+    throw error;
   }
+  reservedOutputPaths.set(reservedPathKey(candidatePath), candidatePath);
+  return true;
+}
+
+async function getUniqueFilePath(basePath) {
+  if (await reserveUniquePath(basePath)) return basePath;
 
   const parsed = path.parse(basePath);
   let counter = 1;
   while (true) {
     const candidatePath = path.join(parsed.dir, `${parsed.name} (${counter})${parsed.ext}`);
-    try {
-      await fs.promises.access(candidatePath);
-      counter++;
-    } catch (e) {
-      return candidatePath;
-    }
+    if (await reserveUniquePath(candidatePath)) return candidatePath;
+    counter++;
+  }
+}
+
+/**
+ * Close out a reservation once its export is over. A promoted export left real
+ * bytes at the path, so the entry is only forgotten; an aborted one left the
+ * empty placeholder this session created, so it is removed instead of being
+ * left behind in the user's folder. A path ClipSend never reserved (a
+ * dialog-confirmed file, or one of the user's own) is ignored.
+ */
+async function settleReservation(filePath) {
+  if (typeof filePath !== 'string' || filePath === '') return false;
+  const key = reservedPathKey(filePath);
+  const reserved = reservedOutputPaths.get(key);
+  if (reserved === undefined) return false;
+  reservedOutputPaths.delete(key);
+  try {
+    const stats = await fs.promises.stat(reserved);
+    if (!stats.isFile() || stats.size > 0) return false;
+    await fs.promises.unlink(reserved);
+    return true;
+  } catch (e) {
+    // Already gone: nothing to remove, and the name is no longer held.
+    return false;
   }
 }
 
@@ -941,6 +986,7 @@ async function registerIpcHandlers() {
     }
 
     if (isSamePath(outputPath, inputFilePath)) {
+      await settleReservation(outputPath);
       return {
         success: false,
         error: 'Choose a different file name. The export cannot replace the video you are working on.'
@@ -1012,6 +1058,9 @@ async function registerIpcHandlers() {
       return { success: false, error: error.message, details: error.details };
     } finally {
       if (sleepBlockerStarted) stopExportSleepBlocker();
+      // The reserved name is either the finished file or an empty placeholder
+      // from an export that did not finish.
+      await settleReservation(outputPath);
     }
   }
 
@@ -1209,6 +1258,7 @@ async function registerIpcHandlers() {
     }
 
     if (filePaths.some((filePath) => isSamePath(outputPath, filePath))) {
+      await settleReservation(outputPath);
       return { success: false, error: 'Choose a different name. A merge cannot write over one of its own clips.' };
     }
     rememberIssuedOutputPath(outputPath);
@@ -1255,9 +1305,8 @@ async function registerIpcHandlers() {
     // then fail halfway through the join. normalizeTrimPlan is the merger's own
     // definition of "this clip needs a trimmed temp", so a trim that only cuts
     // the tail counts too; guessing from trimIn alone would miss it.
-    const MERGE_CHUNK_CLIP_COUNT = 40; // FILTER_JOIN_CHUNK in merger.js
     const plansTempWork = !mergeTempFile && (
-      filePaths.length > MERGE_CHUNK_CLIP_COUNT ||
+      filePaths.length > FILTER_JOIN_CHUNK ||
       (mergeClips.length > 0 &&
         normalizeTrimPlan(filePaths, trims, mergeClips.map((clip) => clip.duration))
           .some((task) => task.isTrimmed))
@@ -1278,6 +1327,7 @@ async function registerIpcHandlers() {
       }
     } catch (e) {
       setTaskbarError(win);
+      await settleReservation(outputPath);
       return { success: false, error: e.message };
     }
 
@@ -1296,6 +1346,9 @@ async function registerIpcHandlers() {
           const base = path.basename(outputPath, path.extname(outputPath));
           const preservedPath = await getUniqueFilePath(path.join(dir, `${base}.mp4`));
           fs.renameSync(mergeTempFile, preservedPath);
+          // The rename replaced the placeholder with the real file, so this
+          // only forgets the reservation.
+          await settleReservation(preservedPath);
           result.filePath = preservedPath;
           result.strategy = `${result.strategy || 'Merge'} + conversion cancelled (saved as MP4)`;
         } catch (e) { /* ignore */ }
@@ -1400,10 +1453,17 @@ async function registerIpcHandlers() {
       return { success: false, error: error.message, details: error.details };
     } finally {
       if (sleepBlockerStarted) stopExportSleepBlocker();
+      await settleReservation(outputPath);
     }
   }
 
   ipcMain.handle('merge:export', (event, args) => trackExport(withExportJob('merge', () => runMergeExport(event, args || {}))));
+
+  // The multi-segment flow resolves its merged destination before the segments
+  // encode, so main holds that name for the whole run. If the user cancels a
+  // segment the merge never starts, and the renderer hands the destination back
+  // here: only ClipSend's own still-empty placeholder is ever removed.
+  ipcMain.handle('merge:releaseDestination', (event, filePath) => settleReservation(filePath));
 
   ipcMain.handle('merge:cancel', (event) => {
     cancelActiveJob();
@@ -1757,6 +1817,7 @@ module.exports = {
     resolveMergeHasAudio,
     isSegmentOutputPath,
     readRecentFiles,
-    sweepExportFolderLeftovers
+    sweepExportFolderLeftovers,
+    getUniqueFilePath
   }
 };

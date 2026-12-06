@@ -133,7 +133,8 @@ const {
     resolveMergeAudio,
     resolveMergeHasAudio,
     isSegmentOutputPath,
-    sweepExportFolderLeftovers
+    sweepExportFolderLeftovers,
+    getUniqueFilePath
   }
 } = require('../main/ipc-handlers');
 const { calculatePlan } = require('../main/export-planner');
@@ -356,6 +357,23 @@ describe('export:start destination safety', () => {
     expect(response.filePath).toBe('encoded.mp4');
     expect(mockStoreData.lastExportDirectory).toBe(path.resolve(dir));
     expect(mockStoreData.defaultExportDirectory).toBe(dir);
+  });
+});
+
+describe('getUniqueFilePath', () => {
+  test('two exports racing for the same name never share a path', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-reserve-'));
+    created.push(dir);
+    const base = path.join(dir, 'clip.mp4');
+
+    const [a, b] = await Promise.all([getUniqueFilePath(base), getUniqueFilePath(base)]);
+
+    // The name is held by creating it, so the loser sees EEXIST and takes the
+    // next one instead of both runs reading "free" and encoding to one file.
+    expect(a).not.toBe(b);
+    expect(new Set([a, b])).toEqual(new Set([base, path.join(dir, 'clip (1).mp4')]));
+    expect(fs.statSync(a).size).toBe(0);
+    expect(fs.statSync(b).size).toBe(0);
   });
 });
 

@@ -42,7 +42,9 @@ runs:
 
     - name: Restore cached binaries
       id: restore
-      uses: actions/cache/restore@v4
+      # v5 runs on Node 24; v4 is a Node 20 action that the runner now forces
+      # onto 24 and annotates on every job.
+      uses: actions/cache/restore@v5
       with:
         path: bin
         # Bump the gifski suffix when the pinned Gifski version changes.
@@ -165,7 +167,7 @@ runs:
 
     - name: Save slim binaries
       if: steps.restore.outputs.cache-hit != 'true' && steps.resolve.outputs.artifact-id != ''
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v5
       with:
         path: bin
         key: windows-bin-${{ steps.resolve.outputs.cache-key }}-gifski-1.32.0
