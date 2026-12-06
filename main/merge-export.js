@@ -99,6 +99,13 @@ function createMergeConverter({
 } = {}) {
   if (!merger) throw new Error('createMergeConverter requires a merger.');
 
+  // Set by runConvertWithSizeRetry: true when the conversion that came back
+  // was a retry, not the first attempt. attachConversion reads it so the
+  // over-target warning only claims a lower-bitrate re-encode that ran. A
+  // single target (the 1 MB floor makes sizeRetryTargets return one) never
+  // retries, and neither does a retry that threw and left the first file.
+  let lastConversionRetried = false;
+
   /**
    * Run the conversion, retrying at discounted size targets while the result
    * is over. Mirrors the trim encoder's retry loop.
@@ -124,6 +131,7 @@ function createMergeConverter({
     // last so the muxer stays inferable.
     const attemptTag = `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     let converted = null;
+    lastConversionRetried = false;
 
     for (let i = 0; i < targets.length; i++) {
       let attemptInput = mergeOutputPath;
@@ -157,6 +165,7 @@ function createMergeConverter({
           attemptResult.path = outputPath;
         }
         converted = attemptResult;
+        lastConversionRetried = i > 0;
         if (!postTargetSizeMB || converted.sizeMB <= postTargetSizeMB || i === targets.length - 1) break;
       } catch (err) {
         // A cancel aborts the loop; the last good conversion is still at
@@ -182,10 +191,15 @@ function createMergeConverter({
     result.finalSizeMB = converted.sizeMB;
     result.strategy = `${result.strategy || 'Merge'} + ${convertLabel} convert${suffix}`;
     if (plan.sizeRetryable && converted.sizeMB > plan.postTargetSizeMB) {
-      result.warning =
-        `The merged export finished at ${converted.sizeMB} MB, over the ${plan.postTargetSizeMB} MB target. ` +
-        'ClipSend re-encoded it at a lower bitrate, but it still could not fit. ' +
-        'Try trimming the clips or choosing a smaller target.';
+      const over =
+        `The merged export finished at ${converted.sizeMB} MB, over the ${plan.postTargetSizeMB} MB target. `;
+      // Only claim a lower-bitrate re-encode when one actually completed. A
+      // target at the 1 MB floor yields a single attempt, and a retry that
+      // failed leaves the first file, so both would make the old text lie.
+      result.warning = lastConversionRetried
+        ? over + 'ClipSend re-encoded it at a lower bitrate, but it still could not fit. ' +
+          'Try trimming the clips or choosing a smaller target.'
+        : over + 'Try trimming the clips or choosing a smaller target.';
     }
   }
 

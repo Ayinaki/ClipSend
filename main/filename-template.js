@@ -24,6 +24,16 @@ const ILLEGAL_CHARS = /[<>:"/\\|?*\u0000-\u001F]/g;
 const TRAILING_DOTS = /[. ]+$/;
 
 /**
+ * Longest filename base this module will produce. Windows caps a whole path
+ * at 260 characters (MAX_PATH) unless long paths are enabled, and the base is
+ * joined to a user-chosen directory plus the format extension. A template like
+ * "{name} - {date} {time} {codec} {res}" applied to a long source name used to
+ * render a base well past that, so the export died with ENOENT after the
+ * encode finished. 120 leaves room for a deep directory and the extension.
+ */
+const MAX_BASE_NAME_LENGTH = 120;
+
+/**
  * Replace illegal filename characters so the rendered name survives Windows.
  *
  * @param {string} name
@@ -85,6 +95,18 @@ function buildTemplateVars(ctx = {}) {
 }
 
 /**
+ * Cut a base name to MAX_BASE_NAME_LENGTH characters. Counted by code point so
+ * a truncation cannot split an emoji (or any other surrogate pair) into a lone
+ * half, which Windows renders as a replacement character. Cutting can land on
+ * a dot or space, so the Windows-illegal trailer is stripped again afterwards.
+ */
+function capBaseName(name) {
+  if (name.length <= MAX_BASE_NAME_LENGTH) return name;
+  const cut = Array.from(name).slice(0, MAX_BASE_NAME_LENGTH).join('');
+  return cut.replace(TRAILING_DOTS, '').trim();
+}
+
+/**
  * Render a template to a safe filename base (no extension).
  *
  * @param {string} template - raw template, e.g. "{name} - Trimmed"
@@ -98,11 +120,12 @@ function renderFilenameTemplate(template, vars, fallback = 'clip') {
     const value = vars ? vars[key] : undefined;
     return value !== undefined && value !== null ? String(value) : match;
   });
-  const safe = sanitizeFilename(rendered);
+  const safe = capBaseName(sanitizeFilename(rendered));
   return safe || fallback;
 }
 
 module.exports = {
+  MAX_BASE_NAME_LENGTH,
   sanitizeFilename,
   formatDate,
   formatTime,

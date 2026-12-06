@@ -33,8 +33,7 @@ describe('showSaveDialog', () => {
     ['clip.gif', { name: 'Animated GIF', extensions: ['gif'] }],
     ['clip.mp3', { name: 'MP3 Audio', extensions: ['mp3'] }],
     ['clip.MP4', { name: 'MP4 Video', extensions: ['mp4'] }],
-    ['clip.unknown', { name: 'MP4 Video', extensions: ['mp4'] }],
-    ['clip', { name: 'MP4 Video', extensions: ['mp4'] }]
+    ['clip.unknown', { name: 'MP4 Video', extensions: ['mp4'] }]
   ])('offers the filter for %s', async (defaultPath, expectedFilter) => {
     dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: defaultPath });
 
@@ -44,6 +43,27 @@ describe('showSaveDialog', () => {
       defaultPath,
       filters: [expectedFilter, ALL_FILES]
     });
+  });
+
+  test('adds the format extension to a typed name that has none', async () => {
+    // The dialog was opened for an MP4. A bare typed name must still reach
+    // FFmpeg with a suffix, or it has no muxer to pick.
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\final' });
+    await expect(showSaveDialog('clip.mp4')).resolves.toBe('C:\\out\\final.mp4');
+
+    // The extension follows the offered filter, not a hardcoded one.
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'final' });
+    await expect(showSaveDialog('clip.webm')).resolves.toBe('final.webm');
+  });
+
+  test('leaves a path that already has an extension alone', async () => {
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'clip.final.mp4' });
+    await expect(showSaveDialog('clip.mp4')).resolves.toBe('clip.final.mp4');
+  });
+
+  test('treats a trailing dot as no extension', async () => {
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\clip.' });
+    await expect(showSaveDialog('clip.gif')).resolves.toBe('C:\\out\\clip.gif');
   });
 
   test('returns null when the user cancels', async () => {

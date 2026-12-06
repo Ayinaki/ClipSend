@@ -658,6 +658,83 @@ describe('built renderer bundle (smoke)', () => {
     expect(mergeOptions).toMatchObject({ audioOnly: true, format: 'mp3', skipConvert: true });
   });
 
+  test('a merged video export pre-encodes clipsend-seg files and cleans them up', async () => {
+    await loadTrimForDeadAir();
+    const format = document.getElementById('format-select');
+    format.value = 'mp4';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 5, endSec: 7 }],
+        removedSec: 2,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+
+    // MP4 keeps both output modes; the default (merged) is what this covers.
+    expect(document.getElementById('export-mode-select').value).toBe('merged');
+
+    window.clipSend.getTempPath = jest.fn(async () => 'C:\\Temp');
+    window.clipSend.resolveMergeDestination = jest.fn(async () => 'C:\\out.mp4');
+    window.clipSend.calculatePlan = jest.fn(async ({ trimIn, trimOut }) => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, clipDuration: trimOut - trimIn,
+        audioBitrateKbps: 128, targetSizeMB: 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.startExport = jest.fn(async ({ outputPath }) => ({
+      success: true, filePath: outputPath, finalSizeMB: '0.1'
+    }));
+    window.clipSend.startMerge = jest.fn(async () => ({
+      success: true, filePath: 'C:\\out.mp4', finalSizeMB: '0.2', strategy: 'concat_demuxer'
+    }));
+    window.clipSend.cleanupFiles = jest.fn(async () => ({}));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    document.getElementById('export-btn').click();
+    for (let i = 0; i < 20 && !window.clipSend.startMerge.mock.calls.length; i++) {
+      await flushAsync();
+    }
+    await flushAsync();
+
+    // One pre-encoded MP4 per kept range, named for the startup temp sweep.
+    expect(window.clipSend.startExport).toHaveBeenCalledTimes(2);
+    const segmentPaths = window.clipSend.startExport.mock.calls.map(call => call[0].outputPath);
+    for (const segmentPath of segmentPaths) {
+      expect(segmentPath.startsWith('C:\\Temp\\clipsend-seg-')).toBe(true);
+      expect(segmentPath.endsWith('.mp4')).toBe(true);
+    }
+
+    // The merge consumes exactly those segments and must not reconvert them.
+    expect(window.clipSend.startMerge).toHaveBeenCalledTimes(1);
+    const [mergePaths, mergeDest, mergeTrims, mergeOptions] = window.clipSend.startMerge.mock.calls[0];
+    expect(mergePaths).toEqual(segmentPaths);
+    expect(mergeDest).toBe('C:\\out.mp4');
+    expect(mergeTrims).toEqual([]);
+    expect(mergeOptions).toMatchObject({ skipConvert: true, format: 'mp4', audioOnly: false });
+
+    // The segment temps are handed back to main for deletion once joined.
+    expect(window.clipSend.cleanupFiles).toHaveBeenCalledTimes(1);
+    expect(window.clipSend.cleanupFiles.mock.calls[0][0]).toEqual(segmentPaths);
+
+    // And the real success path runs: the modal points at the merged file.
+    expect(document.getElementById('export-modal').style.display).toBe('flex');
+    expect(document.getElementById('export-saved-to').textContent).toContain('C:\\out.mp4');
+  });
+
   test('Escape dismisses the review without applying or leaving preview bands', async () => {
     await loadTrimForDeadAir();
     window.clipSend.detectDeadAir.mockResolvedValue({

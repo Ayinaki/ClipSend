@@ -3,6 +3,21 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 
+// A locked file, a disconnected network share or a drive that has gone to
+// sleep can make ffprobe wait forever (the open/read never returns). Without a
+// cap, Open File hangs on "Probing..." with no way out, so every probe and
+// thumbnail call gets the same deadline.
+const FFPROBE_TIMEOUT_MS = 30000;
+// The one message a timed-out read shows. The raw ffprobe text ("spawn ...
+// killed") tells the user nothing they can act on.
+const UNREADABLE_FILE_MESSAGE =
+  "Couldn't read this file. It may be locked or on a slow drive. Try again.";
+
+/** True when execFile killed the child because it hit its `timeout`. */
+function isTimeoutError(error) {
+  return Boolean(error && (error.killed === true || error.code === 'ETIMEDOUT' || error.signal === 'SIGTERM'));
+}
+
 let ffprobePath = path.join(__dirname, '..', 'bin', 'ffprobe.exe');
 if (ffprobePath.includes('app.asar')) {
   ffprobePath = ffprobePath.replace('app.asar', 'app.asar.unpacked');
@@ -113,7 +128,10 @@ function runFfprobe(filePath) {
       filePath
     ];
 
-    execFile(ffprobePath, args, { maxBuffer: 100 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(ffprobePath, args, { maxBuffer: 100 * 1024 * 1024, windowsHide: true, timeout: FFPROBE_TIMEOUT_MS }, (error, stdout, stderr) => {
+      if (isTimeoutError(error)) {
+        return reject(new Error(UNREADABLE_FILE_MESSAGE));
+      }
       if (error) {
         return reject(new Error(`ffprobe error: ${error.message}\nstderr: ${stderr}`));
       }
@@ -207,7 +225,7 @@ async function extractThumbnail(filePath, tempDir) {
       return reject(new Error(`ffmpeg not found at ${ffmpegPath}`));
     }
     
-    const tempName = `thumb-${Date.now()}-${Math.floor(Math.random() * 1000)}.jpg`;
+    const tempName = `clipsend-thumb-${Date.now()}-${Math.floor(Math.random() * 1000)}.jpg`;
     const outputPath = path.join(tempDir, tempName);
     
     const args = [
@@ -222,7 +240,17 @@ async function extractThumbnail(filePath, tempDir) {
       outputPath
     ];
     
-    execFile(ffmpegPath, args, { maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(ffmpegPath, args, { maxBuffer: 10 * 1024 * 1024, windowsHide: true, timeout: FFPROBE_TIMEOUT_MS }, (error, stdout, stderr) => {
+      // A timed-out extraction can leave a partial jpg behind, and retrying at
+      // 0s would only spend another full deadline on the same unreadable file.
+      // The clip still opens; it just has no thumbnail. Remove the partial so
+      // the failure does not wait a day for the startup sweep.
+      if (isTimeoutError(error)) {
+        try {
+          if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+        } catch (e) { /* best effort */ }
+        return resolve(null);
+      }
       if (fs.existsSync(outputPath)) {
         createdThumbnails.add(outputPath);
         // pathToFileURL percent-encodes correctly; string concatenation would
@@ -238,7 +266,13 @@ async function extractThumbnail(filePath, tempDir) {
           '-q:v', '3',
           outputPath
         ];
-        execFile(ffmpegPath, argsFallback, { maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error2) => {
+        execFile(ffmpegPath, argsFallback, { maxBuffer: 10 * 1024 * 1024, windowsHide: true, timeout: FFPROBE_TIMEOUT_MS }, (error2) => {
+          if (isTimeoutError(error2)) {
+            try {
+              if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+            } catch (e) { /* best effort */ }
+            return resolve(null);
+          }
           if (fs.existsSync(outputPath)) {
             createdThumbnails.add(outputPath);
             resolve({ url: pathToFileURL(outputPath).href, tempPath: outputPath });

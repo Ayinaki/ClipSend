@@ -112,3 +112,101 @@ describe('GifExporter spawn error handling', () => {
     ).rejects.toThrow(/ffmpeg not found/);
   });
 });
+
+/**
+ * The descension loop repeatedly re-encodes an over-size GIF with cheaper
+ * settings. The order is a product decision (drop frame rate before
+ * resolution, resolution before quality), so it is pinned here: a reorder
+ * would trade sharpness for smoothness without anyone noticing.
+ */
+describe('GifExporter size descension', () => {
+  const OUTPUT = 'C:\\out\\clip.gif';
+  let spawnCalls;
+  let unlinked;
+  let renamed;
+
+  function gifskiArgs() {
+    return spawnCalls
+      .filter((call) => /gifski\.exe$/i.test(call[0]))
+      .map((call) => call[1]);
+  }
+
+  const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    spawnCalls = [];
+    unlinked = [];
+    renamed = [];
+    // Attempts 1-6 overshoot the 1 MB cap (0.95 MB with the safety margin);
+    // attempt 7 finally fits, so all three descension levers run in sequence.
+    const attemptSizes = [2e6, 2e6, 2e6, 2e6, 2e6, 2e6, 900000];
+    let statIndex = 0;
+
+    child_process.spawn.mockImplementation((bin, args) => {
+      spawnCalls.push([bin, args]);
+      const proc = { stderr: { on: jest.fn() }, on: jest.fn(), kill: jest.fn() };
+      // The exporter resolves each child on 'close' and a mocked child never
+      // exits by itself, so complete every spawn on the next tick with code 0.
+      proc.on.mockImplementation((event, callback) => {
+        if (event === 'close') setImmediate(() => callback(0));
+      });
+      return proc;
+    });
+
+    fs.existsSync.mockReturnValue(true);
+    fs.statSync.mockImplementation(() => ({
+      size: attemptSizes[Math.min(statIndex++, attemptSizes.length - 1)]
+    }));
+    fs.unlinkSync.mockImplementation((tempPath) => { unlinked.push(tempPath); });
+    fs.renameSync.mockImplementation((from, to) => { renamed.push([from, to]); });
+
+    gifExporter.cancelled = false;
+    gifExporter.shuttingDown = false;
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('lowers frame rate, then scale, then quality, and promotes the attempt that fits', async () => {
+    const progress = [];
+    const result = await gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      targetSizeMB: 1,
+      width: 640
+    }, OUTPUT, (percent) => progress.push(percent));
+
+    expect(result.success).toBe(true);
+    expect(typeof result.finalSizeMB).toBe('number');
+    expect(result.warning).toBeUndefined();
+
+    const attempts = gifskiArgs();
+    expect(attempts).toHaveLength(7);
+    const fps = attempts.map((args) => flagValue(args, '-r'));
+    const widths = attempts.map((args) => Number(flagValue(args, '-W')));
+    const quality = attempts.map((args) => flagValue(args, '-Q'));
+
+    // Frame rate descends first, one step per attempt, and stays there.
+    expect(fps).toEqual(['30', '25', '24', '24', '24', '24', '24']);
+    // The second attempt still uses the full width: rate fell before scale.
+    expect(widths[0]).toBe(640);
+    expect(widths[1]).toBe(640);
+    // Scale then steps down while quality is untouched.
+    expect(widths.slice(3)).toEqual([544, 448, 352, 352]);
+    expect(quality.slice(0, 6)).toEqual(['90', '90', '90', '90', '90', '90']);
+    // Only when scale cannot drop any further does quality fall.
+    expect(quality[6]).toBe('75');
+
+    // The fitting attempt replaces the destination; nothing is left behind.
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0][1]).toBe(OUTPUT);
+    expect(renamed[0][0]).toMatch(/\.attempt7\.gif$/);
+    expect(unlinked.filter((p) => /\.attempt\d+\.gif$/.test(p))).toHaveLength(6);
+    expect(unlinked.filter((p) => /\.y4m$/.test(p))).toHaveLength(1);
+
+    // Each attempt is an indeterminate step for the taskbar, not a percent.
+    expect(progress).toEqual(expect.arrayContaining([-1, -4, -7]));
+  });
+});

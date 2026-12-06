@@ -16,6 +16,7 @@ let mockSaveDialogResult = null;
 let mockOpenImageResult = null;
 let mockEncodeImpl = null;
 let mockMergeTargetPath = null;
+let mockCompatClips = [];
 
 jest.mock('electron', () => ({
   ipcMain: {
@@ -72,7 +73,7 @@ jest.mock('../main/encoder', () => ({
 jest.mock('../main/merger', () => ({
   Merger: class {
     async checkCompatibility() {
-      return { compatible: true, clips: [] };
+      return { compatible: true, clips: mockCompatClips };
     }
     async runMerge(filePaths, outputPath) {
       mockMergeTargetPath = outputPath;
@@ -178,6 +179,7 @@ beforeEach(() => {
   mockOpenImageResult = null;
   mockEncodeImpl = null;
   mockMergeTargetPath = null;
+  mockCompatClips = [];
   require('../main/gif-exporter').runEncode.mockReset();
   delete mockStoreData.defaultExportDirectory;
   delete mockStoreData.recentFiles;
@@ -357,6 +359,50 @@ describe('export:start destination safety', () => {
   });
 });
 
+describe('export job lock', () => {
+  test('refuses a second job while one is running, then accepts the next', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-lock-'));
+    created.push(dir);
+    const source = tempFile('lock-source.mp4');
+    mockStoreData.defaultExportDirectory = dir;
+
+    let release;
+    let signalStarted;
+    const started = new Promise((resolve) => { signalStarted = resolve; });
+    mockEncodeImpl = () => new Promise((resolve) => {
+      release = () => resolve({ success: true, filePath: path.join(dir, 'locked.mp4'), finalSizeMB: 1 });
+      signalStarted();
+    });
+
+    const sender = { isDestroyed: () => false, send: jest.fn() };
+    const first = handler('export:start')(sender, {
+      mediaInfo: { filePath: source },
+      trimIn: 0,
+      trimOut: 5,
+      settings: { outputFormat: 'mp4' }
+    });
+
+    // The claim happens before the first await, so a second channel is
+    // refused even though the first encode has not finished.
+    const busy = await handler('merge:export')(sender, { filePaths: [], trims: [], options: {} });
+    expect(busy.success).toBe(false);
+    expect(busy.error).toMatch(/wait for the current export to finish/i);
+
+    await started;
+    release();
+    await expect(first).resolves.toMatchObject({ success: true });
+
+    mockEncodeImpl = null;
+    const next = await handler('export:start')(sender, {
+      mediaInfo: { filePath: source },
+      trimIn: 0,
+      trimOut: 5,
+      settings: { outputFormat: 'mp4' }
+    });
+    expect(next.success).toBe(true);
+  });
+});
+
 describe('isSegmentOutputPath', () => {
   test('accepts only clipsend-seg files in temp with the planned extension', () => {
     const plan = makePlan({ outputFormat: 'webm' });
@@ -465,6 +511,62 @@ describe('merge:export destination safety', () => {
     expect(path.dirname(mockMergeTargetPath)).toBe(tempRoot);
     expect(fs.existsSync(dest)).toBe(true);
     expect(fs.existsSync(mockMergeTargetPath)).toBe(false);
+  });
+
+  test('refuses an MP3 merge of clips with no audio tracks', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-mp3-'));
+    created.push(dir);
+    const clipA = tempFile('silent-a.mp4');
+    const clipB = tempFile('silent-b.mp4');
+    mockSaveDialogResult = path.join(dir, 'merged.mp3');
+    const dest = await handler('merge:resolveDestination')(null, { format: 'mp3' });
+    mockCompatClips = [
+      { duration: 5, audioTracks: [] },
+      { duration: 5, audioTracks: [] }
+    ];
+
+    const response = await handler('merge:export')(
+      { sender: { isDestroyed: () => false, send: jest.fn() } },
+      {
+        filePaths: [clipA, clipB],
+        outputPath: dest,
+        trims: [],
+        options: { format: 'mp3' }
+      }
+    );
+
+    expect(response.success).toBe(false);
+    expect(response.error).toMatch(/no audio tracks/i);
+    // Refused before the join: no merged file was written anywhere.
+    expect(mockMergeTargetPath).toBeNull();
+    expect(fs.existsSync(dest)).toBe(false);
+  });
+
+  test('an MP3 merge keeps working when the clips carry audio', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-mp3-ok-'));
+    created.push(dir);
+    const clipA = tempFile('tone-a.mp4');
+    const clipB = tempFile('tone-b.mp4');
+    mockSaveDialogResult = path.join(dir, 'joined.mp3');
+    const dest = await handler('merge:resolveDestination')(null, { format: 'mp3' });
+    // The second clip's chosen track is ordinal 1, not 0. Only the selected
+    // track counts, so a present-but-unselected track must not decide this.
+    mockCompatClips = [
+      { duration: 5, audioTracks: [{ audioOrdinal: 0, codec: 'aac' }] },
+      { duration: 5, audioTracks: [{ audioOrdinal: 1, codec: 'aac' }] }
+    ];
+
+    const response = await handler('merge:export')(
+      { sender: { isDestroyed: () => false, send: jest.fn() } },
+      {
+        filePaths: [clipA, clipB],
+        outputPath: dest,
+        trims: [{ audioOrdinal: 0 }, { audioOrdinal: 1 }],
+        options: { format: 'mp3' }
+      }
+    );
+
+    expect(response.success).toBe(true);
   });
 
   test('refuses a destination that is one of its own clips', async () => {
