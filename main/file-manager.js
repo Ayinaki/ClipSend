@@ -1,5 +1,6 @@
 const { dialog } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 /**
  * Save-dialog filters per export container.
@@ -58,25 +59,62 @@ async function openMultipleFilesDialog() {
   return filePaths;
 }
 
-async function showSaveDialog(defaultPath) {
-  const filter = saveFilterFor(defaultPath);
-  const { canceled, filePath } = await dialog.showSaveDialog({
-    title: 'Save Exported File',
-    defaultPath: defaultPath,
-    filters: [filter, { name: 'All Files', extensions: ['*'] }]
-  });
-
-  if (canceled || !filePath) {
-    return null;
-  }
-  // A user who clears the name and types a bare one leaves the dialog with no
-  // extension. FFmpeg picks the muxer from the suffix, so the export then fails
-  // with "Unable to find a suitable output format" after the whole encode.
-  // The filter that was offered names the container, so put its extension back.
-  // A trailing dot counts as no extension: `clip.` is not a muxer hint either.
+/**
+ * Put the offered filter's extension back on a typed name that has none. A
+ * trailing dot counts as no extension: `clip.` is not a muxer hint either.
+ * FFmpeg picks the muxer from the suffix, so without this the export fails
+ * with "Unable to find a suitable output format" after the whole encode.
+ */
+function completeExtension(filePath, filter) {
   const ext = path.extname(filePath);
   if (ext && ext !== '.') return filePath;
   return `${filePath.replace(/\.$/, '')}.${filter.extensions[0]}`;
+}
+
+/**
+ * Ask before replacing a file the save dialog never showed the user. Windows
+ * only confirms the exact path typed into the dialog, so adding `.mp4` to a
+ * bare `final` can land on an existing `final.mp4` with no prompt at all.
+ * Returns true only when the user chose Replace.
+ */
+async function confirmReplace(filePath) {
+  const ext = path.extname(filePath).slice(1);
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    buttons: ['Replace', 'Cancel'],
+    // Cancel is the default: a stray Enter must not replace a file.
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Replace existing file?',
+    message: `${path.basename(filePath)} already exists.`,
+    detail: `${filePath}\n\nClipSend added the .${ext} extension after the name was typed, ` +
+      'so Windows never asked about this file. Replace it?'
+  });
+  return response === 0;
+}
+
+async function showSaveDialog(defaultPath) {
+  const filter = saveFilterFor(defaultPath);
+  const open = (startPath) => dialog.showSaveDialog({
+    title: 'Save Exported File',
+    defaultPath: startPath,
+    filters: [filter, { name: 'All Files', extensions: ['*'] }]
+  });
+
+  let { canceled, filePath } = await open(defaultPath);
+  while (!canceled && filePath) {
+    const completed = completeExtension(filePath, filter);
+    // A path the dialog returned unchanged was already confirmed by Windows;
+    // a completed one needs its own check when something is already there.
+    if (completed === filePath || !fs.existsSync(completed)) return completed;
+    if (await confirmReplace(completed)) return completed;
+    // "No" is not a cancel: reopen at the completed name so the OS overwrite
+    // prompt covers the file that will actually be written. Looping is fine,
+    // each pass is a deliberate choice by the user.
+    ({ canceled, filePath } = await open(completed));
+  }
+  return null;
 }
 
 async function pickDirectoryDialog() {

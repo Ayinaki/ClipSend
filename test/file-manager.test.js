@@ -7,10 +7,14 @@
 jest.mock('electron', () => ({
   dialog: {
     showOpenDialog: jest.fn(),
-    showSaveDialog: jest.fn()
+    showSaveDialog: jest.fn(),
+    showMessageBox: jest.fn()
   }
 }));
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { dialog } = require('electron');
 const {
   openFileDialog,
@@ -22,8 +26,23 @@ const {
 
 const ALL_FILES = { name: 'All Files', extensions: ['*'] };
 
+// Real folders for the overwrite cases: the module stats the completed path,
+// and a fake C:\ path would test the mock instead of that check.
+const createdDirs = [];
+function tempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipsend-save-dialog-'));
+  createdDirs.push(dir);
+  return dir;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+afterEach(() => {
+  for (const dir of createdDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe('showSaveDialog', () => {
@@ -46,14 +65,77 @@ describe('showSaveDialog', () => {
   });
 
   test('adds the format extension to a typed name that has none', async () => {
+    const dir = tempDir();
     // The dialog was opened for an MP4. A bare typed name must still reach
-    // FFmpeg with a suffix, or it has no muxer to pick.
-    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\final' });
-    await expect(showSaveDialog('clip.mp4')).resolves.toBe('C:\\out\\final.mp4');
+    // FFmpeg with a suffix, or it has no muxer to pick. Nothing exists at the
+    // completed path, so there is nothing to confirm.
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'final') });
+    await expect(showSaveDialog(path.join(dir, 'clip.mp4'))).resolves.toBe(path.join(dir, 'final.mp4'));
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
 
     // The extension follows the offered filter, not a hardcoded one.
-    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'final' });
-    await expect(showSaveDialog('clip.webm')).resolves.toBe('final.webm');
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'bare') });
+    await expect(showSaveDialog(path.join(dir, 'clip.webm'))).resolves.toBe(path.join(dir, 'bare.webm'));
+  });
+
+  test('asks before replacing the file the added extension points at, and No keeps it', async () => {
+    const dir = tempDir();
+    const existing = path.join(dir, 'final.mp4');
+    fs.writeFileSync(existing, 'previous export');
+    dialog.showSaveDialog
+      // The user typed a bare name, so Windows only confirmed `final`.
+      .mockResolvedValueOnce({ canceled: false, filePath: path.join(dir, 'final') })
+      .mockResolvedValueOnce({ canceled: true, filePath: undefined });
+    dialog.showMessageBox.mockResolvedValue({ response: 1 }); // Cancel
+
+    await expect(showSaveDialog(path.join(dir, 'clip.mp4'))).resolves.toBeNull();
+
+    // The confirmation names the full path and defaults to Cancel.
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    const prompt = dialog.showMessageBox.mock.calls[0][0];
+    expect(prompt.detail).toContain(existing);
+    expect(prompt.buttons).toEqual(['Replace', 'Cancel']);
+    expect(prompt.defaultId).toBe(1);
+
+    // Nothing was replaced at this layer or any other.
+    expect(fs.readFileSync(existing, 'utf8')).toBe('previous export');
+
+    // No reopened the dialog at the completed name, so Windows prompts for the
+    // file that would actually be written.
+    expect(dialog.showSaveDialog).toHaveBeenCalledTimes(2);
+    expect(dialog.showSaveDialog.mock.calls[1][0].defaultPath).toBe(existing);
+  });
+
+  test('a Yes returns the completed path and nothing is written yet', async () => {
+    const dir = tempDir();
+    const existing = path.join(dir, 'final.mp4');
+    fs.writeFileSync(existing, 'previous export');
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'final') });
+    dialog.showMessageBox.mockResolvedValue({ response: 0 }); // Replace
+
+    await expect(showSaveDialog(path.join(dir, 'clip.mp4'))).resolves.toBe(existing);
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showSaveDialog.mock.calls[0][0].defaultPath).toBe(path.join(dir, 'clip.mp4'));
+    // The export promotes its finished sibling over this path; the dialog
+    // layer itself must not touch the existing file.
+    expect(fs.readFileSync(existing, 'utf8')).toBe('previous export');
+  });
+
+  test('a reopened dialog already names the completed file, so Windows confirms it', async () => {
+    const dir = tempDir();
+    const existing = path.join(dir, 'final.mp4');
+    fs.writeFileSync(existing, 'previous export');
+    dialog.showSaveDialog
+      .mockResolvedValueOnce({ canceled: false, filePath: path.join(dir, 'final') })
+      // Second pass: the default already carries .mp4, so this is the exact
+      // path Windows asked about when the user pressed Save.
+      .mockResolvedValueOnce({ canceled: false, filePath: existing });
+    dialog.showMessageBox.mockResolvedValue({ response: 1 }); // No, then retype
+
+    await expect(showSaveDialog(path.join(dir, 'clip.mp4'))).resolves.toBe(existing);
+    // One confirmation only: the second path came back confirmed by the OS.
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialog.showSaveDialog.mock.calls[1][0].defaultPath).toBe(existing);
   });
 
   test('leaves a path that already has an extension alone', async () => {
@@ -62,8 +144,10 @@ describe('showSaveDialog', () => {
   });
 
   test('treats a trailing dot as no extension', async () => {
-    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: 'C:\\out\\clip.' });
-    await expect(showSaveDialog('clip.gif')).resolves.toBe('C:\\out\\clip.gif');
+    const dir = tempDir();
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'clip.') });
+    await expect(showSaveDialog(path.join(dir, 'clip.gif'))).resolves.toBe(path.join(dir, 'clip.gif'));
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
   });
 
   test('returns null when the user cancels', async () => {

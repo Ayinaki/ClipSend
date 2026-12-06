@@ -1,5 +1,12 @@
 window.changelogData = [
   {
+    "version": "v2.5.5: Overwrite Confirmation",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Typing a name without an extension and saving over an existing file now asks first. ClipSend adds the format's extension after the save dialog closes, so Windows never confirmed the path that gets written; ClipSend now names the file, asks before replacing it, and reopens the save dialog with the corrected name if you say no."
+    ]
+  },
+  {
     "version": "v2.5.4: Slow Files, Temp Files & Merge Fixes",
     "date": "December 2026",
     "changes": [
