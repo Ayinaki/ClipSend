@@ -1108,24 +1108,6 @@ async function registerIpcHandlers() {
       resolveCpuEncoder
     });
 
-    // Disk-space preflight (merge): the intermediate merge output and the
-    // final converted file coexist while post-converting (WebM retries keep a
-    // fresh copy of the intermediate per attempt), so budget for the worst
-    // combination on the destination drive.
-    let sourceBytes = 0;
-    for (const fp of filePaths) {
-      try { sourceBytes += (await fs.promises.stat(fp)).size; } catch (e) { /* ignore */ }
-    }
-    const sourceMB = sourceBytes / (1024 * 1024);
-    try {
-      await assertDiskSpaceFor(path.dirname(outputPath), estimateRequiredBytes({
-        estimatedSizeMB: postTargetSizeMB || sourceMB,
-        mergeIntermediateMB: (needsPostConvert ? sourceMB : 0) + (isWebmRetry ? sourceMB : 0)
-      }));
-    } catch (e) {
-      setTaskbarError(win);
-      return { success: false, error: e.message };
-    }
     let mergeOutputPath = outputPath;
     let mergeTempFile = null;
     if (needsPostConvert) {
@@ -1137,6 +1119,32 @@ async function registerIpcHandlers() {
         `clipsend-merge-${Date.now()}-${Math.floor(Math.random() * 10000)}.mp4`
       );
       mergeOutputPath = mergeTempFile;
+    }
+
+    // Disk-space preflight (merge): the intermediate merge output and the
+    // final converted file coexist while post-converting (WebM retries keep a
+    // fresh copy of the intermediate per attempt), so budget for the worst
+    // combination on the destination drive. The intermediate itself goes to
+    // the temp drive, which gets its own check so a full system drive cannot
+    // pass this gate and fail halfway through the join.
+    let sourceBytes = 0;
+    for (const fp of filePaths) {
+      try { sourceBytes += (await fs.promises.stat(fp)).size; } catch (e) { /* ignore */ }
+    }
+    const sourceMB = sourceBytes / (1024 * 1024);
+    try {
+      await assertDiskSpaceFor(path.dirname(outputPath), estimateRequiredBytes({
+        estimatedSizeMB: postTargetSizeMB || sourceMB,
+        mergeIntermediateMB: (needsPostConvert ? sourceMB : 0) + (isWebmRetry ? sourceMB : 0)
+      }));
+      if (mergeTempFile) {
+        await assertDiskSpaceFor(path.dirname(mergeTempFile), estimateRequiredBytes({
+          mergeIntermediateMB: sourceMB
+        }));
+      }
+    } catch (e) {
+      setTaskbarError(win);
+      return { success: false, error: e.message };
     }
 
     // On success postConvertMerged renames the intermediate into place; on

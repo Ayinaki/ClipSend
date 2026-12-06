@@ -175,6 +175,26 @@ describe('merge destination safety', () => {
     expect(leftoverFiles('.convert-')).toEqual([]);
   });
 
+  test('keepInput leaves the intermediate for a lower-bitrate retry', async () => {
+    const inputPath = writeFile('retry-input.mp4', 'intermediate');
+    const finalPath = writeFile('retry-final.mp4', 'previous export');
+    merger._runProcess = jest.fn(async (args) => {
+      fs.writeFileSync(args[args.length - 1], 'converted', 'utf8');
+    });
+
+    await merger.postConvertMerged(inputPath, {
+      format: 'mp4',
+      codec: 'h264',
+      encoder: 'libx264',
+      finalPath,
+      keepInput: true
+    });
+
+    expect(readFile(finalPath)).toBe('converted');
+    // The retry still needs its source after a successful first attempt.
+    expect(readFile(inputPath)).toBe('intermediate');
+  });
+
   test('a successful in-place conversion replaces the merged file in one step', async () => {
     const mergedPath = writeFile('merged.mp4', 'previous merge');
     merger._runProcess = jest.fn(async (args) => {

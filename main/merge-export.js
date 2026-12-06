@@ -145,6 +145,9 @@ function createMergeConverter({
           encoder,
           hasAudio: plan.hasAudio,
           finalPath: attemptFinal,
+          // A later size attempt still needs its input. The final attempt (or
+          // the only one) lets the merger drop the intermediate as usual.
+          keepInput: i < targets.length - 1,
           onProgress: onProgress
             ? (pct) => onProgress(Math.round(pct), `Converting to ${convertLabel}...`)
             : undefined

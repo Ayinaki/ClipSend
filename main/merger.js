@@ -1135,7 +1135,7 @@ class Merger {
    * than the default MP4 + native + no-size-cap output. Returns the final path
    * and size; the intermediate MP4 is removed.
    */
-  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, onProgress } = {}) {
+  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, keepInput = false, onProgress } = {}) {
     if (this.shuttingDown) throw new Error('Merge cancelled by user.');
     const isAv1 = codec === 'av1';
     const isVp9 = codec === 'vp9';
@@ -1358,8 +1358,9 @@ class Merger {
       throw err;
     }
     // Drop the merge intermediate once its replacement is in place. When the
-    // conversion was in place, the rename above already replaced it.
-    if (!isSamePath(inputPath, targetPath)) {
+    // conversion was in place, the rename above already replaced it. A caller
+    // that will retry at a lower target keeps the input for the next attempt.
+    if (!keepInput && !isSamePath(inputPath, targetPath)) {
       await discardFile(inputPath);
     }
 

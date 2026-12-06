@@ -178,6 +178,24 @@ describe('runConvertWithSizeRetry', () => {
     expect(result.path).toBe('C:\\out\\final.webm');
   });
 
+  test('an MP4 retry keeps the merge intermediate until the last attempt', async () => {
+    const { converter, merger } = makeConverter({ sizes: [15, 12, 8] });
+    const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 10 });
+    const result = await converter.runConvertWithSizeRetry({
+      plan,
+      ...convertArgs()
+    });
+
+    expect(merger.postConvertMerged).toHaveBeenCalledTimes(3);
+    for (const call of merger.calls) {
+      expect(call.input).toBe('C:\\out\\merged.mp4');
+    }
+    expect(merger.calls[0].options.keepInput).toBe(true);
+    expect(merger.calls[1].options.keepInput).toBe(true);
+    expect(merger.calls[2].options.keepInput).toBe(false);
+    expect(result.sizeMB).toBe(8);
+  });
+
   test('a failed first attempt propagates; a failed retry keeps the previous result', async () => {
     const ok = makeConverter({ sizes: [12, 8] });
     ok.merger.postConvertMerged
