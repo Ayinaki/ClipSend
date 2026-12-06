@@ -1341,17 +1341,23 @@ async function registerIpcHandlers() {
     const cleanupMergeTemp = async (result) => {
       if (!mergeTempFile || !fs.existsSync(mergeTempFile)) return result;
       if (result && result.filePath === mergeTempFile) {
+        let preservedPath = null;
         try {
           const dir = path.dirname(outputPath);
           const base = path.basename(outputPath, path.extname(outputPath));
-          const preservedPath = await getUniqueFilePath(path.join(dir, `${base}.mp4`));
+          preservedPath = await getUniqueFilePath(path.join(dir, `${base}.mp4`));
           fs.renameSync(mergeTempFile, preservedPath);
-          // The rename replaced the placeholder with the real file, so this
-          // only forgets the reservation.
-          await settleReservation(preservedPath);
           result.filePath = preservedPath;
           result.strategy = `${result.strategy || 'Merge'} + conversion cancelled (saved as MP4)`;
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+          // The fallback name was reserved before the rename; if the rename
+          // failed (temp and export folders on different drives) the name is
+          // still an empty placeholder and must not stay behind.
+        } finally {
+          // On success the rename left the real file, so this only forgets the
+          // reservation.
+          if (preservedPath) await settleReservation(preservedPath);
+        }
       } else {
         try { fs.unlinkSync(mergeTempFile); } catch (e) { /* ignore */ }
       }

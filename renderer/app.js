@@ -1364,6 +1364,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (outcome === 'cpu-fallback') {
           await doCleanup();
+          // Hand back the reserved merged name before the retry resolves its
+          // destination again, or the retry would take `name (1)` while `name`
+          // is free and only deleted afterwards.
+          if (mergedFinalDest) {
+            try {
+              await window.clipSend.releaseMergeDestination(mergedFinalDest);
+            } catch (e) {
+              // The retry's own destination still resolves; only the name hand
+              // back failed.
+            }
+            mergedFinalDest = null;
+          }
           console.warn("Hardware encoder failed to initialize; retrying with CPU encoding.");
           showWarnings(["Hardware encoding failed to initialize. Retrying export with CPU encoding..."]);
           exportProgressState.isActive = false;
