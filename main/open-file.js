@@ -8,6 +8,28 @@ const VIDEO_EXTENSIONS = Object.freeze(['mp4', 'mkv', 'mov', 'avi', 'webm']);
 const VIDEO_EXTENSION_SET = new Set(VIDEO_EXTENSIONS);
 
 /**
+ * True only for an existing regular file with a supported video extension.
+ * Shared by the argv path (Open With / Send To) and the IPC handlers that
+ * accept a path from the renderer, so both enforce the same rule.
+ *
+ * @param {string} filePath
+ * @param {object} [deps]
+ * @param {Function} [deps.statSync]
+ * @returns {boolean}
+ */
+function isSupportedVideoFile(filePath, deps = {}) {
+  if (typeof filePath !== 'string' || filePath.length === 0) return false;
+  const statSync = deps.statSync || fs.statSync;
+  const ext = path.extname(filePath).slice(1).toLowerCase();
+  if (!VIDEO_EXTENSION_SET.has(ext)) return false;
+  try {
+    return statSync(filePath).isFile();
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
  * Pull existing, supported video files out of a process argv array.
  *
  * A packaged launch starts with the exe path, while `electron .` starts with
@@ -175,6 +197,7 @@ function createOpenFileQueue({ send, isReady = false, batchDelayMs = 0 } = {}) {
 
 module.exports = {
   VIDEO_EXTENSIONS,
+  isSupportedVideoFile,
   filePathsFromArgv,
   createOpenFileQueue
 };

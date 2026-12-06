@@ -575,7 +575,13 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       width,
       height,
       needsScale,
-      frameRate: mediaInfo.frameRate,
+      // GIF extraction is budgeted at 30 fps (GIF_EXTRACT_FPS), and gifski is
+      // already given -r 30. Capping the y4m pass here keeps the bytes written
+      // equal to the bytes the free-space check reserved: a 60 fps source would
+      // otherwise write twice the estimate, and a 120 fps one four times it.
+      frameRate: settings.outputFormat === 'gif'
+        ? (mediaInfo.frameRate ? Math.min(30, mediaInfo.frameRate) : 30)
+        : mediaInfo.frameRate,
       encoder,
       videoBitrateKbps,
       crop: settings.crop,

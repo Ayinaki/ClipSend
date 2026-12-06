@@ -421,6 +421,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   let currentPlan = null;
+  // The exact settings object that produced currentPlan. Export sends the
+  // inputs, not the plan, and main recomputes it; reusing these settings is
+  // what makes the recomputed plan identical to the one the estimate shows.
+  let currentPlanSettings = null;
   let lastPlanOptions = null; // options used for the last shown plan (re-shown after a mode switch back to Trim)
   let lastWarnings = [];      // warnings tied to the last shown plan
   let lastMergeWarnings = []; // warnings tied to the merge clips (titlebar badge/modal in Merge mode)
@@ -849,6 +853,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function clearExportPlan() {
     currentPlan = null;
+    currentPlanSettings = null;
     estimateBar.hide();
     showWarnings([]);
   }
@@ -1013,6 +1018,7 @@ document.addEventListener('DOMContentLoaded', () => {
    */
   function invalidateExportPlan() {
     currentPlan = null;
+    currentPlanSettings = null;
     estimateBar.hide();
     showWarnings([]);
     planScheduler.schedule();
@@ -1152,6 +1158,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (result.success) {
         currentPlan = result.plan;
+        currentPlanSettings = settings;
         lastPlanOptions = { isMp3, outputFormat: settings.outputFormat, mode: settings.mode };
         estimateBar.show(currentPlan, lastPlanOptions);
         const allWarnings = buildPlanWarnings(currentPlan, {
@@ -1250,6 +1257,7 @@ document.addEventListener('DOMContentLoaded', () => {
         exportProgressState.segmentIndex = i;
         const seg = segments[i];
         segPlan = buildSegmentPlan(basePlan, seg, encoderName);
+        let segSettings = currentPlanSettings;
         
         // Re-plan per segment for multi-trim, and also on a hardware-encoder
         // CPU fallback: the original plan's args still point at the failed
@@ -1301,6 +1309,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const edgeFades = cleanupSegmentEdgeFades(seg, timeline && timeline.deadAirPaddingSec);
           settings.audioEdgeFadeInSec = edgeFades.inSec;
           settings.audioEdgeFadeOutSec = edgeFades.outSec;
+          segSettings = settings;
           
           console.log(`[Export] Calculating plan for segment ${i+1}/${segments.length}: in=${seg.in}, out=${seg.out}, mode=${settings.mode}`);
           
@@ -1328,9 +1337,18 @@ document.addEventListener('DOMContentLoaded', () => {
           generatedTempFiles.push(segOutputPath);
         }
 
+        // The plan itself is never trusted across the boundary: main rebuilds
+        // it from these inputs. A single segment reuses the exact settings
+        // behind the shown plan; multi-segment and CPU-fallback segments were
+        // just re-planned above with their own settings.
+        if (!segSettings) {
+          throw new Error('The export settings are out of date. Recalculate the plan and try again.');
+        }
         const result = await window.clipSend.startExport({
-          plan: segPlan,
-          inputFilePath: currentMediaInfo.filePath,
+          mediaInfo: currentMediaInfo,
+          trimIn: seg.in,
+          trimOut: seg.out,
+          settings: segSettings,
           outputPath: segOutputPath
         });
 

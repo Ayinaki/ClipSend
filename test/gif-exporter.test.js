@@ -26,10 +26,24 @@ describe('GifExporter spawn error handling', () => {
     fs.statSync.mockReturnValue({ size: 100 });
     fs.renameSync.mockImplementation(() => {});
     gifExporter.cancelled = false;
+    gifExporter.shuttingDown = false;
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  test('shutdown blocks a new export before extraction starts', async () => {
+    child_process.spawn.mockClear();
+    gifExporter.shutdown();
+
+    await expect(gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      targetSizeMB: 1
+    }, 'out.gif')).rejects.toThrow(/cancelled/i);
+
+    expect(child_process.spawn).not.toHaveBeenCalled();
   });
 
   test('_runFfmpeg rejects when the process emits "error" instead of "close"', async () => {

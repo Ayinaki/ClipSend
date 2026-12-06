@@ -113,7 +113,7 @@ function runFfprobe(filePath) {
       filePath
     ];
 
-    execFile(ffprobePath, args, { maxBuffer: 100 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(ffprobePath, args, { maxBuffer: 100 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
         return reject(new Error(`ffprobe error: ${error.message}\nstderr: ${stderr}`));
       }
@@ -222,7 +222,7 @@ async function extractThumbnail(filePath, tempDir) {
       outputPath
     ];
     
-    execFile(ffmpegPath, args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(ffmpegPath, args, { maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (fs.existsSync(outputPath)) {
         createdThumbnails.add(outputPath);
         // pathToFileURL percent-encodes correctly; string concatenation would
@@ -238,7 +238,7 @@ async function extractThumbnail(filePath, tempDir) {
           '-q:v', '3',
           outputPath
         ];
-        execFile(ffmpegPath, argsFallback, { maxBuffer: 10 * 1024 * 1024 }, (error2) => {
+        execFile(ffmpegPath, argsFallback, { maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error2) => {
           if (fs.existsSync(outputPath)) {
             createdThumbnails.add(outputPath);
             resolve({ url: pathToFileURL(outputPath).href, tempPath: outputPath });

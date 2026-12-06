@@ -102,6 +102,48 @@ function formatStamp(date) {
 }
 
 /**
+ * Last segment of a Windows or POSIX path, with the drive root turned into a
+ * label instead of an empty string. Used only for the report: a support file
+ * gets attached to a public issue, so it names the folder, never the user's
+ * full path.
+ */
+function redactPath(filePath) {
+  const normalized = String(filePath).trim().replace(/[\\/]+$/, '');
+  if (!normalized || /^[A-Za-z]:$/.test(normalized)) return '[set]';
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : '[set]';
+}
+
+/**
+ * Clone a settings snapshot for the report. Recent files keep their display
+ * name only, and folder settings keep their last segment. State, timestamps
+ * and full paths are dropped: they add nothing to a bug report and can name
+ * private folders or files.
+ */
+function redactSettings(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return settings;
+  const copy = { ...settings };
+  if (Array.isArray(copy.recentFiles)) {
+    copy.recentFiles = copy.recentFiles.map((entry) => {
+      const source = entry && typeof entry === 'object' ? entry : {};
+      const name = typeof source.name === 'string' && source.name
+        ? source.name
+        : (typeof source.path === 'string' ? redactPath(source.path) : '');
+      return { name: name || '(unknown)' };
+    });
+  }
+  if (typeof copy.defaultExportDirectory === 'string' && copy.defaultExportDirectory.trim()) {
+    copy.defaultExportDirectory = redactPath(copy.defaultExportDirectory);
+  }
+  // Added by the export handlers; redacted here too so the report stays safe
+  // if the key is present.
+  if (typeof copy.lastExportDirectory === 'string' && copy.lastExportDirectory.trim()) {
+    copy.lastExportDirectory = redactPath(copy.lastExportDirectory);
+  }
+  return copy;
+}
+
+/**
  * Build the report body. Pure: no I/O, no Electron, no clock reads beyond the
  * default timestamp — so tests can pin every value.
  *
@@ -142,7 +184,7 @@ function buildDiagnosticsReport(parts = {}) {
   out.push('');
 
   out.push('-- Settings --');
-  out.push(jsonBlock(p.settings));
+  out.push(jsonBlock(redactSettings(p.settings)));
   out.push('');
 
   out.push('-- Updater log (tail) --');
@@ -293,6 +335,7 @@ module.exports = {
     formatStamp,
     readTail,
     resolveTempDir,
+    redactSettings,
     MAX_BLOCK_LINES,
     UPDATER_LOG_TAIL_LINES,
     NONE,

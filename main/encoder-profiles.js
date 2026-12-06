@@ -336,10 +336,10 @@ function parseFilterCapabilities(stdout) {
  */
 function detectAvailableEncoders(ffmpegPath) {
   return new Promise((resolve) => {
-    execFile(ffmpegPath, ['-encoders'], { maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile(ffmpegPath, ['-encoders'], { maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
       if (error) return resolve(null);
       const caps = parseEncoderCapabilities(stdout);
-      execFile(ffmpegPath, ['-hide_banner', '-filters'], { maxBuffer: 4 * 1024 * 1024 }, (filterError, filterOut) => {
+      execFile(ffmpegPath, ['-hide_banner', '-filters'], { maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (filterError, filterOut) => {
         if (!filterError) {
           const filterCaps = parseFilterCapabilities(filterOut);
           caps.atempo = filterCaps.atempo;

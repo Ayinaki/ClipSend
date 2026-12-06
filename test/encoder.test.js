@@ -24,6 +24,17 @@ describe('Encoder', () => {
     jest.spyOn(fs, 'existsSync').mockReturnValue(true); // Pretend ffmpeg exists
     jest.spyOn(fs, 'statSync').mockReturnValue({ size: 10 * 1024 * 1024 }); // Mock file size 10MB
     jest.spyOn(fs, 'unlinkSync').mockImplementation(() => {});
+    // The encoder now writes to a sibling and promotes it with the promise
+    // API. Automocked fs has no usable fs.promises, so provide one.
+    Object.defineProperty(fs, 'promises', {
+      configurable: true,
+      value: {
+        stat: jest.fn(async () => ({ size: 10 * 1024 * 1024 })),
+        rename: jest.fn(async () => {}),
+        unlink: jest.fn(async () => {}),
+        readdir: jest.fn(async () => [])
+      }
+    });
   });
 
   afterEach(() => {
@@ -106,8 +117,8 @@ describe('Encoder', () => {
     expect(result.success).toBe(false);
     expect(result.cancelled).toBe(true);
     
-    // Should have tried to clean up log files and output file
-    expect(fs.unlinkSync).toHaveBeenCalled();
+    // Should have tried to clean up log files and the sibling it created
+    expect(fs.promises.unlink).toHaveBeenCalled();
   });
 
   it('attaches ffmpegStderr to error on non-zero exit', async () => {
@@ -212,7 +223,7 @@ describe('Encoder', () => {
     expect(progressCalls[progressCalls.length - 1]).toBe(100);
   });
 
-  it('triggers CPU fallback detection when NVENC encoder fails', async () => {
+  it('reports the NVENC failure stderr so the caller can fall back to the CPU', async () => {
     const plan = {
       encoder: 'h264_nvenc',
       clipDuration: 10,
@@ -228,18 +239,14 @@ describe('Encoder', () => {
     const closeHandler = mockProcess.on.mock.calls.find(c => c[0] === 'close')[1];
     closeHandler(1);
 
+    // Capture outside catch so a resolve fails the test instead of passing it.
+    let error = null;
     try {
       await runPromise;
-    } catch (error) {
-      const errText = error.ffmpegStderr || '';
-      const isNvencFailure = (
-        errText.includes('Could not open encoder') ||
-        errText.includes('Cannot load nvcuda.dll') ||
-        errText.includes('No capable devices found') ||
-        errText.includes('OpenEncodeSessionEx failed') ||
-        errText.includes('Initialize failed')
-      );
-      expect(isNvencFailure).toBe(true);
+    } catch (err) {
+      error = err;
     }
+    expect(error).not.toBeNull();
+    expect(error.ffmpegStderr).toContain('OpenEncodeSessionEx failed');
   });
 });

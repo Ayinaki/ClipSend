@@ -21,7 +21,7 @@ const args = [
   '-'
 ];
 
-const child = spawn(ffmpegPath, args);
+const child = spawn(ffmpegPath, args, { windowsHide: true });
 const CHUNK_BUCKET_SIZE = 100;
 const intermediatePeaks = [];
 let leftoverBuffer = null;

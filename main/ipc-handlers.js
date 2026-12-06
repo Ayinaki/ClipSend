@@ -20,7 +20,8 @@ const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
-const { filePathsFromArgv } = require('./open-file');
+const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
+const { isSamePath, isExportLeftover } = require('./output-path');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -167,17 +168,33 @@ async function getUniqueFilePath(basePath) {
 
 // --- Recent files ---
 // Last opened files (trim loads and merge clip adds), newest first. Paths
-// only: nothing about the media is stored, and entries disappear the moment
-// their file does (readRecentFiles prunes missing paths on every read).
+// only: nothing about the media is stored, and a missing path is hidden on
+// read without being dropped (a drive can be unplugged and come back).
 const RECENT_FILES_MAX = 10;
+
+// The stored list is assumed to be an array. A corrupted or hand-edited value
+// is reset once instead of making every Open File fail with a TypeError.
+function readRecentList() {
+  const store = getSettingsStore();
+  const value = store.get('recentFiles');
+  if (Array.isArray(value)) return value;
+  if (value !== undefined && value !== null) store.set('recentFiles', []);
+  return [];
+}
+
+function recentPathKey(filePath) {
+  const resolved = path.resolve(String(filePath));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
 
 function recordRecentFile(filePath) {
   if (typeof filePath !== 'string' || !filePath) return;
-  const current = getSettingsStore().get('recentFiles') || [];
+  const current = readRecentList();
+  const key = recentPathKey(filePath);
   // Re-recording a known file must not wipe the resume state attached to it:
   // reopening the same clip has to keep the trim you left on it.
-  const existing = current.find(e => e && e.path === filePath);
-  const list = current.filter(e => e && e.path !== filePath);
+  const existing = current.find(e => e && typeof e.path === 'string' && recentPathKey(e.path) === key);
+  const list = current.filter(e => e && (!e.path || recentPathKey(e.path) !== key));
   list.unshift({
     path: filePath,
     name: path.basename(filePath),
@@ -195,19 +212,31 @@ function recordRecentFile(filePath) {
 function saveRecentState(filePath, state) {
   if (typeof filePath !== 'string' || !filePath) return false;
   if (!state || typeof state !== 'object') return false;
-  const list = getSettingsStore().get('recentFiles') || [];
-  const entry = list.find(e => e && e.path === filePath);
+  const key = recentPathKey(filePath);
+  const list = readRecentList();
+  const entry = list.find(e => e && typeof e.path === 'string' && recentPathKey(e.path) === key);
   if (!entry) return false;
   entry.state = state;
   getSettingsStore().set('recentFiles', list);
   return true;
 }
 
-function readRecentFiles() {
-  const list = (getSettingsStore().get('recentFiles') || []).filter(e => e && typeof e.path === 'string');
-  const kept = list.filter(e => fs.existsSync(e.path));
-  if (kept.length !== list.length) getSettingsStore().set('recentFiles', kept);
-  return kept;
+/**
+ * Display list, newest first. Entries whose file is temporarily unavailable
+ * (an unplugged drive, an offline share) are hidden for this read but stay in
+ * the store, so reconnecting the drive brings the row and its saved edit back.
+ */
+async function readRecentFiles() {
+  const list = readRecentList().filter(e => e && typeof e.path === 'string');
+  const checked = await Promise.all(list.map(async (entry) => {
+    try {
+      const stats = await fs.promises.stat(entry.path);
+      return stats.isFile() ? entry : null;
+    } catch (e) {
+      return null;
+    }
+  }));
+  return checked.filter(Boolean);
 }
 
 // --- Disk-space preflight ---
@@ -254,6 +283,183 @@ function rememberDeletableExport(filePath) {
   if (deletableExports.size > DELETABLE_EXPORT_LIMIT) {
     deletableExports.delete(deletableExports.values().next().value);
   }
+}
+
+// User destinations main itself handed out (save dialog, unique-name picker).
+// `merge:export` accepts a path from the renderer only when it is in here, so a
+// renderer bug cannot turn the merge into a write anywhere it likes.
+const issuedOutputPaths = new Set();
+const ISSUED_OUTPUT_LIMIT = 50;
+
+function rememberIssuedOutputPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return;
+  const resolved = path.resolve(filePath);
+  issuedOutputPaths.add(resolved);
+  if (issuedOutputPaths.size > ISSUED_OUTPUT_LIMIT) {
+    issuedOutputPaths.delete(issuedOutputPaths.values().next().value);
+  }
+}
+
+// Message frames picked through the native dialog. `util:readImage` returns
+// file bytes as base64, so it accepts only the paths that dialog produced.
+const allowedImagePaths = new Set();
+const ALLOWED_IMAGE_LIMIT = 20;
+
+function rememberAllowedImagePath(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return;
+  const resolved = path.resolve(filePath);
+  allowedImagePaths.add(resolved);
+  if (allowedImagePaths.size > ALLOWED_IMAGE_LIMIT) {
+    allowedImagePaths.delete(allowedImagePaths.values().next().value);
+  }
+}
+
+// Export handlers still running. `before-quit` cancels them and waits for
+// their own cleanup so FFmpeg cannot outlive the window.
+const activeExportPromises = new Set();
+let handlersShuttingDown = false;
+
+function trackExport(promise) {
+  activeExportPromises.add(promise);
+  const settle = () => activeExportPromises.delete(promise);
+  promise.then(settle, settle);
+  return promise;
+}
+
+function hasActiveExports() {
+  return activeExportPromises.size > 0;
+}
+
+async function cancelActiveExports() {
+  handlersShuttingDown = true;
+  // shutdown(), not cancel(): a handler still waiting on a save dialog or a
+  // disk check would clear a plain cancel when it reaches the encoder. The
+  // shutdown flag survives that handoff and stops the new child at the door.
+  if (typeof encoder.shutdown === 'function') encoder.shutdown(); else encoder.cancel();
+  if (typeof merger.shutdown === 'function') merger.shutdown(); else merger.cancel();
+  if (typeof gifExporter.shutdown === 'function') gifExporter.shutdown(); else gifExporter.cancel();
+  const pending = Array.from(activeExportPromises);
+  if (pending.length === 0) return;
+  // A child that ignores SIGKILL must not hold the quit forever.
+  await Promise.race([
+    Promise.allSettled(pending),
+    new Promise(resolve => setTimeout(resolve, 5000))
+  ]);
+}
+
+// Settings the renderer is allowed to write. Anything else stays main-owned
+// (`recentFiles`, `lastExportDirectory`, window state).
+const SETTING_RULES = {
+  playbackVolume: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+  playbackMuted: (v) => typeof v === 'boolean',
+  hwAccel: (v) => ['auto', 'cpu', 'nvenc', 'qsv', 'amf'].includes(v),
+  videoCodec: (v) => v === 'h264' || v === 'av1',
+  maxQuality: (v) => typeof v === 'boolean',
+  disableAutoDownscale: (v) => typeof v === 'boolean',
+  showWaveform: (v) => typeof v === 'boolean',
+  theme: (v) => ['auto', 'light', 'dark'].includes(v),
+  fontFamily: (v) => v === 'default' || v === 'opendyslexic',
+  filenameTemplateTrim: (v) => typeof v === 'string' && v.length <= 200,
+  filenameTemplateMerge: (v) => typeof v === 'string' && v.length <= 200,
+  defaultExportDirectory: (v) => typeof v === 'string' && v.length <= 4096,
+  shortcuts: (v) => v && typeof v === 'object' && !Array.isArray(v) &&
+    Object.keys(v).length <= 100 &&
+    Object.values(v).every((value) => typeof value === 'string' && value.length <= 80),
+  hasSeenOnboarding: (v) => typeof v === 'boolean'
+};
+
+function isValidSetting(key, value) {
+  // hasOwnProperty, not a bare lookup: `constructor` and `toString` exist on
+  // Object.prototype, and a bare lookup would treat them as real rules.
+  if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(SETTING_RULES, key)) {
+    return false;
+  }
+  return SETTING_RULES[key](value);
+}
+
+/**
+ * Export audio for the merge intermediate. MP3 is audio-only, so the mute
+ * button must not remove the stream that the MP3 pass then tries to encode;
+ * the trim path already ignores mute for MP3 for the same reason.
+ */
+function resolveMergeAudio({ skipConvert, postFormat, muted, volume } = {}) {
+  if (skipConvert || postFormat === 'mp3') return { muted: false, volume: 1 };
+  const gain = typeof volume === 'number' ? volume : 1;
+  return { muted: muted === true || gain === 0, volume: gain };
+}
+
+/** Whether the intermediate carries audio, for the size budget decision. */
+function resolveMergeHasAudio({ skipConvert, postFormat, hasAudio, muted, volume } = {}) {
+  if (postFormat === 'mp3') return true;
+  if (hasAudio !== undefined) return hasAudio !== false;
+  return skipConvert ? true : (muted !== true && volume !== 0);
+}
+
+/**
+ * A supplied export destination is only trusted when it is one of the
+ * pre-encoded segment files the renderer creates in the temp directory. User
+ * destinations are always resolved in main.
+ */
+function isSegmentOutputPath(filePath, plan) {
+  if (typeof filePath !== 'string' || !filePath) return false;
+  const tempRoot = path.resolve(app.getPath('temp'));
+  const resolved = path.resolve(filePath);
+  const relative = path.relative(tempRoot, resolved);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  if (!path.basename(resolved).startsWith('clipsend-seg-')) return false;
+  const format = plan && plan.outputFormat;
+  const expected = format === 'gif' ? '.gif' : format === 'mp3' ? '.mp3' : format === 'webm' ? '.webm' : '.mp4';
+  return path.extname(resolved).toLowerCase() === expected;
+}
+
+/** Remember where the last export landed, for the startup leftover sweep. */
+function rememberLastExportDirectory(outputPath) {
+  try {
+    getSettingsStore().set('lastExportDirectory', path.dirname(path.resolve(outputPath)));
+  } catch (e) {
+    /* a missing store must not block the export */
+  }
+}
+
+/**
+ * A killed export can leave x264 stats, a raw GIF frame dump or a partial
+ * attempt in the folder it was writing to. The folder is remembered in
+ * settings, and only names this app creates are removed.
+ */
+const EXPORT_LEFTOVER_MAX_AGE_MS = 60 * 60 * 1000;
+
+async function sweepExportFolderLeftovers() {
+  let dir;
+  try {
+    dir = getSettingsStore().get('lastExportDirectory');
+  } catch (e) {
+    return;
+  }
+  if (typeof dir !== 'string' || !dir) return;
+  let entries;
+  try {
+    entries = await fs.promises.readdir(dir);
+  } catch (e) {
+    return;
+  }
+  const now = Date.now();
+  await Promise.all(entries.map(async (entry) => {
+    if (!isExportLeftover(entry)) return;
+    const fullPath = path.join(dir, entry);
+    // The generic x264 prefix can belong to another app's encode; give it the
+    // same day-wide gate as the temp sweep. The names this app invents are
+    // safe to remove after an hour.
+    const maxAge = /^ffmpeg2pass-/i.test(entry)
+      ? TEMP_SWEEP_MAX_AGE_MS
+      : EXPORT_LEFTOVER_MAX_AGE_MS;
+    try {
+      const stats = await fs.promises.stat(fullPath);
+      if (!stats.isFile() || now - stats.mtimeMs <= maxAge) return;
+      await fs.promises.unlink(fullPath);
+    } catch (e) {
+      /* best effort */
+    }
+  }));
 }
 
 function createProgressThrottler(sendFn, minIntervalMs = 100) {
@@ -337,6 +543,7 @@ function describeDeleteFailure(error) {
 async function registerIpcHandlers() {
   await initStores();
   sweepOrphanedTempFiles();
+  sweepExportFolderLeftovers().catch(() => {});
 
   // Waveform peaks persist across sessions under userData, so reopening a clip
   // is instant instead of re-running an FFmpeg decode. Kept out of %TEMP% (the
@@ -359,7 +566,9 @@ async function registerIpcHandlers() {
   });
 
   ipcMain.handle('dialog:openSpecificFile', async (event, filePath) => {
-    if (!filePath) return null;
+    if (!isSupportedVideoFile(filePath)) {
+      return { success: false, error: 'That file is not a supported video.' };
+    }
     try {
       const mediaInfo = await probeFile(filePath);
       recordRecentFile(filePath);
@@ -370,11 +579,15 @@ async function registerIpcHandlers() {
   });
 
   ipcMain.handle('dialog:openSpecificMultipleFiles', async (event, filePaths) => {
-    if (!filePaths || filePaths.length === 0) return null;
-    
+    if (!Array.isArray(filePaths) || filePaths.length === 0) return null;
+    const supported = filePaths.filter((filePath) => isSupportedVideoFile(filePath));
+    if (supported.length === 0) {
+      return { success: false, error: 'Those files are not supported videos.' };
+    }
+
     try {
       const tempDir = app.getPath('temp');
-      const settled = await limitConcurrentSettled(filePaths, 3, async (filePath) => {
+      const settled = await limitConcurrentSettled(supported, 3, async (filePath) => {
         const mediaInfo = await probeFile(filePath);
         const thumb = await extractThumbnail(filePath, tempDir);
         
@@ -458,7 +671,7 @@ async function registerIpcHandlers() {
           tempPath
         ];
 
-        const ffmpeg = spawn(ffmpegPath, args);
+        const ffmpeg = spawn(ffmpegPath, args, { windowsHide: true });
 
         // A failed remux can leave a partial file next to every other preview
         // temp; remove it so a broken source cannot slowly fill %TEMP%.
@@ -599,8 +812,30 @@ async function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('export:start', async (event, { plan, inputFilePath, outputPath }) => {
-    if (!outputPath) {
+  async function runExportStart(event, { mediaInfo, trimIn, trimOut, settings, outputPath } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
+    // The renderer sends the inputs, never the argv array. Recomputing the plan
+    // here means a compromised renderer cannot choose FFmpeg's arguments, and
+    // the free-space estimate comes from main's own arithmetic.
+    let plan;
+    try {
+      plan = calculatePlan(mediaInfo, trimIn, trimOut, settings);
+    } catch (error) {
+      return { success: false, error: error.message, planFix: error.planFix || null };
+    }
+
+    const inputFilePath = mediaInfo && mediaInfo.filePath;
+    if (typeof inputFilePath !== 'string' || !inputFilePath) {
+      return { success: false, error: 'No video is loaded for this export.' };
+    }
+
+    if (outputPath) {
+      // The only destination the renderer may name is one of the segment temps
+      // it created; every user-facing destination is resolved in main below.
+      if (!isSegmentOutputPath(outputPath, plan)) {
+        return { success: false, error: 'ClipSend could not use that export path.' };
+      }
+    } else {
       const parsedInput = path.parse(inputFilePath);
       const isGif = plan.outputFormat === 'gif';
       const isMp3 = plan.outputFormat === 'mp3';
@@ -610,7 +845,7 @@ async function registerIpcHandlers() {
       const ext = isGif ? '.gif' : isMp3 ? '.mp3' : isWebm ? '.webm' : '.mp4';
       // User-configurable filename template (Settings -> Filename Templates).
       // The plan carries codec/resolution/size, so all tokens are available
-      // at naming time — even when the save dialog is bypassed by a default
+      // at naming time, even when the save dialog is bypassed by a default
       // export directory.
       const template = getSettingsStore().get('filenameTemplateTrim') || DEFAULT_TEMPLATE_TRIM;
       const vars = buildTemplateVars({
@@ -629,7 +864,16 @@ async function registerIpcHandlers() {
         outputPath = await showSaveDialog(standardizedName);
         if (!outputPath) return null; // Cancelled
       }
+      rememberIssuedOutputPath(outputPath);
     }
+
+    if (isSamePath(outputPath, inputFilePath)) {
+      return {
+        success: false,
+        error: 'Choose a different file name. The export cannot replace the video you are working on.'
+      };
+    }
+    rememberLastExportDirectory(outputPath);
 
     let sleepBlockerStarted = false;
     try {
@@ -696,7 +940,9 @@ async function registerIpcHandlers() {
     } finally {
       if (sleepBlockerStarted) stopExportSleepBlocker();
     }
-  });
+  }
+
+  ipcMain.handle('export:start', (event, args) => trackExport(runExportStart(event, args || {})));
 
   ipcMain.handle('settings:get', (event, key) => getSettingsStore().get(key));
 
@@ -730,13 +976,32 @@ async function registerIpcHandlers() {
 
     if (defaultExportDir && fs.existsSync(defaultExportDir)) {
       const targetPath = path.join(defaultExportDir, defaultName);
-      return await getUniqueFilePath(targetPath);
+      const resolved = await getUniqueFilePath(targetPath);
+      rememberIssuedOutputPath(resolved);
+      return resolved;
     } else {
-      return await showSaveDialog(defaultName);
+      const picked = await showSaveDialog(defaultName);
+      if (picked) rememberIssuedOutputPath(picked);
+      return picked;
     }
   });
 
-  ipcMain.handle('merge:export', async (event, { filePaths, outputPath, trims, options = {} }) => {
+  async function runMergeExport(event, { filePaths, outputPath, trims, options = {} } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
+    if (!Array.isArray(filePaths) || filePaths.length === 0) {
+      return { success: false, error: 'Add at least one clip to merge.' };
+    }
+    if (outputPath) {
+      // Only a destination main handed out in this session is accepted, and a
+      // merge can never write over one of its own inputs.
+      if (!issuedOutputPaths.has(path.resolve(outputPath))) {
+        return { success: false, error: 'ClipSend could not use that export path.' };
+      }
+      if (filePaths.some((filePath) => isSamePath(outputPath, filePath))) {
+        return { success: false, error: 'Choose a different name. A merge cannot write over one of its own clips.' };
+      }
+    }
+
     const win = BrowserWindow.fromWebContents(event.sender);
     const sendMergeProgress = (percent, status) => {
       if (!event.sender.isDestroyed()) {
@@ -756,9 +1021,16 @@ async function registerIpcHandlers() {
     // is preserved unless one of these asks for a post-conversion. AV1 still
     // forces a post-conversion, but the container always follows the format
     // picker — AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
-    const mergeHasAudio = options.hasAudio !== undefined
-      ? options.hasAudio !== false
-      : (options.skipConvert ? true : (options.muted !== true && options.volume !== 0));
+    const requestedFormat = options.format === 'gif' || options.format === 'mp3' || options.format === 'webm'
+      ? options.format
+      : 'mp4';
+    const mergeHasAudio = resolveMergeHasAudio({
+      skipConvert: options.skipConvert === true,
+      postFormat: requestedFormat,
+      hasAudio: options.hasAudio,
+      muted: options.muted,
+      volume: options.volume
+    });
     const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
     const {
       postFormat,
@@ -778,15 +1050,15 @@ async function registerIpcHandlers() {
     // Export audio (transport volume slider / mute). The multi-segment trim
     // flow (skipConvert) already applied both per segment, so the merge step
     // must not apply them a second time.
-    const mergeVolume = typeof options.volume === 'number' ? options.volume : 1;
-    const mergeAudio = options.skipConvert
-      ? { muted: false, volume: 1 }
-      : {
-          // At zero volume the track is silent, so drop it instead of paying
-          // for an audio stream that contributes nothing to the file.
-          muted: options.muted === true || mergeVolume === 0,
-          volume: mergeVolume
-        };
+    // At zero volume the track is silent, so drop it instead of paying for an
+    // audio stream that contributes nothing. MP3 is the exception: it is the
+    // audio file, so the mute state must not remove the stream it converts.
+    const mergeAudio = resolveMergeAudio({
+      skipConvert: options.skipConvert === true,
+      postFormat,
+      muted: options.muted,
+      volume: options.volume
+    });
 
     // Resolve the concrete encoders for the merge re-encode paths. The
     // intermediate merged MP4 always uses the H.264 family (fast, container-
@@ -820,6 +1092,12 @@ async function registerIpcHandlers() {
       }
     }
 
+    if (filePaths.some((filePath) => isSamePath(outputPath, filePath))) {
+      return { success: false, error: 'Choose a different name. A merge cannot write over one of its own clips.' };
+    }
+    rememberIssuedOutputPath(outputPath);
+    rememberLastExportDirectory(outputPath);
+
     const outputExt = path.extname(outputPath);
     const mergeConverter = createMergeConverter({
       merger,
@@ -830,10 +1108,25 @@ async function registerIpcHandlers() {
       resolveCpuEncoder
     });
 
+    let mergeOutputPath = outputPath;
+    let mergeTempFile = null;
+    if (needsPostConvert) {
+      // A post-conversion is part of the export, so even an MP4 target joins
+      // into a temp first. runMerge would otherwise replace the destination
+      // before the conversion (AV1, a resize or a size cap) has succeeded.
+      mergeTempFile = path.join(
+        os.tmpdir(),
+        `clipsend-merge-${Date.now()}-${Math.floor(Math.random() * 10000)}.mp4`
+      );
+      mergeOutputPath = mergeTempFile;
+    }
+
     // Disk-space preflight (merge): the intermediate merge output and the
     // final converted file coexist while post-converting (WebM retries keep a
     // fresh copy of the intermediate per attempt), so budget for the worst
-    // combination on the destination drive.
+    // combination on the destination drive. The intermediate itself goes to
+    // the temp drive, which gets its own check so a full system drive cannot
+    // pass this gate and fail halfway through the join.
     let sourceBytes = 0;
     for (const fp of filePaths) {
       try { sourceBytes += (await fs.promises.stat(fp)).size; } catch (e) { /* ignore */ }
@@ -844,15 +1137,14 @@ async function registerIpcHandlers() {
         estimatedSizeMB: postTargetSizeMB || sourceMB,
         mergeIntermediateMB: (needsPostConvert ? sourceMB : 0) + (isWebmRetry ? sourceMB : 0)
       }));
+      if (mergeTempFile) {
+        await assertDiskSpaceFor(path.dirname(mergeTempFile), estimateRequiredBytes({
+          mergeIntermediateMB: sourceMB
+        }));
+      }
     } catch (e) {
       setTaskbarError(win);
       return { success: false, error: e.message };
-    }
-    let mergeOutputPath = outputPath;
-    let mergeTempFile = null;
-    if (needsPostConvert && postFormat !== 'mp4') {
-      mergeTempFile = path.join(os.tmpdir(), `clipsend-merge-${Date.now()}.mp4`);
-      mergeOutputPath = mergeTempFile;
     }
 
     // On success postConvertMerged renames the intermediate into place; on
@@ -975,7 +1267,9 @@ async function registerIpcHandlers() {
     } finally {
       if (sleepBlockerStarted) stopExportSleepBlocker();
     }
-  });
+  }
+
+  ipcMain.handle('merge:export', (event, args) => trackExport(runMergeExport(event, args || {})));
 
   ipcMain.handle('merge:cancel', (event) => {
     merger.cancel();
@@ -983,6 +1277,12 @@ async function registerIpcHandlers() {
   });
   
   ipcMain.handle('settings:set', (event, key, value) => {
+    // The renderer writes preferences, not arbitrary store keys. A wrong type
+    // here would otherwise reach FFmpeg or the window sizing code later.
+    if (!isValidSetting(key, value)) {
+      console.warn('[settings] Refused unknown or invalid setting:', String(key));
+      return false;
+    }
     getSettingsStore().set(key, value);
     return true;
   });
@@ -993,12 +1293,17 @@ async function registerIpcHandlers() {
   ipcMain.handle('recent:list', () => readRecentFiles());
 
   ipcMain.handle('recent:record', (event, filePath) => {
+    if (!isSupportedVideoFile(filePath)) return false;
     recordRecentFile(filePath);
     return true;
   });
 
   ipcMain.handle('recent:remove', (event, filePath) => {
-    getSettingsStore().set('recentFiles', (getSettingsStore().get('recentFiles') || []).filter(e => e && e.path !== filePath));
+    if (typeof filePath !== 'string' || !filePath) return false;
+    const key = recentPathKey(filePath);
+    getSettingsStore().set('recentFiles', readRecentList().filter(
+      e => !e || typeof e.path !== 'string' || recentPathKey(e.path) !== key
+    ));
     return true;
   });
 
@@ -1011,9 +1316,13 @@ async function registerIpcHandlers() {
     return true;
   });
 
-  // Watermark image picker (PNG/JPG; the slim FFmpeg decodes both).
+  // Watermark image picker (PNG/JPG; the slim FFmpeg decodes both). The picked
+  // path is remembered so `util:readImage` can tell it apart from any other
+  // path a renderer might name.
   ipcMain.handle('dialog:openImage', async () => {
-    return await openImageDialog();
+    const filePath = await openImageDialog();
+    if (filePath) rememberAllowedImagePath(filePath);
+    return filePath;
   });
 
   // Writes the renderer's baked watermark PNG (opacity pre-applied on a canvas)
@@ -1042,15 +1351,19 @@ async function registerIpcHandlers() {
   ipcMain.handle('util:readImage', async (event, filePath) => {
     try {
       if (typeof filePath !== 'string' || !filePath) return { success: false, error: 'No file path' };
-      const stats = await fs.promises.stat(filePath);
+      const resolved = path.resolve(filePath);
+      if (!allowedImagePaths.has(resolved)) {
+        return { success: false, error: 'Pick the image again from the dialog.' };
+      }
+      const stats = await fs.promises.stat(resolved);
       // A watermark is a logo, not a photo library: refuse anything huge
       // rather than pushing a 200 MB buffer through IPC.
       const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
       if (stats.size > MAX_IMAGE_BYTES) {
         return { success: false, error: 'Image is too large (max 25 MB)' };
       }
-      const data = await fs.promises.readFile(filePath);
-      const ext = path.extname(filePath).toLowerCase();
+      const data = await fs.promises.readFile(resolved);
+      const ext = path.extname(resolved).toLowerCase();
       const mime = (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg' : 'image/png';
       return { success: true, dataUrl: 'data:' + mime + ';base64,' + data.toString('base64') };
     } catch (error) {
@@ -1299,4 +1612,18 @@ async function registerIpcHandlers() {
   });
 }
 
-module.exports = { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } };
+module.exports = {
+  registerIpcHandlers,
+  cancelActiveExports,
+  hasActiveExports,
+  _internals: {
+    isSafeTempPath,
+    rememberDeletableExport,
+    isValidSetting,
+    resolveMergeAudio,
+    resolveMergeHasAudio,
+    isSegmentOutputPath,
+    readRecentFiles,
+    sweepExportFolderLeftovers
+  }
+};

@@ -165,15 +165,35 @@ describe('runConvertWithSizeRetry', () => {
 
     expect(merger.calls).toHaveLength(2);
     expect(merger.calls[0].input).toMatch(/^C:\\temp[\\/]clipsend-merge-src-.*-0\.mp4$/);
-    expect(merger.calls[0].options.finalPath).toMatch(/\.attempt0\.webm$/);
+    expect(merger.calls[0].options.finalPath).toMatch(/\.clipsend-attempt-\d+-\d+-\d+-0\.webm$/);
     expect(fs.calls.copyFile).toHaveLength(2);
     // Each successful attempt is promoted to the destination before the next
-    // retry starts, so both attempts leave a rename behind.
-    expect(fs.calls.rename).toEqual([
-      ['C:\\out\\final.attempt0.webm', 'C:\\out\\final.webm'],
-      ['C:\\out\\final.attempt1.webm', 'C:\\out\\final.webm']
-    ]);
+    // retry starts, so both attempts leave a rename behind. Attempt names are
+    // unique per run, so they cannot replace a file the user already has.
+    expect(fs.calls.rename).toHaveLength(2);
+    expect(fs.calls.rename[0][0]).toMatch(/^C:\\out\\final\.clipsend-attempt-\d+-\d+-\d+-0\.webm$/);
+    expect(fs.calls.rename[0][1]).toBe('C:\\out\\final.webm');
+    expect(fs.calls.rename[1][0]).toMatch(/^C:\\out\\final\.clipsend-attempt-\d+-\d+-\d+-1\.webm$/);
+    expect(fs.calls.rename[1][1]).toBe('C:\\out\\final.webm');
     expect(result.path).toBe('C:\\out\\final.webm');
+  });
+
+  test('an MP4 retry keeps the merge intermediate until the last attempt', async () => {
+    const { converter, merger } = makeConverter({ sizes: [15, 12, 8] });
+    const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 10 });
+    const result = await converter.runConvertWithSizeRetry({
+      plan,
+      ...convertArgs()
+    });
+
+    expect(merger.postConvertMerged).toHaveBeenCalledTimes(3);
+    for (const call of merger.calls) {
+      expect(call.input).toBe('C:\\out\\merged.mp4');
+    }
+    expect(merger.calls[0].options.keepInput).toBe(true);
+    expect(merger.calls[1].options.keepInput).toBe(true);
+    expect(merger.calls[2].options.keepInput).toBe(false);
+    expect(result.sizeMB).toBe(8);
   });
 
   test('a failed first attempt propagates; a failed retry keeps the previous result', async () => {
