@@ -1,4 +1,5 @@
 const {
+  MAX_BASE_NAME_LENGTH,
   sanitizeFilename,
   formatDate,
   formatTime,
@@ -83,6 +84,30 @@ describe('renderFilenameTemplate', () => {
   test('unknown tokens stay literal instead of crashing', () => {
     const out = renderFilenameTemplate('{name} {res}', { name: 'clip' });
     expect(out).toBe('clip {res}');
+  });
+
+  test('caps a long template plus a long source name at 120 characters', () => {
+    const out = renderFilenameTemplate(
+      '{name} - {date} {time} {codec} {res} {size}',
+      { name: 'x'.repeat(200), date: '2026-01-05', time: '09-07-03', codec: 'h264', res: '1920x1080', size: '10MB' }
+    );
+    expect(MAX_BASE_NAME_LENGTH).toBe(120);
+    expect(out).toHaveLength(120);
+    expect(out.startsWith('xxxx')).toBe(true);
+  });
+
+  test('a truncation never leaves a Windows-illegal trailing dot or space', () => {
+    // The dot sits exactly at the cut, so without the second strip the base
+    // would end in "." and Windows would silently drop it.
+    const out = renderFilenameTemplate('{name}', { name: 'b'.repeat(119) + '.' + 'c'.repeat(20) });
+    expect(out.length).toBeLessThanOrEqual(MAX_BASE_NAME_LENGTH);
+    expect(out).not.toMatch(/[. ]$/);
+    expect(out).toBe('b'.repeat(119));
+  });
+
+  test('a name at or under the cap is unchanged', () => {
+    const name = 'c'.repeat(MAX_BASE_NAME_LENGTH);
+    expect(renderFilenameTemplate('{name}', { name })).toBe(name);
   });
 
   test('empty templates fall back to a safe default', () => {

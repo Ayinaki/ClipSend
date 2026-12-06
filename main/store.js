@@ -19,6 +19,16 @@
 let settingsStore = null;
 let windowStateStore = null;
 
+// electron-store is pure ESM, and Jest's CJS loader cannot import it at all.
+// This indirection is the one seam the tests need to drive the corrupt/locked
+// paths; the app always uses the real import.
+let loadElectronStore = () => import('electron-store');
+
+/** Test-only seam: replace the electron-store loader. */
+function setStoreLoader(loader) {
+  loadElectronStore = loader;
+}
+
 const SETTINGS_DEFAULTS = Object.freeze({ maxQuality: true });
 const WINDOW_STATE_DEFAULTS = Object.freeze({ windowState: null });
 
@@ -61,7 +71,7 @@ async function initStores() {
 
   let Store = null;
   try {
-    ({ default: Store } = await import('electron-store'));
+    ({ default: Store } = await loadElectronStore());
   } catch (error) {
     // The module itself is missing or failed to load. Keep the app running
     // with defaults rather than leaving the user with no window.
@@ -105,4 +115,9 @@ function getWindowStateStore() {
   return windowStateStore;
 }
 
-module.exports = { initStores, getSettingsStore, getWindowStateStore };
+module.exports = {
+  initStores,
+  getSettingsStore,
+  getWindowStateStore,
+  _internals: { setStoreLoader }
+};

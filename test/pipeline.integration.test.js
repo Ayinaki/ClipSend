@@ -433,4 +433,38 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(gifInfo.videoCodec).toBe('gif');
     expect(fs.readdirSync(dir).filter(n => /\.y4m$|\.attempt/.test(n))).toEqual([]);
   });
+
+  test('a merge runs from a directory with spaces and non-ASCII characters', async () => {
+    // Spaces and non-ASCII characters in a path are what break FFmpeg argument
+    // quoting and the concat list. The trim temp pass reads the source, the
+    // join writes the destination, and ffprobe reads the result back, all
+    // inside this folder.
+    const unicodeDir = path.join(dir, 'clipsend tëst 日本語');
+    fs.mkdirSync(unicodeDir, { recursive: true });
+    const sourceA = path.join(unicodeDir, 'clip ä.mp4');
+    const sourceB = path.join(unicodeDir, 'clip β.mp4');
+    fs.copyFileSync(clipA, sourceA);
+    fs.copyFileSync(clipB, sourceB);
+
+    const outputPath = path.join(unicodeDir, 'merged õutput.mp4');
+    const result = await new Merger().runMerge([sourceA, sourceB], outputPath, null, {
+      trims: [{ trimIn: 0.2, trimOut: 1.2 }]
+    });
+
+    expect(result.success).toBe(true);
+    // The trim pass ran (it writes a temp file read back from this folder),
+    // and the join itself took the lossless path.
+    expect(result.trimmedClips).toBe(1);
+    expect(result.strategy).toBe('concat_demuxer');
+    expect(fs.existsSync(outputPath)).toBe(true);
+
+    const info = await probeFile(outputPath);
+    // 1.0s kept from the first clip plus 1.5s from the second; the untrimmed
+    // join would be 3.0s, so this range proves the trim was applied.
+    expect(info.videoDuration).toBeGreaterThan(2.2);
+    expect(info.videoDuration).toBeLessThan(2.8);
+
+    // Nothing this run created is left beside the output.
+    expect(fs.readdirSync(unicodeDir).filter(n => /clipsend|\.convert\./.test(n))).toEqual([]);
+  });
 });

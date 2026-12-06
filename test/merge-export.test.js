@@ -1,6 +1,6 @@
 const path = require('path');
 const { planMergePostConvert, createMergeConverter } = require('../main/merge-export');
-const { MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR } = require('../main/export-planner');
+const { MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR, sizeRetryTargets } = require('../main/export-planner');
 
 const MB = 1024 * 1024;
 
@@ -262,6 +262,59 @@ describe('applyPostConvert', () => {
 
     expect(result.finalSizeMB).toBe(12);
     expect(result.warning).toMatch(/over the 10 MB target/);
+  });
+
+  test('a 1 MB floor target does not claim a lower-bitrate re-encode', async () => {
+    // At the floor sizeRetryTargets yields a single target, so only one
+    // attempt can run; the old warning still described a retry.
+    expect(sizeRetryTargets(1, MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR)).toEqual([1]);
+    const { converter, merger } = makeConverter({ sizes: 5 });
+    const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 1 });
+    const result = await converter.applyPostConvert({
+      result: makeResult(),
+      plan,
+      encoder: 'libx264',
+      convertLabel: 'MP4',
+      ...convertArgs()
+    });
+
+    expect(merger.postConvertMerged).toHaveBeenCalledTimes(1);
+    expect(result.warning).toMatch(/over the 1 MB target/);
+    expect(result.warning).not.toMatch(/lower bitrate|re-encoded/);
+  });
+
+  test('claims a lower-bitrate re-encode only after a retry ran', async () => {
+    const { converter, merger } = makeConverter({ sizes: [12, 11] });
+    const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 10 });
+    const result = await converter.applyPostConvert({
+      result: makeResult(),
+      plan,
+      encoder: 'libx264',
+      convertLabel: 'MP4',
+      ...convertArgs()
+    });
+
+    expect(merger.postConvertMerged.mock.calls.length).toBeGreaterThan(1);
+    expect(result.warning).toMatch(/re-encoded it at a lower bitrate/);
+  });
+
+  test('a failed retry keeps the first file and does not claim a re-encode', async () => {
+    const { converter, merger } = makeConverter({ sizes: 12 });
+    merger.postConvertMerged
+      .mockImplementationOnce(async (input, options) => ({ path: options.finalPath, sizeMB: 12 }))
+      .mockImplementationOnce(async () => { throw new Error('retry boom'); });
+    const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 10 });
+    const result = await converter.applyPostConvert({
+      result: makeResult(),
+      plan,
+      encoder: 'libx264',
+      convertLabel: 'MP4',
+      ...convertArgs()
+    });
+
+    expect(result.finalSizeMB).toBe(12);
+    expect(result.warning).toMatch(/over the 10 MB target/);
+    expect(result.warning).not.toMatch(/lower bitrate/);
   });
 
   test('skipConvert results are left for the size check, not converted again', async () => {

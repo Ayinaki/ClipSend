@@ -1,5 +1,18 @@
 window.changelogData = [
   {
+    "version": "v2.5.4: Slow Files, Temp Files & Merge Fixes",
+    "date": "December 2026",
+    "changes": [
+      "Fix: A file that is locked, on a sleeping drive or on a slow network share no longer leaves ClipSend stuck on Probing. Reading it gives up after 30 seconds with a message you can act on, and you can try again.",
+      "Fix: A long filename template plus a long source name can no longer push the export past the Windows path limit and fail with a missing-file error after the encode. The name is capped at 120 characters.",
+      "Fix: Open Recent no longer restores a trim or preset saved for a file that has changed since. ClipSend records each file's size and modified time and drops the saved edit when they do not match.",
+      "Fix: Merge thumbnail temp files are now named clipsend-thumb, and the startup sweep touches only clipsend files, so it can never delete another app's temp files.",
+      "Fix: A merge checks free space on the temp drive when it plans temporary files, not just on the export drive, and Cancel responds during its probe and join instead of looking dead until the encode starts.",
+      "Fix: Saving a file without an extension adds the format's extension, so the encoder can pick a container. Merging clips that have no audio into MP3 is refused with a clear message, matching the trim path, instead of writing a silent file.",
+      "Fix: One export runs at a time. A second trim or merge waits, and Cancel reaches whichever job is running. Merge progress is throttled like a trim export, and the over-target note after a merge only mentions a lower-bitrate re-encode when one actually ran."
+    ]
+  },
+  {
     "version": "v2.5.3: Export Safety & Settings Recovery",
     "date": "December 2026",
     "changes": [

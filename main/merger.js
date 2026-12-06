@@ -374,6 +374,10 @@ class Merger {
       normalizeAudioOrdinal(trims[i] && trims[i].audioOrdinal));
     const compat = await this.checkCompatibility(filePaths, requestedOrdinals);
     if (this.shuttingDown) return { success: false, cancelled: true };
+    // Same shape as the shutdown check above: this runs before the try block
+    // that turns a throw into a cancelled result, so a cancel that landed
+    // during the probe returns here instead of reaching the trim pass.
+    if (this.cancelled) return { success: false, cancelled: true };
     const trimPlan = normalizeTrimPlan(filePaths, trims, compat.clips.map(c => c.duration));
     const audioOrdinals = trimPlan.map(task => task.audioOrdinal);
     // Reject degenerate trim ranges before doing any work
@@ -495,6 +499,11 @@ class Merger {
 
       // Phase 2: concat the effective file list (temps + untouched originals)
       const effCompat = await this.checkCompatibility(effectivePaths, effectiveAudioOrdinals);
+      // A cancel can land while the phase-2 probe runs (it spawns one ffprobe
+      // per effective input). Honor it before spending minutes on the join.
+      if (this.cancelled) {
+        throw new Error('Merge cancelled by user.');
+      }
       const effTotalDuration = effCompat.clips.reduce((sum, c) => sum + c.duration, 0);
       const concatBase = trimWeight * 100;
       const layoutCount = new Set(effCompat.clips.map(audioLayoutSignature)).size;
@@ -506,12 +515,6 @@ class Merger {
       // on a single command line.
       const audioSelectionForced =
         effectiveAudioOrdinals.some(ordinal => normalizeAudioOrdinal(ordinal) > 0) || layoutCount > 1;
-
-      // A cancel can land while the phase-2 probe runs (it spawns one ffprobe
-      // per effective input). Honor it before spending minutes on the join.
-      if (this.cancelled) {
-        throw new Error('Merge cancelled by user.');
-      }
 
       if (effCompat.compatible && speed === 1 && !watermark && !audioFiltered && !audioSelectionForced) {
         strategy = 'concat_demuxer';

@@ -11,7 +11,7 @@ const { planMergePostConvert, createMergeConverter } = require('./merge-export')
 const { updateTaskbarProgress, clearTaskbarProgress, setTaskbarError, notifyExportComplete } = require('./taskbar');
 const { startExportSleepBlocker, stopExportSleepBlocker } = require('./power-save');
 const { Encoder } = require('./encoder');
-const { Merger } = require('./merger');
+const { Merger, normalizeTrimPlan } = require('./merger');
 const { pickEncoder, isHardwareEncoder, resolveCpuEncoder, detectAvailableEncoders } = require('./encoder-profiles');
 const { extractWaveform, configureDiskCache } = require('./waveform-service');
 const { detectSilence, detectDeadAir } = require('./silence-service');
@@ -112,17 +112,19 @@ app.on('will-quit', () => {
   activePreviews.forEach(tempPath => {
     fs.promises.unlink(tempPath).catch(() => {});
   });
-  // Merge-clip thumbnails (thumb-*.jpg) are tracked by probe-service; remove
+  // Merge-clip thumbnails (clipsend-thumb-*.jpg) are tracked by probe-service; remove
   // any that the renderer didn't already clean up on clip removal.
   getCreatedThumbnails().forEach(tempPath => {
     fs.promises.unlink(tempPath).catch(() => {});
   });
 });
 
-// Orphaned temp files (clipsend-*, thumb-*) only get cleaned on will-quit,
-// which a hard crash or Task-Manager kill skips entirely — so leftovers can
-// pile up in %TEMP% forever. Sweep anything older than a day at startup;
-// the age gate keeps a second running instance's live files untouched.
+// Orphaned temp files (clipsend-*) only get cleaned on will-quit, which a
+// hard crash or Task-Manager kill skips entirely, so leftovers can pile up in
+// %TEMP% forever. Sweep anything older than a day at startup; the age gate
+// keeps a second running instance's live files untouched. Only the clipsend-
+// prefix is swept: a generic name such as thumb-* can belong to another app,
+// and deleting that is not ours to do.
 const TEMP_SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function sweepOrphanedTempFiles() {
@@ -131,7 +133,7 @@ function sweepOrphanedTempFiles() {
     if (err) return;
     const now = Date.now();
     for (const entry of entries) {
-      if (!/^(clipsend-|thumb-)/.test(entry)) continue;
+      if (!/^clipsend-/.test(entry)) continue;
       // Diagnostics reports are written here for the user to attach to a bug
       // report; the sweep is for leaked encode temp files, so leave them alone.
       if (entry.startsWith('clipsend-diagnostics-')) continue;
@@ -167,9 +169,10 @@ async function getUniqueFilePath(basePath) {
 }
 
 // --- Recent files ---
-// Last opened files (trim loads and merge clip adds), newest first. Paths
-// only: nothing about the media is stored, and a missing path is hidden on
-// read without being dropped (a drive can be unplugged and come back).
+// Last opened files (trim loads and merge clip adds), newest first. Only the
+// path, a size + mtime identity, and the saved edit are stored; the media
+// itself is never touched. A missing path is hidden on read without being
+// dropped, so reconnecting a drive brings the row back.
 const RECENT_FILES_MAX = 10;
 
 // The stored list is assumed to be an array. A corrupted or hand-edited value
@@ -187,20 +190,52 @@ function recentPathKey(filePath) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/**
+ * Size + mtime is the cheap identity of "this exact file content". A path that
+ * now holds a re-encode, a different recording, or a trimmed copy must not
+ * resume the trim and preset saved for what used to be there.
+ */
+function fileIdentity(filePath) {
+  try {
+    const stats = fs.statSync(filePath);
+    return { size: stats.size, mtimeMs: stats.mtimeMs };
+  } catch (e) {
+    return null; // unreadable right now: record the entry without an identity
+  }
+}
+
+/**
+ * Whether a stored entry still describes the file on disk. Entries written
+ * before the identity was stored carry none, so they keep their resume state
+ * instead of losing it on the next read; only a contradiction drops it.
+ */
+function recentIdentityMatches(entry, identity) {
+  const known = typeof entry.size === 'number' && typeof entry.mtimeMs === 'number';
+  if (!known) return true;
+  return entry.size === identity.size && entry.mtimeMs === identity.mtimeMs;
+}
+
 function recordRecentFile(filePath) {
   if (typeof filePath !== 'string' || !filePath) return;
   const current = readRecentList();
   const key = recentPathKey(filePath);
+  const identity = fileIdentity(filePath);
   // Re-recording a known file must not wipe the resume state attached to it:
-  // reopening the same clip has to keep the trim you left on it.
+  // reopening the same clip has to keep the trim you left on it. State saved
+  // for a different version of that file is dropped rather than restored.
   const existing = current.find(e => e && typeof e.path === 'string' && recentPathKey(e.path) === key);
   const list = current.filter(e => e && (!e.path || recentPathKey(e.path) !== key));
-  list.unshift({
+  const entry = {
     path: filePath,
     name: path.basename(filePath),
     openedAt: Date.now(),
-    state: (existing && existing.state) || null
-  });
+    state: existing && identity && recentIdentityMatches(existing, identity) ? (existing.state || null) : null
+  };
+  if (identity) {
+    entry.size = identity.size;
+    entry.mtimeMs = identity.mtimeMs;
+  }
+  list.unshift(entry);
   getSettingsStore().set('recentFiles', list.slice(0, RECENT_FILES_MAX));
 }
 
@@ -231,7 +266,11 @@ async function readRecentFiles() {
   const checked = await Promise.all(list.map(async (entry) => {
     try {
       const stats = await fs.promises.stat(entry.path);
-      return stats.isFile() ? entry : null;
+      if (!stats.isFile()) return null;
+      // A path that now points at different content keeps its row (the user
+      // did work with this path) but not the edit saved for the old file.
+      const identity = { size: stats.size, mtimeMs: stats.mtimeMs };
+      return recentIdentityMatches(entry, identity) ? entry : { ...entry, state: null };
     } catch (e) {
       return null;
     }
@@ -269,6 +308,18 @@ async function assertDiskSpaceFor(targetDir, estimateBytes) {
 
 const encoder = new Encoder();
 const merger = new Merger();
+
+/**
+ * Route Cancel to whichever job is running. Each cancel() only sets a flag and
+ * kills the child that job owns, and every job clears its flag on the next
+ * run, so cancelling all three is safe and makes the channel the renderer
+ * happened to pick irrelevant to whether Cancel lands.
+ */
+function cancelActiveJob() {
+  encoder.cancel();
+  gifExporter.cancel();
+  merger.cancel();
+}
 
 // Files this process finished exporting. The completion panel may delete only
 // these: the path crosses the IPC boundary, so main keeps its own list instead
@@ -324,6 +375,28 @@ function trackExport(promise) {
   const settle = () => activeExportPromises.delete(promise);
   promise.then(settle, settle);
   return promise;
+}
+
+// One export job at a time, enforced in main. The renderer's own guard covers
+// its buttons, but not a second window, an Open With batch, or a retry that
+// starts before the previous reply lands. Encoder and Merger are singletons
+// with one currentProcess each, so a second job would SIGKILL the first child
+// or adopt its progress.
+let activeExportJob = null;
+const BUSY_EXPORT_MESSAGE = 'Wait for the current export to finish before starting another.';
+
+/**
+ * Claim the session for one job; refuse the next one while it runs. The claim
+ * and the check happen in the same tick, so two IPC calls cannot both pass.
+ */
+async function withExportJob(kind, run) {
+  if (activeExportJob) return { success: false, error: BUSY_EXPORT_MESSAGE };
+  activeExportJob = kind;
+  try {
+    return await run();
+  } finally {
+    activeExportJob = null;
+  }
 }
 
 function hasActiveExports() {
@@ -942,7 +1015,7 @@ async function registerIpcHandlers() {
     }
   }
 
-  ipcMain.handle('export:start', (event, args) => trackExport(runExportStart(event, args || {})));
+  ipcMain.handle('export:start', (event, args) => trackExport(withExportJob('trim', () => runExportStart(event, args || {}))));
 
   ipcMain.handle('settings:get', (event, key) => getSettingsStore().get(key));
 
@@ -1003,12 +1076,14 @@ async function registerIpcHandlers() {
     }
 
     const win = BrowserWindow.fromWebContents(event.sender);
-    const sendMergeProgress = (percent, status) => {
+    // Same throttle as the trim export: a join emits a time= line per FFmpeg
+    // progress block, and each one is an IPC round trip plus a taskbar repaint.
+    const sendMergeProgress = createProgressThrottler((percent, status) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('merge:progress', { percent, status });
       }
       updateTaskbarProgress(win, percent);
-    };
+    });
 
     // Video codec: an explicit options.codec wins (the trim-mode multi-segment
     // path pre-encodes each segment in the final codec and only needs a pure
@@ -1024,6 +1099,47 @@ async function registerIpcHandlers() {
     const requestedFormat = options.format === 'gif' || options.format === 'mp3' || options.format === 'webm'
       ? options.format
       : 'mp4';
+
+    // Probe once here for two decisions that must happen before the save
+    // dialog: the MP3 audio check and whether the merge will write temp files
+    // (which need free space on the temp drive). runMerge probes the same
+    // files again, but the merger's probe cache is keyed by path + size +
+    // mtime, so the second pass costs no extra FFmpeg run.
+    const requestedOrdinals = Array.isArray(trims) ? trims.map((trim) => trim && trim.audioOrdinal) : [];
+    let mergeClips = [];
+    try {
+      const compat = await merger.checkCompatibility(filePaths, requestedOrdinals);
+      mergeClips = compat && Array.isArray(compat.clips) ? compat.clips : [];
+    } catch (e) {
+      // An unreadable clip is the merge's own error to report (after the
+      // dialog, where the user expects it). Neither decision below can claim
+      // anything without a probe, so both stay off.
+      mergeClips = [];
+    }
+
+    // MP3 is an audio file, so a merge of clips that carry no audio cannot
+    // produce anything worth keeping. The trim planner refuses the same case;
+    // without this, the exact same source exports as a silent MP3 through the
+    // merge path. The multi-segment flow arrives with MP3 spans that are
+    // already encoded, so it is skipped.
+    if (requestedFormat === 'mp3' && options.skipConvert !== true && options.audioOnly !== true) {
+      const clips = mergeClips;
+      const hasAudibleTrack = clips.some((clip, index) => {
+        const tracks = Array.isArray(clip.audioTracks) ? clip.audioTracks : [];
+        const wanted = Number(requestedOrdinals[index]);
+        const ordinal = Number.isInteger(wanted) && wanted >= 0 ? wanted : 0;
+        return tracks.some((track) => {
+          const trackOrdinal = Number(track && track.audioOrdinal);
+          return (Number.isInteger(trackOrdinal) ? trackOrdinal : 0) === ordinal && !!(track && track.codec);
+        });
+      });
+      if (clips.length > 0 && !hasAudibleTrack) {
+        return {
+          success: false,
+          error: 'Cannot export MP3: these clips have no audio tracks. Pick a video format or add a clip with audio.'
+        };
+      }
+    }
     const mergeHasAudio = resolveMergeHasAudio({
       skipConvert: options.skipConvert === true,
       postFormat: requestedFormat,
@@ -1132,6 +1248,20 @@ async function registerIpcHandlers() {
       try { sourceBytes += (await fs.promises.stat(fp)).size; } catch (e) { /* ignore */ }
     }
     const sourceMB = sourceBytes / (1024 * 1024);
+    // Trimmed clips and large joins write their intermediates to the OS temp
+    // folder, not next to the destination. The post-convert intermediate is
+    // already checked below; this covers the case where the merge itself is
+    // the only temp writer, so a full system drive cannot pass this gate and
+    // then fail halfway through the join. normalizeTrimPlan is the merger's own
+    // definition of "this clip needs a trimmed temp", so a trim that only cuts
+    // the tail counts too; guessing from trimIn alone would miss it.
+    const MERGE_CHUNK_CLIP_COUNT = 40; // FILTER_JOIN_CHUNK in merger.js
+    const plansTempWork = !mergeTempFile && (
+      filePaths.length > MERGE_CHUNK_CLIP_COUNT ||
+      (mergeClips.length > 0 &&
+        normalizeTrimPlan(filePaths, trims, mergeClips.map((clip) => clip.duration))
+          .some((task) => task.isTrimmed))
+    );
     try {
       await assertDiskSpaceFor(path.dirname(outputPath), estimateRequiredBytes({
         estimatedSizeMB: postTargetSizeMB || sourceMB,
@@ -1139,6 +1269,10 @@ async function registerIpcHandlers() {
       }));
       if (mergeTempFile) {
         await assertDiskSpaceFor(path.dirname(mergeTempFile), estimateRequiredBytes({
+          mergeIntermediateMB: sourceMB
+        }));
+      } else if (plansTempWork) {
+        await assertDiskSpaceFor(os.tmpdir(), estimateRequiredBytes({
           mergeIntermediateMB: sourceMB
         }));
       }
@@ -1269,10 +1403,10 @@ async function registerIpcHandlers() {
     }
   }
 
-  ipcMain.handle('merge:export', (event, args) => trackExport(runMergeExport(event, args || {})));
+  ipcMain.handle('merge:export', (event, args) => trackExport(withExportJob('merge', () => runMergeExport(event, args || {}))));
 
   ipcMain.handle('merge:cancel', (event) => {
-    merger.cancel();
+    cancelActiveJob();
     clearTaskbarProgress(BrowserWindow.fromWebContents(event.sender));
   });
   
@@ -1394,8 +1528,7 @@ async function registerIpcHandlers() {
   });
 
   ipcMain.handle('export:cancel', (event) => {
-    encoder.cancel();
-    gifExporter.cancel();
+    cancelActiveJob();
     clearTaskbarProgress(BrowserWindow.fromWebContents(event.sender));
   });
 

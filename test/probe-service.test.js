@@ -23,7 +23,7 @@ describe('extractThumbnail temp-file tracking', () => {
     const result = await extractThumbnail('C:\\vid.mp4', 'C:\\temp');
     expect(result).toBeTruthy();
     expect(result.url).toMatch(/^file:\/\//);
-    expect(result.tempPath).toMatch(/thumb-/);
+    expect(result.tempPath).toMatch(/\\clipsend-thumb-\d+-\d+\.jpg$/);
     expect(result.tempPath).toContain('C:\\temp');
     expect(getCreatedThumbnails()).toContain(result.tempPath);
   });
@@ -32,7 +32,7 @@ describe('extractThumbnail temp-file tracking', () => {
     // First attempt (1s) fails to produce a file, fallback (0s) succeeds.
     fs.existsSync.mockImplementation((p) => {
       if (p.includes('ffmpeg.exe')) return true; // binary present
-      return String(p).includes('thumb-'); // thumbnail appears on fallback
+      return String(p).includes('clipsend-thumb-'); // thumbnail appears on fallback
     });
     child_process.execFile.mockImplementation((bin, args, opts, cb) => cb(null, '', ''));
 
@@ -51,12 +51,41 @@ describe('extractThumbnail temp-file tracking', () => {
     const result = await extractThumbnail('C:\\vid.mp4', 'C:\\temp');
     expect(result).toBeNull();
   });
+
+  test('a timed-out attempt resolves null without spending the fallback deadline', async () => {
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      expect(opts.timeout).toBe(30000);
+      cb(Object.assign(new Error('Command failed: ffmpeg.exe ...'), { killed: true, signal: 'SIGTERM' }), '', '');
+    });
+
+    // The clip still opens; it just has no thumbnail. The 0s retry would wait
+    // another 30 seconds on the same locked file, so it must not run.
+    await expect(extractThumbnail('C:\\locked.mp4', 'C:\\temp')).resolves.toBeNull();
+    expect(child_process.execFile).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('probeFile', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     fs.existsSync.mockReturnValue(true); // ffprobe present
+  });
+
+  test('a timed-out probe rejects with a readable message, not raw ffprobe text', async () => {
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      expect(opts.timeout).toBe(30000);
+      cb(
+        Object.assign(new Error('Command failed: ffprobe.exe -v quiet ...'), { killed: true, signal: 'SIGTERM' }),
+        '',
+        'spawn C:\\bin\\ffprobe.exe killed by signal'
+      );
+    });
+
+    const error = await probeFile('C:\\locked.mp4').catch((e) => e);
+    expect(error.message).toBe(
+      "Couldn't read this file. It may be locked or on a slow drive. Try again."
+    );
+    expect(error.message).not.toMatch(/ffprobe error|killed|stderr/i);
   });
 
   test('reports videoDuration when the video stream is shorter than the container', async () => {

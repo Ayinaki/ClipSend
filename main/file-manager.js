@@ -59,16 +59,24 @@ async function openMultipleFilesDialog() {
 }
 
 async function showSaveDialog(defaultPath) {
+  const filter = saveFilterFor(defaultPath);
   const { canceled, filePath } = await dialog.showSaveDialog({
     title: 'Save Exported File',
     defaultPath: defaultPath,
-    filters: [saveFilterFor(defaultPath), { name: 'All Files', extensions: ['*'] }]
+    filters: [filter, { name: 'All Files', extensions: ['*'] }]
   });
 
   if (canceled || !filePath) {
     return null;
   }
-  return filePath;
+  // A user who clears the name and types a bare one leaves the dialog with no
+  // extension. FFmpeg picks the muxer from the suffix, so the export then fails
+  // with "Unable to find a suitable output format" after the whole encode.
+  // The filter that was offered names the container, so put its extension back.
+  // A trailing dot counts as no extension: `clip.` is not a muxer hint either.
+  const ext = path.extname(filePath);
+  if (ext && ext !== '.') return filePath;
+  return `${filePath.replace(/\.$/, '')}.${filter.extensions[0]}`;
 }
 
 async function pickDirectoryDialog() {
