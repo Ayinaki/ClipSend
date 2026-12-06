@@ -94,8 +94,8 @@ class GifExporter {
         finalSize = stats.size;
 
         if (finalSize <= maxBytes || attempt === 8) {
-          // Success or best effort! Rename to final
-          if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+          // Success or best effort. Rename replaces an existing export on
+          // Windows, so the destination is never unlinked ahead of the move.
           fs.renameSync(attemptOutputPath, outputPath);
           attemptOutputPath = null; // promoted; nothing left to clean up
           break;
@@ -149,7 +149,7 @@ class GifExporter {
         return reject(new Error(`ffmpeg not found at ${ffmpegPath}. Ensure binaries are bundled.`));
       }
       console.log('Spawning FFmpeg with args:', args);
-      this.currentProcess = spawn(ffmpegPath, args);
+      this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true });
       
       let stderrLog = '';
       
@@ -195,7 +195,7 @@ class GifExporter {
         return reject(new Error(`gifski not found at ${gifskiPath}. Download gifski.exe from https://github.com/ImageOptim/gifski/releases and place it in the bin/ directory.`));
       }
       console.log('Spawning Gifski with args:', args);
-      this.currentProcess = spawn(gifskiPath, args);
+      this.currentProcess = spawn(gifskiPath, args, { windowsHide: true });
       let stderrLog = '';
       this.currentProcess.stderr.on('data', data => { stderrLog += data.toString(); });
       this.currentProcess.on('close', (code) => {

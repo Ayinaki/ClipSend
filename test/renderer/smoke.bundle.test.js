@@ -41,6 +41,9 @@ function makeClipSendStub() {
     openSpecificFile: jest.fn(fn),
     openMultipleFiles: jest.fn(async () => ({})),
     openSpecificMultipleFiles: jest.fn(fn),
+    getRecentFiles: jest.fn(async () => []),
+    removeRecentFile: fn,
+    clearRecentFiles: fn,
     calculatePlan: fn,
     startExport: fn,
     cancelExport: fn,
@@ -438,6 +441,15 @@ describe('built renderer bundle (smoke)', () => {
     await flushAsync();
 
     expect(window.clipSend.startExport).toHaveBeenCalled();
+    // The renderer sends inputs now, never the prebuilt plan: main recomputes
+    // it from these exact settings so the saved file matches the estimate.
+    const exportArgs = window.clipSend.startExport.mock.calls[0][0];
+    expect(exportArgs.plan).toBeUndefined();
+    expect(exportArgs.mediaInfo.filePath).toBe('dead-air-source.mp4');
+    expect(exportArgs.trimIn).toBe(0);
+    expect(exportArgs.trimOut).toBe(10);
+    expect(exportArgs.settings.outputFormat).toBe('mp4');
+    expect(exportArgs.settings.targetSizeMB).toBe(20);
     deadAir.click();
     tighten.click();
     await flushAsync();
@@ -638,7 +650,8 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.startExport).toHaveBeenCalledTimes(2);
     for (const call of window.clipSend.startExport.mock.calls) {
       expect(call[0].outputPath.endsWith('.mp3')).toBe(true);
-      expect(call[0].plan.outputFormat).toBe('mp3');
+      expect(call[0].settings.outputFormat).toBe('mp3');
+      expect(call[0].plan).toBeUndefined();
     }
     expect(window.clipSend.startMerge).toHaveBeenCalledTimes(1);
     const mergeOptions = window.clipSend.startMerge.mock.calls[0][3];
@@ -1540,6 +1553,43 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.openSpecificMultipleFiles).toHaveBeenCalledWith(['C:\\batch-a.mp4', 'C:\\batch-b.mp4']);
     expect(document.getElementById('mode-merge-btn').classList.contains('active')).toBe(true);
     expect(document.getElementById('merge-clip-list').textContent).toContain('batch-a.mp4');
+  });
+
+  test('reopening a replaced recent file does not restore a stale trim', async () => {
+    const videoPath = 'C:\\clips\\replaced.mp4';
+    window.clipSend.getRecentFiles.mockResolvedValue([
+      { path: videoPath, name: 'replaced.mp4', state: { trimIn: 1, trimOut: 9 } }
+    ]);
+    // The file at that path is not the one the trim was saved for: it now runs
+    // five seconds, so a 1..9 trim is past its end.
+    window.clipSend.openSpecificFile.mockResolvedValue({
+      success: true,
+      mediaInfo: {
+        filePath: videoPath,
+        width: 1280,
+        height: 720,
+        duration: 5,
+        videoDuration: 5,
+        frameRate: 30,
+        audioTracks: []
+      }
+    });
+
+    document.getElementById('recent-files-btn').click();
+    await flushAsync();
+    const row = document.querySelector('.recent-file-option');
+    expect(row).toBeTruthy();
+    row.click();
+    await flushAsync();
+
+    const video = document.getElementById('main-video');
+    Object.defineProperty(video, 'duration', { value: 5, configurable: true });
+    video.dispatchEvent(new window.Event('loadedmetadata'));
+    await flushAsync();
+
+    // The stale range was rejected, not clamped to 1..5.
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:00:00');
+    expect(document.getElementById('trim-out-display').textContent).toBe('00:00:05:00');
   });
 
   test('overlapping Open With batches leave Add Clips enabled', async () => {

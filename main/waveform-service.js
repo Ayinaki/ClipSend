@@ -320,7 +320,7 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
       '-'
     ];
 
-    const child = spawn(ffmpegPath, args);
+    const child = spawn(ffmpegPath, args, { windowsHide: true });
     const CHUNK_BUCKET_SIZE = 500; // 5x larger bucket for fast inline fallback
     const intermediatePeaks = [];
     let leftoverBuffer = null;

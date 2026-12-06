@@ -1,6 +1,6 @@
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen, session } = require('electron');
 const path = require('path');
-const { registerIpcHandlers } = require('./ipc-handlers');
+const { registerIpcHandlers, cancelActiveExports, hasActiveExports } = require('./ipc-handlers');
 const { initUpdater } = require('./updater');
 const { createWindowStateManager } = require('./window-state');
 const { computeWindowFit, clampWindowPosition, DESIGN_SIZE, WINDOW_MARGIN } = require('./window-fit');
@@ -12,8 +12,24 @@ const { filePathsFromArgv, createOpenFileQueue } = require('./open-file');
 // quitting (unless the user chose Quit from the tray, which sets isQuitting).
 let tray = null;
 let isQuitting = false;
-app.on('before-quit', () => {
+// Set once a quit has already started waiting for an in-flight export. The
+// app.quit() that follows must pass through this handler instead of waiting
+// on itself again.
+let quitAfterExportCancel = false;
+app.on('before-quit', (event) => {
   isQuitting = true;
+  // A quit with nothing encoding must not be delayed. The typeof guards keep
+  // an early quit safe if the handler module has not finished loading yet.
+  const hasJobs = typeof hasActiveExports === 'function' && hasActiveExports();
+  if (!hasJobs || quitAfterExportCancel || typeof cancelActiveExports !== 'function') return;
+  // FFmpeg is a separate process: without this, quitting from the tray leaves
+  // it writing with no window, and a logoff kills it mid-write. Cancel, give
+  // the active handler a moment to run its own cleanup, then quit for real.
+  event.preventDefault();
+  quitAfterExportCancel = true;
+  cancelActiveExports()
+    .catch(() => {})
+    .finally(() => app.quit());
 });
 // Windows logoff/shutdown fires 'session-end' before windows close; without
 // this, the hide-to-tray close interception could block the shutdown.
@@ -279,7 +295,24 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  await initStores();
+  // A store that cannot be opened must not leave the user with no window.
+  // initStores already falls back to in-memory storage, and this catch covers
+  // anything unexpected on the way there (an import error, a locked profile).
+  try {
+    await initStores();
+  } catch (error) {
+    console.error('Failed to initialize settings; continuing with defaults.', error);
+  }
+  // The renderer needs no browser permissions: no camera, microphone,
+  // geolocation, notifications or clipboard reads. Electron grants every
+  // request when no handler is installed, so deny them all explicitly. This
+  // is the second line of defence behind the sandbox and the IPC allowlists.
+  try {
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
+  } catch (e) {
+    // A session without permission hooks must not stop the window opening.
+  }
   windowState = createWindowStateManager(getWindowStateStore());
   await registerIpcHandlers();
   createWindow();

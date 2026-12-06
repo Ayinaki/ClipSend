@@ -400,6 +400,24 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(fs.readdirSync(dir).filter(n => /^cancelled|ffmpeg2pass-/.test(n))).toEqual([]);
   });
 
+  test('a failed encode leaves an existing destination untouched', async () => {
+    const info = await probeFile(clipA);
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 1 }));
+    const outputPath = path.join(dir, 'existing-export.mp4');
+    fs.writeFileSync(outputPath, 'previous export');
+
+    // A missing input makes the real FFmpeg exit non-zero, which is the same
+    // failure shape as a bad encoder or an unreadable clip.
+    await expect(new Encoder().runEncode({
+      ...plan,
+      isSinglePass: true,
+      singlePassArgs: ['-i', path.join(dir, 'missing-input.mp4'), '-c:v', 'libx264']
+    }, outputPath)).rejects.toThrow();
+
+    expect(fs.readFileSync(outputPath, 'utf8')).toBe('previous export');
+    expect(fs.readdirSync(dir).filter(n => n.includes('.encode-'))).toEqual([]);
+  });
+
   (GIF_AVAILABLE ? test : test.skip)('GIF export produces a real GIF and leaves no y4m/attempt files', async () => {
     const info = await probeFile(clipA);
     const plan = calculatePlan(info, 0, 1.0, baseSettings({ targetSizeMB: 5, outputFormat: 'gif' }));

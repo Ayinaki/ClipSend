@@ -1,6 +1,7 @@
 const path = require('path');
 const {
   VIDEO_EXTENSIONS,
+  isSupportedVideoFile,
   filePathsFromArgv,
   createOpenFileQueue
 } = require('../main/open-file');
@@ -73,6 +74,32 @@ describe('filePathsFromArgv', () => {
     expect(ALLOWED_EXTENSIONS).toEqual(VIDEO_EXTENSIONS);
     expect(pkg.build.files).toContain('build/icon.png');
     expect(pkg.build.nsis.include).toBe('build/installer.nsh');
+  });
+});
+
+describe('isSupportedVideoFile', () => {
+  const fs = fakeFs({
+    [A]: 'file',
+    [B]: 'file',
+    'C:\\videos\\folder.mp4': 'dir'
+  });
+
+  test('accepts an existing supported video file regardless of extension case', () => {
+    expect(isSupportedVideoFile(A, fs)).toBe(true);
+    expect(isSupportedVideoFile(B, fs)).toBe(true);
+  });
+
+  test('rejects a directory, a missing file, an unsupported extension, and empty input', () => {
+    expect(isSupportedVideoFile('C:\\videos\\folder.mp4', fs)).toBe(false);
+    expect(isSupportedVideoFile('C:\\videos\\missing.mp4', fs)).toBe(false);
+    expect(isSupportedVideoFile('C:\\videos\\notes.txt', fs)).toBe(false);
+    expect(isSupportedVideoFile('', fs)).toBe(false);
+    expect(isSupportedVideoFile(null, fs)).toBe(false);
+  });
+
+  test('treats a stat failure as unsupported instead of throwing', () => {
+    const throwing = { statSync: () => { throw new Error('EBUSY'); } };
+    expect(isSupportedVideoFile(A, throwing)).toBe(false);
   });
 });
 

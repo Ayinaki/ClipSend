@@ -33,6 +33,44 @@ describe('buildDiagnosticsReport', () => {
     expect(report).toContain('"h264": true');
   });
 
+  test('redacts full paths from the settings snapshot without mutating it', () => {
+    const settings = {
+      videoCodec: 'h264',
+      defaultExportDirectory: 'C:\\Users\\ayin\\Videos\\Exports',
+      lastExportDirectory: 'D:\\clips\\finished',
+      recentFiles: [
+        { path: 'C:\\Users\\ayin\\Videos\\secret.mp4', name: 'secret.mp4', openedAt: 1, state: { trimIn: 1 } }
+      ]
+    };
+
+    const redacted = _internals.redactSettings(settings);
+    expect(redacted.defaultExportDirectory).toBe('Exports');
+    expect(redacted.lastExportDirectory).toBe('finished');
+    expect(redacted.recentFiles).toEqual([{ name: 'secret.mp4' }]);
+    expect(redacted.videoCodec).toBe('h264');
+    // The report is a copy: the live store must keep its real paths.
+    expect(settings.defaultExportDirectory).toBe('C:\\Users\\ayin\\Videos\\Exports');
+    expect(settings.recentFiles[0].path).toBe('C:\\Users\\ayin\\Videos\\secret.mp4');
+  });
+
+  test('the rendered settings block names folders and files but not their paths', () => {
+    const report = buildDiagnosticsReport({
+      settings: {
+        defaultExportDirectory: 'C:\\Users\\ayin\\Videos\\Exports',
+        recentFiles: [{ path: 'C:\\Users\\ayin\\Videos\\secret.mp4', name: 'secret.mp4', openedAt: 1 }]
+      }
+    });
+    expect(report).toContain('"defaultExportDirectory": "Exports"');
+    expect(report).toContain('"name": "secret.mp4"');
+    expect(report).not.toContain('ayin');
+    expect(report).not.toContain('openedAt');
+  });
+
+  test('a drive root becomes a label instead of an empty name', () => {
+    expect(_internals.redactSettings({ defaultExportDirectory: 'C:\\' }).defaultExportDirectory).toBe('[set]');
+    expect(_internals.redactSettings({ recentFiles: [{ path: 'C:\\' }] }).recentFiles).toEqual([{ name: '[set]' }]);
+  });
+
   test('truncates an over-long block and says how much was dropped', () => {
     const encoders = Array.from({ length: 250 }, (_, i) => `V..... encoder_${i}`).join('\n');
     const report = buildDiagnosticsReport({ ffmpegEncoders: encoders });

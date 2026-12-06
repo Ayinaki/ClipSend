@@ -2,6 +2,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { buildDiscountedPlan, MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR } = require('./export-planner');
+const { temporarySibling, retrySibling, promoteFile, discardFile } = require('./output-path');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
@@ -92,9 +93,10 @@ class Encoder {
 
     let currentPlan = plan;
     let best = result;
+    let retried = false;
     for (let attempt = 2; attempt <= MAX_SIZE_RETRIES; attempt++) {
       // A cancel landed between attempts (no process running to kill, and
-      // runEncode resets this.cancelled on entry) — honor it now.
+      // runEncode resets this.cancelled on entry), so honor it now.
       if (this.cancelled) return { success: false, cancelled: true };
 
       const discounted = buildDiscountedPlan(currentPlan, SIZE_RETRY_FACTOR);
@@ -103,8 +105,10 @@ class Encoder {
 
       // Encode each retry to a temp sibling so a failed or cancelled attempt
       // can never destroy the best file produced so far; promote it only
-      // once the encode actually succeeded.
-      const attemptPath = `${outputPath}.retry${attempt}`;
+      // once the encode actually succeeded. The name keeps the container
+      // extension because a normal mp4/webm plan carries no -f, so FFmpeg
+      // picks the muxer from the suffix.
+      const attemptPath = retrySibling(outputPath, attempt);
       if (onProgress) {
         onProgress(-attempt, `Retry ${attempt}/${MAX_SIZE_RETRIES}: lowering bitrate to fit ${targetMB} MB...`);
       }
@@ -117,22 +121,32 @@ class Encoder {
           if (retryResult && retryResult.cancelled) return retryResult;
           break;
         }
-        if (fs.promises?.rename) await fs.promises.rename(attemptPath, outputPath);
-        else fs.renameSync(attemptPath, outputPath);
+        retried = true;
+        // A lower bitrate should shrink the file, but a pathological source
+        // can come out larger. Keep whichever file is smaller; the JSDoc on
+        // this method has always promised that, and replacing a smaller file
+        // with a bigger retry would make the export worse.
+        if (retryResult.finalSizeMB >= best.finalSizeMB) {
+          await discardFile(attemptPath);
+          break;
+        }
+        await promoteFile(attemptPath, outputPath);
         retryResult.filePath = outputPath;
         best = retryResult;
         if (best.finalSizeMB <= targetMB) break;
       } catch (err) {
-        try {
-          if (fs.promises?.unlink) await fs.promises.unlink(attemptPath);
-          else if (fs.unlinkSync) fs.unlinkSync(attemptPath);
-        } catch (e) { /* ignore */ }
+        await discardFile(attemptPath);
         break;
       }
     }
 
     if (best.finalSizeMB > targetMB) {
-      best.warning = `The export finished at ${best.finalSizeMB} MB, over the ${targetMB} MB target. ClipSend re-encoded it at a lower bitrate, but it still could not fit. Try trimming more or choosing a smaller target.`;
+      // Only claim a lower-bitrate re-encode when one actually completed.
+      // The loop also breaks without a retry when the bitrate is already at
+      // its floor or the retry encode failed, and the old text lied there.
+      best.warning = retried
+        ? `The export finished at ${best.finalSizeMB} MB, over the ${targetMB} MB target. ClipSend re-encoded it at a lower bitrate, but it still could not fit. Try trimming more or choosing a smaller target.`
+        : `The export finished at ${best.finalSizeMB} MB, over the ${targetMB} MB target. Try trimming more or choosing a smaller target.`;
     }
     return best;
   }
@@ -149,8 +163,12 @@ class Encoder {
     this.cancelled = false;
     const { clipDuration } = plan;
 
-    const logPrefix = `ffmpeg2pass-${Date.now()}`;
-    const logDir = path.dirname(outputPath);
+    // FFmpeg writes to a sibling, never to the destination the user picked.
+    // A failed pass can then only remove the file this run created, and a
+    // complete file is moved into place only after the process exits cleanly.
+    const workPath = temporarySibling(outputPath, 'encode');
+    const logPrefix = `clipsend-pass-${Date.now()}`;
+    const logDir = path.dirname(workPath);
     const passLogName = logPrefix;
 
     try {
@@ -173,14 +191,14 @@ class Encoder {
       if (plan.isSinglePass) {
         const singlePassLabel = plan.outputFormat === 'mp3' ? 'Encoding Audio...' : 'Encoding (CRF Mode)...';
         if (onProgress) onProgress(0, singlePassLabel);
-        const passArgs = [...plan.singlePassArgs, outputPath];
+        const passArgs = [...plan.singlePassArgs, workPath];
         
         await this._runPass(passArgs, clipDuration, (pct) => {
           if (onProgress) onProgress(pct, singlePassLabel);
         }, logDir);
       } else {
         if (onProgress) onProgress(50, 'Pass 2/2: Encoding...');
-        const pass2Args = [...plan.pass2Args, '-passlogfile', passLogName, outputPath];
+        const pass2Args = [...plan.pass2Args, '-passlogfile', passLogName, workPath];
         
         await this._runPass(pass2Args, clipDuration, (pct) => {
           if (onProgress) onProgress(50 + (pct * 0.5), 'Pass 2/2: Encoding...');
@@ -193,11 +211,12 @@ class Encoder {
 
       // Encode finished successfully.
       const getStat = fs.promises?.stat ? fs.promises.stat : (p) => Promise.resolve(fs.statSync(p));
-      const stats = await getStat(outputPath);
+      const stats = await getStat(workPath);
       const sizeMB = stats.size / (1024 * 1024);
 
       // Async cleanup pass logs
       await this._cleanupLogs(logDir, logPrefix);
+      await promoteFile(workPath, outputPath);
 
       return {
         success: true,
@@ -206,17 +225,10 @@ class Encoder {
       };
 
     } catch (err) {
-      // Async cleanup logs and partial output on error/cancel
+      // Remove only the sibling this run created. The destination may be a
+      // file the user already had, and a failed encode must not touch it.
       await this._cleanupLogs(logDir, logPrefix);
-      try {
-        if (fs.promises?.unlink) {
-          await fs.promises.unlink(outputPath);
-        } else if (fs.unlinkSync) {
-          fs.unlinkSync(outputPath);
-        }
-      } catch (e) {
-        /* ignore missing file */
-      }
+      await discardFile(workPath);
       
       if (this.cancelled) {
         return { success: false, cancelled: true };
@@ -244,7 +256,7 @@ class Encoder {
         return reject(new Error(`ffmpeg not found at ${ffmpegPath}. Ensure binaries are bundled.`));
       }
 
-      this.currentProcess = spawn(ffmpegPath, args, { cwd });
+      this.currentProcess = spawn(ffmpegPath, args, { cwd, windowsHide: true });
       const stderrChunks = [];
       let stderrBytesTotal = 0;
       let timeBuffer = '';

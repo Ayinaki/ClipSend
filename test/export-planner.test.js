@@ -1165,6 +1165,16 @@ describe('calculatePlan — playback speed', () => {
     expect(afArg(plan.singlePassArgs)).toBeNull();
   });
 
+  test('GIF extraction caps the frame rate at 30 to match the disk estimate', () => {
+    const media120 = { ...media1080p, frameRate: 120 };
+    const plan = calculatePlan(media120, 0, 5, {
+      mode: 'auto', crfValue: 19, outputFormat: 'gif', hwAccel: 'cpu', encoders: {}
+    });
+    const index = plan.singlePassArgs.indexOf('-r');
+    expect(index).toBeGreaterThan(-1);
+    expect(plan.singlePassArgs[index + 1]).toBe('30');
+  });
+
   test('speed of 1 (or missing) changes nothing', () => {
     const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(10, { hwAccel: 'cpu', encoders: CAPS_WITH_ATEMPO }));
     expect(plan.clipDuration).toBe(30);

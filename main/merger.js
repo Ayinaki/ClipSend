@@ -4,6 +4,12 @@ const fs = require('fs');
 const os = require('os');
 const { buildVideoCodecArgs, audioCodecFor, isHardwareEncoder } = require('./encoder-profiles');
 const {
+  isSamePath,
+  temporarySibling,
+  promoteFile,
+  discardFile
+} = require('./output-path');
+const {
   STRIP_METADATA_ARGS,
   _internals: {
     planSizeLimitBudget,
@@ -326,6 +332,10 @@ class Merger {
    */
   async runMerge(filePaths, outputPath, onProgress, options = {}) {
     this.cancelled = false;
+    // FFmpeg writes to a sibling, never the user's path. A failed or
+    // cancelled join can then only remove the file it created; the finished
+    // sibling is renamed over the destination in one step.
+    const workPath = temporarySibling(outputPath, 'merge');
     const encoder = options.encoder || 'libx264';
     const trims = options.trims || [];
     // Playback speed (setpts/atempo) and a watermark both need a re-encode:
@@ -483,9 +493,15 @@ class Merger {
       const audioSelectionForced =
         effectiveAudioOrdinals.some(ordinal => normalizeAudioOrdinal(ordinal) > 0) || layoutCount > 1;
 
+      // A cancel can land while the phase-2 probe runs (it spawns one ffprobe
+      // per effective input). Honor it before spending minutes on the join.
+      if (this.cancelled) {
+        throw new Error('Merge cancelled by user.');
+      }
+
       if (effCompat.compatible && speed === 1 && !watermark && !audioFiltered && !audioSelectionForced) {
         strategy = 'concat_demuxer';
-        await this._runConcatDemuxer(effectivePaths, outputPath, effTotalDuration, (pct) => {
+        await this._runConcatDemuxer(effectivePaths, workPath, effTotalDuration, (pct) => {
           if (onProgress) onProgress(concatBase + pct * (1 - trimWeight), 'Merging (lossless concat)...');
         });
       } else {
@@ -507,7 +523,7 @@ class Merger {
           effectivePaths,
           effCompat.clips,
           effectiveAudioOrdinals,
-          outputPath,
+          workPath,
           effTotalDuration / speed,
           (pct) => {
             if (onProgress) onProgress(concatBase + pct * (1 - trimWeight), 'Merging (re-encoding)...');
@@ -521,8 +537,9 @@ class Merger {
       }
 
       const getStat = fs.promises?.stat ? fs.promises.stat : (p) => Promise.resolve(fs.statSync(p));
-      const stats = await getStat(outputPath);
+      const stats = await getStat(workPath);
       const sizeMB = stats.size / (1024 * 1024);
+      await promoteFile(workPath, outputPath);
 
       return {
         success: true,
@@ -534,12 +551,7 @@ class Merger {
       };
 
     } catch (err) {
-      try {
-        if (fs.promises?.unlink) await fs.promises.unlink(outputPath);
-        else if (fs.unlinkSync) fs.unlinkSync(outputPath);
-      } catch (e) {
-        /* ignore missing file */
-      }
+      await discardFile(workPath);
 
       if (this.cancelled) {
         return { success: false, cancelled: true, strategy };
@@ -568,6 +580,9 @@ class Merger {
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
       throw new Error('No audio segments to join.');
     }
+    // Same rule as runMerge: the join writes a sibling so a failure cannot
+    // remove the MP3 that was already at the destination.
+    const workPath = temporarySibling(outputPath, 'audio');
     const listPath = path.join(os.tmpdir(), `merge-audio-list-${Date.now()}.txt`);
     try {
       const lines = filePaths.map(fp => {
@@ -585,13 +600,14 @@ class Merger {
         '-i', listPath,
         '-c:a', 'copy',
         ...STRIP_METADATA_ARGS,
-        outputPath
+        workPath
       ];
       if (onProgress) onProgress(0, 'Joining audio...');
       await this._runProcess(args, totalDurationSec, (pct) => {
         if (onProgress) onProgress(pct, 'Joining audio...');
       });
-      const stats = await fs.promises.stat(outputPath);
+      const stats = await fs.promises.stat(workPath);
+      await promoteFile(workPath, outputPath);
       return {
         success: true,
         filePath: outputPath,
@@ -600,7 +616,7 @@ class Merger {
         trimmedClips: 0
       };
     } catch (err) {
-      try { await fs.promises.unlink(outputPath); } catch (e) { /* no partial */ }
+      await discardFile(workPath);
       if (this.cancelled) return { success: false, cancelled: true };
       throw err;
     } finally {
@@ -654,7 +670,7 @@ class Merger {
         filePath
       ];
 
-      execFile(ffprobePath, args, { maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+      execFile(ffprobePath, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         if (error) {
           const errSnippet = stderr ? `: ${stderr.slice(-200)}` : '';
           return reject(new Error(`ffprobe error: ${error.message}${errSnippet}`));
@@ -769,6 +785,9 @@ class Merger {
   // =========================================================================
 
   async _runConcatDemuxer(filePaths, outputPath, totalDuration, onProgress) {
+    // A cancel that arrived while the caller was probing should not start the
+    // join at all; the caller cannot always check between the two.
+    if (this.cancelled) throw new Error('Merge cancelled by user.');
     const listPath = path.join(os.tmpdir(), `merge-list-${Date.now()}.txt`);
 
     try {
@@ -1034,7 +1053,7 @@ class Merger {
         return reject(new Error(`ffmpeg not found at ${ffmpegPath}. Ensure binaries are bundled.`));
       }
 
-      this.currentProcess = spawn(ffmpegPath, args, cwd ? { cwd } : undefined);
+      this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true, ...(cwd ? { cwd } : {}) });
       let errorOutput = '';
       let timeBuffer = '';
 
@@ -1107,29 +1126,29 @@ class Merger {
     // requests arrive here already remapped to VP9 by ipc-handlers via
     // codecForFormat), gif/mp3 for their own containers.
     const ext = format === 'gif' ? 'gif' : format === 'mp3' ? 'mp3' : format === 'webm' ? 'webm' : 'mp4';
-    const dir = path.dirname(inputPath);
+    const inputDir = path.dirname(inputPath);
     const base = path.basename(inputPath, path.extname(inputPath));
     // When the merge wrote an intermediate MP4 (non-MP4 formats), the caller
     // passes the real destination so the converted file lands under the name
     // the user picked, not the temp file's base name.
-    const targetPath = finalPath || path.join(dir, `${base}.${ext}`);
-    // In-place conversion needs a temp file (can't read and write the same path).
-    const convertPath = targetPath === inputPath
-      ? path.join(dir, `${base}.convert.${ext}`)
-      : targetPath;
+    const targetPath = finalPath || path.join(inputDir, `${base}.${ext}`);
+    // Always convert to a sibling, even when the target is the intermediate
+    // itself. The destination is only touched by the final rename, so a failed
+    // or cancelled pass leaves whatever was there intact. The sibling keeps
+    // the target extension because FFmpeg picks the muxer from it.
+    const dir = path.dirname(targetPath);
+    const convertPath = temporarySibling(targetPath, 'convert');
 
     /**
-     * Run a conversion step and remove its partial output on failure.
-     * convertPath is either the in-place `*.convert.*` temp or a unique
-     * attempt target owned by the caller, so unlinking it can never destroy
-     * the last good conversion. Without this, a failed or cancelled
-     * conversion left a half-written mp4/gif/webm next to the real file.
+     * Run a conversion step and remove its own partial output on failure.
+     * convertPath is a sibling this run created, never the destination, so
+     * unlinking it cannot destroy the last good file.
      */
     const convertWithCleanup = async (run) => {
       try {
         await run();
       } catch (err) {
-        try { await fs.promises.unlink(convertPath); } catch (e) { /* no partial */ }
+        await discardFile(convertPath);
         throw err;
       }
     };
@@ -1269,8 +1288,7 @@ class Merger {
             pass2Args.push('-passlogfile', passLogName, convertPath);
             await this._runProcess(pass2Args, totalDurationSec, onProgress, dir);
           } finally {
-            try { await fs.promises.unlink(path.join(dir, `${passLogName}-0.log`)); } catch (e) { /* ignore */ }
-            try { await fs.promises.unlink(path.join(dir, `${passLogName}-0.log.mbtree`)); } catch (e) { /* ignore */ }
+            await this._cleanupPassLogs(dir, passLogName);
           }
           });
         } else {
@@ -1315,23 +1333,17 @@ class Merger {
       }
     }
 
-    // Finalize: swap the converted file into place and drop the intermediate.
-    if (convertPath !== targetPath) {
-      try {
-        if (fs.promises?.unlink) await fs.promises.unlink(inputPath);
-        else if (fs.unlinkSync) fs.unlinkSync(inputPath);
-      } catch (e) {
-        /* ignore */
-      }
-      if (fs.promises?.rename) await fs.promises.rename(convertPath, targetPath);
-      else fs.renameSync(convertPath, targetPath);
-    } else if (targetPath !== inputPath) {
-      try {
-        if (fs.promises?.unlink) await fs.promises.unlink(inputPath);
-        else if (fs.unlinkSync) fs.unlinkSync(inputPath);
-      } catch (e) {
-        /* ignore */
-      }
+    // Finalize: the destination is only replaced by a complete conversion.
+    try {
+      await promoteFile(convertPath, targetPath);
+    } catch (err) {
+      await discardFile(convertPath);
+      throw err;
+    }
+    // Drop the merge intermediate once its replacement is in place. When the
+    // conversion was in place, the rename above already replaced it.
+    if (!isSamePath(inputPath, targetPath)) {
+      await discardFile(inputPath);
     }
 
     const stats = await fs.promises.stat(targetPath);
@@ -1339,6 +1351,23 @@ class Merger {
       path: targetPath,
       sizeMB: parseFloat((stats.size / (1024 * 1024)).toFixed(2))
     };
+  }
+
+  /**
+   * Remove every file x264 left behind for one pass-log prefix, including the
+   * `.log.temp` / `.mbtree.temp` files a killed pass never renames. A single
+   * export owns its timestamped prefix, so removing the whole set is safe.
+   */
+  async _cleanupPassLogs(dir, prefix) {
+    let names;
+    try {
+      names = await fs.promises.readdir(dir);
+    } catch (e) {
+      return;
+    }
+    await Promise.all(names
+      .filter(name => name.startsWith(prefix))
+      .map(name => fs.promises.unlink(path.join(dir, name)).catch(() => {})));
   }
 }
 

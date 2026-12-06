@@ -187,6 +187,8 @@ describe('Merger.runMerge with trims', () => {
       stat: jest.fn(async () => ({ mtimeMs: 123, size: 999 })),
       writeFile: jest.fn(async () => {}),
       unlink: jest.fn(async () => {}),
+      rename: jest.fn(async () => {}),
+      readdir: jest.fn(async () => []),
       access: jest.fn(async () => { throw new Error('not found'); })
     };
     jest.spyOn(fs, 'existsSync').mockReturnValue(true); // pretend ffmpeg/ffprobe exist
@@ -443,7 +445,11 @@ describe('Merger.runMerge with trims', () => {
     expect(args).toContain('concat');
     expect(args).toContain('-c:a');
     expect(args[args.indexOf('-c:a') + 1]).toBe('copy');
-    expect(args[args.length - 1]).toBe('C:\\joined.mp3');
+    // The join writes a sibling, so a failed run cannot remove an existing
+    // C:\joined.mp3; the result path is still the final one.
+    const workOut = args[args.length - 1];
+    expect(path.dirname(workOut)).toBe('C:\\');
+    expect(path.basename(workOut)).toMatch(/^joined\.audio-.*\.mp3$/);
     const listPath = args[args.indexOf('-i') + 1];
     const listContents = fs.promises.writeFile.mock.calls.find(c => c[0] === listPath)?.[1] || '';
     expect(listContents).toContain('C:/seg1.mp3');
@@ -775,6 +781,7 @@ describe('Merger.postConvertMerged size targeting', () => {
       writeFile: jest.fn(async () => {}),
       unlink: jest.fn(async () => {}),
       rename: jest.fn(async () => {}),
+      readdir: jest.fn(async () => []),
       access: jest.fn(async () => { throw new Error('not found'); })
     };
     jest.spyOn(fs, 'existsSync').mockReturnValue(true);
@@ -887,7 +894,11 @@ describe('Merger.postConvertMerged size targeting', () => {
     completeProcess(processes[1], 1);
     await expect(runPromise).rejects.toThrow();
 
-    expect(fs.promises.unlink).toHaveBeenCalledWith('C:\\out\\merged.convert.mp4');
+    // The conversion partial is a sibling of the final path, never the final
+    // path itself; the previous file must be left alone.
+    const discarded = fs.promises.unlink.mock.calls.map(call => call[0]);
+    expect(discarded.some(p => /^C:\\out\\merged\.convert-.*\.mp4$/.test(p))).toBe(true);
+    expect(discarded).not.toContain('C:\\out\\merged.mp4');
   });
 
   test('AV1 CPU encode (the reported merge scenario) is also 2-pass into MP4 with AAC', async () => {
@@ -981,14 +992,14 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(passlog).toMatch(/^clipsend-pass-/);
 
     // Pass 1 ran with cwd = the output directory.
-    expect(mockSpawn.mock.calls[0][2]).toEqual({ cwd: 'C:\\out' });
+    expect(mockSpawn.mock.calls[0][2]).toMatchObject({ cwd: 'C:\\out', windowsHide: true });
 
     completeProcess(processes[0]);
     await flush();
     const pass2Args = mockSpawn.mock.calls[1][1];
     const pl2 = pass2Args[pass2Args.indexOf('-passlogfile') + 1];
     expect(pl2).toBe(passlog); // same relative name both passes
-    expect(mockSpawn.mock.calls[1][2]).toEqual({ cwd: 'C:\\out' });
+    expect(mockSpawn.mock.calls[1][2]).toMatchObject({ cwd: 'C:\\out', windowsHide: true });
 
     completeProcess(processes[1]);
     await runPromise;
