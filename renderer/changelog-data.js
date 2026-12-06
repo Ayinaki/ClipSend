@@ -1,5 +1,13 @@
 window.changelogData = [
   {
+    "version": "v2.6.0: Explorer Right-Click",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Video files have a Compress with ClipSend entry in Explorer's main right-click menu. Right-click an MP4, MKV, MOV, AVI or WebM file and the entry sits in the menu itself, not inside Open with, and it opens the clip in ClipSend ready to trim.",
+      "Feature: Selecting several clips and choosing the entry adds them to one merge. Your default app for these files stays as it is, and uninstalling ClipSend removes the menu entry."
+    ]
+  },
+  {
     "version": "v2.5.6: Reserved Names & Responsive Saving",
     "date": "December 2026",
     "changes": [

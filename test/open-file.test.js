@@ -201,3 +201,40 @@ describe('createOpenFileQueue', () => {
     expect(sent).toEqual([[A]]);
   });
 });
+
+describe('context-menu verb launch', () => {
+  // The installer registers `"ClipSend.exe" "%1"`, so the verb reaches the app
+  // as an Open With launch does: the exe path plus one clicked file. Nothing
+  // marks the launch as a compress request, and the renderer loads it like any
+  // other opened clip.
+  const fs = fakeFs({ [A]: 'file', [B]: 'file' });
+  const read = (argv, cwd = CWD) => filePathsFromArgv(argv, { cwd, platform: 'win32', ...fs });
+
+  test('reads the path the verb appends after the exe', () => {
+    expect(read(['C:\\Program Files\\ClipSend\\ClipSend.exe', A])).toEqual([A]);
+  });
+
+  test('a verb click forwarded by the running instance resolves in its working directory', () => {
+    expect(read(['ClipSend.exe', 'a.mp4'], 'C:\\videos')).toEqual([A]);
+  });
+
+  test('two verb launches from one multi-select arrive as a single batch', () => {
+    jest.useFakeTimers();
+    try {
+      const sent = [];
+      const queue = createOpenFileQueue({
+        send: (batch) => sent.push(batch),
+        batchDelayMs: 250
+      });
+
+      queue.setReady(true);
+      queue.enqueue(read(['ClipSend.exe', A]));
+      queue.enqueue(read(['ClipSend.exe', B]));
+      jest.advanceTimersByTime(250);
+
+      expect(sent).toEqual([[A, B]]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
