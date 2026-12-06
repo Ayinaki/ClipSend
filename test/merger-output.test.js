@@ -62,6 +62,19 @@ describe('merge destination safety', () => {
     }));
   }
 
+  test('shutdown blocks a join before it probes or spawns', async () => {
+    merger.checkCompatibility = jest.fn();
+    merger.shutdown();
+
+    const result = await merger.runMerge(
+      [path.join(dir, 'a.mp4'), path.join(dir, 'b.mp4')],
+      path.join(dir, 'joined.mp4')
+    );
+
+    expect(result).toEqual({ success: false, cancelled: true });
+    expect(merger.checkCompatibility).not.toHaveBeenCalled();
+  });
+
   test('a failed join leaves the existing destination untouched', async () => {
     const outputPath = writeFile('joined.mp4', 'previous export');
     stubCompatibility();

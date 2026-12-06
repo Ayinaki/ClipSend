@@ -45,13 +45,13 @@ function temporarySibling(outputPath, tag = 'part') {
 }
 
 /**
- * Sibling for one oversize retry. Unlike `temporarySibling`, the name is
- * deterministic: the retry loop needs a stable attempt path to promote.
- * The extension is preserved so FFmpeg can still choose the muxer.
+ * Sibling for one oversize retry. The name is unique to this run, like every
+ * other temp, so a retry can never replace a file the user already had (a
+ * fixed `clip.retry2.mp4` could even be the source clip). The extension stays
+ * last so FFmpeg can still choose the muxer.
  */
 function retrySibling(outputPath, attempt) {
-  const ext = path.extname(outputPath);
-  return `${outputPath.slice(0, outputPath.length - ext.length)}.retry${attempt}${ext}`;
+  return temporarySibling(outputPath, `retry${attempt}`);
 }
 
 /** Move a finished temp file onto its final path, replacing it atomically. */
@@ -75,12 +75,17 @@ async function discardFile(filePath) {
  */
 function isExportLeftover(name) {
   return /^(ffmpeg2pass-|clipsend-pass-)/i.test(name) ||
-    /\.temp\.y4m$/i.test(name) ||
-    /\.attempt\d+\.gif$/i.test(name) ||
     // A sibling created by temporarySibling(). Only a killed process leaves
     // one behind; its tag and pid-timestamp-random suffix are not a name a
     // person would choose by accident.
-    /\.(encode|merge|audio|convert)-\d+-\d+-\d+\.[a-z0-9]+$/i.test(name);
+    /\.(encode|merge|audio|convert)-\d+-\d+-\d+\.[a-z0-9]+$/i.test(name) ||
+    // GIF frame dumps and attempts carry the export's own run id. Plain
+    // `*.temp.y4m` / `*.attempt1.gif` are not matched: those can be the
+    // user's own files, and the sweep must never delete those.
+    /\.clipsend-gif-\d+-\d+-\d+\.y4m$/i.test(name) ||
+    /\.clipsend-gif-\d+-\d+-\d+\.attempt\d+\.gif$/i.test(name) ||
+    // WebM conversion attempts are unique to the run for the same reason.
+    /\.clipsend-attempt-\d+-\d+-\d+-\d+\.[a-z0-9]+$/i.test(name);
 }
 
 module.exports = {

@@ -165,14 +165,16 @@ describe('runConvertWithSizeRetry', () => {
 
     expect(merger.calls).toHaveLength(2);
     expect(merger.calls[0].input).toMatch(/^C:\\temp[\\/]clipsend-merge-src-.*-0\.mp4$/);
-    expect(merger.calls[0].options.finalPath).toMatch(/\.attempt0\.webm$/);
+    expect(merger.calls[0].options.finalPath).toMatch(/\.clipsend-attempt-\d+-\d+-\d+-0\.webm$/);
     expect(fs.calls.copyFile).toHaveLength(2);
     // Each successful attempt is promoted to the destination before the next
-    // retry starts, so both attempts leave a rename behind.
-    expect(fs.calls.rename).toEqual([
-      ['C:\\out\\final.attempt0.webm', 'C:\\out\\final.webm'],
-      ['C:\\out\\final.attempt1.webm', 'C:\\out\\final.webm']
-    ]);
+    // retry starts, so both attempts leave a rename behind. Attempt names are
+    // unique per run, so they cannot replace a file the user already has.
+    expect(fs.calls.rename).toHaveLength(2);
+    expect(fs.calls.rename[0][0]).toMatch(/^C:\\out\\final\.clipsend-attempt-\d+-\d+-\d+-0\.webm$/);
+    expect(fs.calls.rename[0][1]).toBe('C:\\out\\final.webm');
+    expect(fs.calls.rename[1][0]).toMatch(/^C:\\out\\final\.clipsend-attempt-\d+-\d+-\d+-1\.webm$/);
+    expect(fs.calls.rename[1][1]).toBe('C:\\out\\final.webm');
     expect(result.path).toBe('C:\\out\\final.webm');
   });
 

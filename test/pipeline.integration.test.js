@@ -431,6 +431,6 @@ whenBundled('real export pipeline (bundled binaries)', () => {
 
     const gifInfo = await probeFile(outputPath);
     expect(gifInfo.videoCodec).toBe('gif');
-    expect(fs.readdirSync(dir).filter(n => /temp\.y4m|\.attempt/.test(n))).toEqual([]);
+    expect(fs.readdirSync(dir).filter(n => /\.y4m$|\.attempt/.test(n))).toEqual([]);
   });
 });

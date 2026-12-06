@@ -120,6 +120,17 @@ test('a cancelled run leaves an existing destination untouched', async () => {
   expect(fs.existsSync(spawned[0].outputArg)).toBe(false);
 });
 
+test('shutdown blocks an encode that has not started yet', async () => {
+  const spawned = stubFfmpeg();
+  const encoder = new Encoder();
+  encoder.shutdown();
+
+  const result = await encoder.runEncode(singlePassPlan(), path.join(tempDir, 'clip.mp4'));
+
+  expect(result).toEqual({ success: false, cancelled: true });
+  expect(spawned).toHaveLength(0);
+});
+
 test('size retries keep the container extension and promote the smaller file', async () => {
   const outputPath = path.join(tempDir, 'clip.mp4');
   fs.writeFileSync(outputPath, 'first');
@@ -146,7 +157,7 @@ test('size retries keep the container extension and promote the smaller file', a
   }, outputPath);
 
   expect(encoded).toHaveLength(2);
-  expect(encoded[1]).toMatch(/\.retry2\.mp4$/);
+  expect(encoded[1]).toMatch(/\.retry2-\d+-\d+-\d+\.mp4$/);
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('smaller');
   expect(result.filePath).toBe(outputPath);
   expect(result.warning).toBeUndefined();

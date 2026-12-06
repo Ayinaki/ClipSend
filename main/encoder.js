@@ -61,6 +61,18 @@ class Encoder {
   constructor() {
     this.currentProcess = null;
     this.cancelled = false;
+    this.shuttingDown = false;
+  }
+
+  /**
+   * App quit: block an export that has not spawned yet, then cancel the one
+   * that is running. Unlike cancel(), this flag is not cleared on entry to
+   * runEncode: a handler resuming from a save dialog or a disk check must not
+   * start FFmpeg after the app has begun quitting.
+   */
+  shutdown() {
+    this.shuttingDown = true;
+    this.cancel();
   }
 
   /**
@@ -80,6 +92,7 @@ class Encoder {
    * @returns {Promise<Object>} Success result with filePath and finalSizeMB
    */
   async runEncodeWithSizeRetry(plan, outputPath, onProgress) {
+    if (this.shuttingDown) return { success: false, cancelled: true };
     const targetMB = plan && plan.targetSizeMB;
     const isSizeCapped = targetMB != null && targetMB > 0
       && plan.crfValue === undefined
@@ -160,6 +173,7 @@ class Encoder {
    * @returns {Promise<Object>} Success result with filePath and finalSizeMB
    */
   async runEncode(plan, outputPath, onProgress) {
+    if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
     const { clipDuration } = plan;
 

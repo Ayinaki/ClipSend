@@ -317,6 +317,7 @@ function rememberAllowedImagePath(filePath) {
 // Export handlers still running. `before-quit` cancels them and waits for
 // their own cleanup so FFmpeg cannot outlive the window.
 const activeExportPromises = new Set();
+let handlersShuttingDown = false;
 
 function trackExport(promise) {
   activeExportPromises.add(promise);
@@ -330,9 +331,13 @@ function hasActiveExports() {
 }
 
 async function cancelActiveExports() {
-  encoder.cancel();
-  merger.cancel();
-  gifExporter.cancel();
+  handlersShuttingDown = true;
+  // shutdown(), not cancel(): a handler still waiting on a save dialog or a
+  // disk check would clear a plain cancel when it reaches the encoder. The
+  // shutdown flag survives that handoff and stops the new child at the door.
+  if (typeof encoder.shutdown === 'function') encoder.shutdown(); else encoder.cancel();
+  if (typeof merger.shutdown === 'function') merger.shutdown(); else merger.cancel();
+  if (typeof gifExporter.shutdown === 'function') gifExporter.shutdown(); else gifExporter.cancel();
   const pending = Array.from(activeExportPromises);
   if (pending.length === 0) return;
   // A child that ignores SIGKILL must not hold the quit forever.
@@ -808,6 +813,7 @@ async function registerIpcHandlers() {
   });
 
   async function runExportStart(event, { mediaInfo, trimIn, trimOut, settings, outputPath } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
     // The renderer sends the inputs, never the argv array. Recomputing the plan
     // here means a compromised renderer cannot choose FFmpeg's arguments, and
     // the free-space estimate comes from main's own arithmetic.
@@ -981,6 +987,7 @@ async function registerIpcHandlers() {
   });
 
   async function runMergeExport(event, { filePaths, outputPath, trims, options = {} } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
       return { success: false, error: 'Add at least one clip to merge.' };
     }
@@ -1121,8 +1128,14 @@ async function registerIpcHandlers() {
     }
     let mergeOutputPath = outputPath;
     let mergeTempFile = null;
-    if (needsPostConvert && postFormat !== 'mp4') {
-      mergeTempFile = path.join(os.tmpdir(), `clipsend-merge-${Date.now()}.mp4`);
+    if (needsPostConvert) {
+      // A post-conversion is part of the export, so even an MP4 target joins
+      // into a temp first. runMerge would otherwise replace the destination
+      // before the conversion (AV1, a resize or a size cap) has succeeded.
+      mergeTempFile = path.join(
+        os.tmpdir(),
+        `clipsend-merge-${Date.now()}-${Math.floor(Math.random() * 10000)}.mp4`
+      );
       mergeOutputPath = mergeTempFile;
     }
 

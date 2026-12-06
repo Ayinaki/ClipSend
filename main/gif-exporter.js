@@ -16,6 +16,7 @@ class GifExporter {
   constructor() {
     this.currentProcess = null;
     this.cancelled = false;
+    this.shuttingDown = false;
   }
 
   cancel() {
@@ -29,14 +30,29 @@ class GifExporter {
   }
 
   /**
+   * App quit: block any export that has not reached its first spawn yet, then
+   * cancel the one that is running. A plain cancel is cleared at the start of
+   * runEncode, so a handler resuming from a dialog would otherwise start FFmpeg
+   * after the app had already begun quitting.
+   */
+  shutdown() {
+    this.shuttingDown = true;
+    this.cancel();
+  }
+
+  /**
    * Extacts y4m and iteratively runs gifski
    */
   async runEncode(plan, outputPath, onProgress) {
+    if (this.shuttingDown) throw new Error('Export cancelled by user');
     this.cancelled = false;
     const { clipDuration, singlePassArgs, targetSizeMB } = plan;
 
-    // 1. Run FFmpeg to extract Y4M
-    const y4mPath = outputPath + '.temp.y4m';
+    // 1. Run FFmpeg to extract Y4M. Both temp names carry a per-run id so a
+    // half-written file can never collide with something the user already has
+    // in the export folder (or with another ClipSend run).
+    const runId = `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const y4mPath = `${outputPath}.clipsend-gif-${runId}.y4m`;
     // Descension-loop state, declared here so the finally block below can
     // remove whichever attempt file happens to be in flight.
     let attemptOutputPath = null;
@@ -73,7 +89,7 @@ class GifExporter {
         if (this.cancelled) break;
         if (onProgress) onProgress(-attempt, `Encoding GIF (Attempt ${attempt})...`);
 
-        attemptOutputPath = outputPath + `.attempt${attempt}.gif`;
+        attemptOutputPath = `${outputPath}.clipsend-gif-${runId}.attempt${attempt}.gif`;
 
         // Calculate scaled dimensions
         const targetWidth = Math.max(320, Math.round(plan.width * scale));

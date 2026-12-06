@@ -233,6 +233,18 @@ class Merger {
   constructor() {
     this.currentProcess = null;
     this.cancelled = false;
+    this.shuttingDown = false;
+  }
+
+  /**
+   * App quit: block a join that has not spawned yet, then cancel the one that
+   * is running. Kept separate from cancel() because runMerge resets that flag
+   * on entry, and a handler resuming from a dialog must not start a new child
+   * after the app has begun quitting.
+   */
+  shutdown() {
+    this.shuttingDown = true;
+    this.cancel();
   }
 
   // =========================================================================
@@ -331,6 +343,7 @@ class Merger {
    * @returns {Promise<Object>}     { success, filePath, finalSizeMB, strategy }
    */
   async runMerge(filePaths, outputPath, onProgress, options = {}) {
+    if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
     // FFmpeg writes to a sibling, never the user's path. A failed or
     // cancelled join can then only remove the file it created; the finished
@@ -360,6 +373,7 @@ class Merger {
     const requestedOrdinals = filePaths.map((_, i) =>
       normalizeAudioOrdinal(trims[i] && trims[i].audioOrdinal));
     const compat = await this.checkCompatibility(filePaths, requestedOrdinals);
+    if (this.shuttingDown) return { success: false, cancelled: true };
     const trimPlan = normalizeTrimPlan(filePaths, trims, compat.clips.map(c => c.duration));
     const audioOrdinals = trimPlan.map(task => task.audioOrdinal);
     // Reject degenerate trim ranges before doing any work
@@ -576,6 +590,7 @@ class Merger {
    * file, preserving the per-segment fades and avoiding another lossy pass.
    */
   async concatAudio(filePaths, outputPath, onProgress, totalDurationSec = 0) {
+    if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
     if (!Array.isArray(filePaths) || filePaths.length === 0) {
       throw new Error('No audio segments to join.');
@@ -787,7 +802,7 @@ class Merger {
   async _runConcatDemuxer(filePaths, outputPath, totalDuration, onProgress) {
     // A cancel that arrived while the caller was probing should not start the
     // join at all; the caller cannot always check between the two.
-    if (this.cancelled) throw new Error('Merge cancelled by user.');
+    if (this.cancelled || this.shuttingDown) throw new Error('Merge cancelled by user.');
     const listPath = path.join(os.tmpdir(), `merge-list-${Date.now()}.txt`);
 
     try {
@@ -1049,6 +1064,7 @@ class Merger {
 
   _runProcess(args, totalDurationSec, onProgressUpdate, cwd) {
     return new Promise((resolve, reject) => {
+      if (this.shuttingDown) return reject(new Error('Merge cancelled by user.'));
       if (!fs.existsSync(ffmpegPath)) {
         return reject(new Error(`ffmpeg not found at ${ffmpegPath}. Ensure binaries are bundled.`));
       }
@@ -1120,6 +1136,7 @@ class Merger {
    * and size; the intermediate MP4 is removed.
    */
   async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, onProgress } = {}) {
+    if (this.shuttingDown) throw new Error('Merge cancelled by user.');
     const isAv1 = codec === 'av1';
     const isVp9 = codec === 'vp9';
     // The container follows the format picker: mp4/webm for video (WebM+H.264

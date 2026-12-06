@@ -15,6 +15,7 @@ const mockStoreData = { hwAccel: 'auto', videoCodec: 'h264' };
 let mockSaveDialogResult = null;
 let mockOpenImageResult = null;
 let mockEncodeImpl = null;
+let mockMergeTargetPath = null;
 
 jest.mock('electron', () => ({
   ipcMain: {
@@ -73,8 +74,14 @@ jest.mock('../main/merger', () => ({
     async checkCompatibility() {
       return { compatible: true, clips: [] };
     }
-    async runMerge() {
-      return { success: true, filePath: 'merged.mp4', finalSizeMB: 1, strategy: 'concat_demuxer' };
+    async runMerge(filePaths, outputPath) {
+      mockMergeTargetPath = outputPath;
+      require('fs').writeFileSync(outputPath, 'merged');
+      return { success: true, filePath: outputPath, finalSizeMB: 1, strategy: 'concat_demuxer' };
+    }
+    async postConvertMerged(inputPath, options = {}) {
+      require('fs').writeFileSync(options.finalPath || inputPath, 'converted');
+      return { path: options.finalPath || inputPath, sizeMB: 0.5 };
     }
     cancel() {}
   }
@@ -170,6 +177,7 @@ beforeEach(() => {
   mockSaveDialogResult = null;
   mockOpenImageResult = null;
   mockEncodeImpl = null;
+  mockMergeTargetPath = null;
   require('../main/gif-exporter').runEncode.mockReset();
   delete mockStoreData.defaultExportDirectory;
   delete mockStoreData.recentFiles;
@@ -432,6 +440,33 @@ describe('merge:export destination safety', () => {
     expect(response.error).toMatch(/could not use that export path/i);
   });
 
+  test('an MP4 merge that still needs a conversion joins into a temp first', async () => {
+    const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-merge-'));
+    created.push(dir);
+    const clipA = tempFile('mp4-a.mp4');
+    const clipB = tempFile('mp4-b.mp4');
+    mockSaveDialogResult = path.join(dir, 'merged.mp4');
+    const dest = await handler('merge:resolveDestination')(null, { format: 'mp4' });
+
+    const response = await handler('merge:export')(
+      { sender: { isDestroyed: () => false, send: jest.fn() } },
+      {
+        filePaths: [clipA, clipB],
+        outputPath: dest,
+        trims: [],
+        options: { format: 'mp4', targetSizeMB: 1, totalDurationSec: 10 }
+      }
+    );
+
+    expect(response.success).toBe(true);
+    // The join must not replace the picked destination before the conversion
+    // (target size here) has succeeded.
+    expect(mockMergeTargetPath).not.toBe(dest);
+    expect(path.dirname(mockMergeTargetPath)).toBe(tempRoot);
+    expect(fs.existsSync(dest)).toBe(true);
+    expect(fs.existsSync(mockMergeTargetPath)).toBe(false);
+  });
+
   test('refuses a destination that is one of its own clips', async () => {
     const clipA = tempFile('a.mp4');
     const clipB = tempFile('b.mp4');
@@ -456,17 +491,22 @@ describe('export folder sweep', () => {
     const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-sweep-'));
     created.push(dir);
     const oldPass = path.join(dir, 'clipsend-pass-1-0.log');
-    const oldY4m = path.join(dir, 'clip.mp4.temp.y4m');
-    const oldAttempt = path.join(dir, 'clip.gif.attempt1.gif');
+    // Only the names ClipSend itself generates are swept. A user's own
+    // logo.attempt1.gif or logo.temp.y4m must survive the same age gate.
+    const oldY4m = path.join(dir, 'clip.gif.clipsend-gif-1234-5678-9.y4m');
+    const oldAttempt = path.join(dir, 'clip.gif.clipsend-gif-1234-5678-9.attempt1.gif');
     const oldFfmpeg = path.join(dir, 'ffmpeg2pass-1-0.log');
     const oldSibling = path.join(dir, 'clip.merge-1234-5678-9.mp4');
+    const oldWebmAttempt = path.join(dir, 'clip.clipsend-attempt-1234-5678-9-0.webm');
     const freshPass = path.join(dir, 'clipsend-pass-2-0.log');
+    const userY4m = path.join(dir, 'logo.temp.y4m');
+    const userAttempt = path.join(dir, 'logo.attempt1.gif');
     const keep = path.join(dir, 'clip.mp4');
-    for (const filePath of [oldPass, oldY4m, oldAttempt, oldFfmpeg, oldSibling, freshPass, keep]) {
+    for (const filePath of [oldPass, oldY4m, oldAttempt, oldFfmpeg, oldSibling, oldWebmAttempt, freshPass, userY4m, userAttempt, keep]) {
       fs.writeFileSync(filePath, 'x');
     }
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    for (const filePath of [oldPass, oldY4m, oldAttempt, oldSibling]) {
+    for (const filePath of [oldPass, oldY4m, oldAttempt, oldSibling, oldWebmAttempt, userY4m, userAttempt]) {
       fs.utimesSync(filePath, twoHoursAgo, twoHoursAgo);
     }
     const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
@@ -480,7 +520,11 @@ describe('export folder sweep', () => {
     expect(fs.existsSync(oldAttempt)).toBe(false);
     expect(fs.existsSync(oldFfmpeg)).toBe(false);
     expect(fs.existsSync(oldSibling)).toBe(false);
+    expect(fs.existsSync(oldWebmAttempt)).toBe(false);
     expect(fs.existsSync(freshPass)).toBe(true);
+    // Not ClipSend's names, even though they look like old leftovers.
+    expect(fs.existsSync(userY4m)).toBe(true);
+    expect(fs.existsSync(userAttempt)).toBe(true);
     expect(fs.existsSync(keep)).toBe(true);
   });
 });

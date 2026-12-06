@@ -119,6 +119,10 @@ function createMergeConverter({
     const targets = sizeRetryable
       ? sizeRetryTargets(postTargetSizeMB, MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR)
       : [postTargetSizeMB];
+    // Unique per run, so an attempt can never replace a file the user already
+    // has next to the destination. The suffix keeps the container extension
+    // last so the muxer stays inferable.
+    const attemptTag = `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     let converted = null;
 
     for (let i = 0; i < targets.length; i++) {
@@ -127,7 +131,7 @@ function createMergeConverter({
       if (isWebmRetry) {
         attemptInput = path.join(os.tmpdir(), `clipsend-merge-src-${Date.now()}-${i}.mp4`);
         await fs.promises.copyFile(mergeOutputPath, attemptInput);
-        attemptFinal = `${outputPath.slice(0, -outputExt.length)}.attempt${i}${outputExt}`;
+        attemptFinal = `${outputPath.slice(0, -outputExt.length)}.clipsend-attempt-${attemptTag}-${i}${outputExt}`;
       }
       try {
         // converted is assigned only after the attempt is fully promoted, so a
