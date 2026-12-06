@@ -1,5 +1,18 @@
 window.changelogData = [
   {
+    "version": "v2.5.3: Export Safety & Settings Recovery",
+    "date": "December 2026",
+    "changes": [
+      "Fix: A failed or cancelled export can no longer overwrite or delete a file that was already at the destination. ClipSend writes to a temporary copy beside the file and moves it into place only when the encode finishes, and it refuses to export over the clip you are working on.",
+      "Fix: An export that runs over its size target now retries at a lower bitrate. The retry keeps the file extension so the encoder can pick the right container, and the 're-encoded at a lower bitrate' note appears only when a retry actually ran.",
+      "Security: ClipSend now validates the settings and watermark images the window sends, and the main process recomputes the export plan instead of trusting one built in the window.",
+      "Fix: Quitting during a trim, merge or GIF export cancels the encoder and waits for it to stop. Leftover two-pass logs, frame dumps and partial attempts are cleaned up on the next launch.",
+      "Fix: A damaged settings file no longer stops ClipSend from opening. The app resets the unreadable file or runs with in-memory defaults for the session.",
+      "Fix: Multi-span MP3 merges keep their audio even when the transport is muted, GIF exports match their free-space estimate at high frame rates, and a recent file on a disconnected drive is hidden instead of dropped, so reconnecting the drive brings it back.",
+      "Fix: Smaller things: file checks on Open Recent and the Open dialogs, hidden console windows for every FFmpeg probe, a safer GIF rename, and a diagnostics report that names folders instead of full paths."
+    ]
+  },
+  {
     "version": "v2.5.2: Menus, Export Cleanup & File Handling",
     "date": "December 2026",
     "changes": [
