@@ -72,6 +72,23 @@ function completeExtension(filePath, filter) {
 }
 
 /**
+ * Whether something already exists at this path. Awaited on purpose: the
+ * dialog flow runs on the Electron main thread, and a synchronous check of a
+ * sleeping drive or a slow network share would stall window actions and every
+ * IPC call until it returns. ENOENT is the only answer that means "nothing
+ * there"; anything else is a real error and is left to the caller.
+ */
+async function pathExists(filePath) {
+  try {
+    await fs.promises.stat(filePath);
+    return true;
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/**
  * Ask before replacing a file the save dialog never showed the user. Windows
  * only confirms the exact path typed into the dialog, so adding `.mp4` to a
  * bare `final` can land on an existing `final.mp4` with no prompt at all.
@@ -107,7 +124,7 @@ async function showSaveDialog(defaultPath) {
     const completed = completeExtension(filePath, filter);
     // A path the dialog returned unchanged was already confirmed by Windows;
     // a completed one needs its own check when something is already there.
-    if (completed === filePath || !fs.existsSync(completed)) return completed;
+    if (completed === filePath || !(await pathExists(completed))) return completed;
     if (await confirmReplace(completed)) return completed;
     // "No" is not a cancel: reopen at the completed name so the OS overwrite
     // prompt covers the file that will actually be written. Looping is fine,

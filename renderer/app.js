@@ -1203,11 +1203,14 @@ document.addEventListener('DOMContentLoaded', () => {
       selectedMode: exportModeSelect ? exportModeSelect.value : 'separate'
     });
 
+    // Resolved before the segments encode, so it is held outside the try: an
+    // abort anywhere still hands the destination back (see the finally).
+    let mergedFinalDest = null;
+
     try {
       const hwAccel = fallback ? 'cpu' : (await window.clipSend.getSetting('hwAccel') || 'auto');
       const encoderName = fallback ? 'libx264' : (basePlan.encoder || 'libx264');
       
-      let mergedFinalDest = null;
       if (isMerged) {
         // Pass the source clip's context so the trim filename template can
         // render ({name}, {res}, {size}, {codec}) for the merged file name.
@@ -1361,6 +1364,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (outcome === 'cpu-fallback') {
           await doCleanup();
+          // Hand back the reserved merged name before the retry resolves its
+          // destination again, or the retry would take `name (1)` while `name`
+          // is free and only deleted afterwards.
+          if (mergedFinalDest) {
+            try {
+              await window.clipSend.releaseMergeDestination(mergedFinalDest);
+            } catch (e) {
+              // The retry's own destination still resolves; only the name hand
+              // back failed.
+            }
+            mergedFinalDest = null;
+          }
           console.warn("Hardware encoder failed to initialize; retrying with CPU encoding.");
           showWarnings(["Hardware encoding failed to initialize. Retrying export with CPU encoding..."]);
           exportProgressState.isActive = false;
@@ -1455,6 +1470,15 @@ document.addEventListener('DOMContentLoaded', () => {
       progressUI.hide();
       exportProgressState.isActive = false;
     } finally {
+      if (mergedFinalDest) {
+        // Main removes only the empty placeholder it reserved for this export.
+        // A finished merge left a real file there, so this is a no-op.
+        try {
+          await window.clipSend.releaseMergeDestination(mergedFinalDest);
+        } catch (e) {
+          // Never let the hand-back mask the export's own outcome.
+        }
+      }
       if (!fallback || !progressUI.isVisible()) {
         exportBtn.disabled = false;
         calculateBtn.disabled = false;

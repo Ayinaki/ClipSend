@@ -1,5 +1,13 @@
 window.changelogData = [
   {
+    "version": "v2.5.6: Reserved Names & Responsive Saving",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Checking a typed name against the file it will become no longer freezes the window. Saving to a sleeping drive or a slow network share keeps ClipSend responsive while the check runs.",
+      "Fix: A name ClipSend picks for you is now held before the encode starts. A file another app creates under that name during a long export can no longer be replaced when ClipSend finishes, and an export that never finishes does not leave an empty file behind."
+    ]
+  },
+  {
     "version": "v2.5.5: Overwrite Confirmation",
     "date": "December 2026",
     "changes": [

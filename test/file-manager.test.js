@@ -40,6 +40,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // A test that holds the stat open must not leave that spy for the next one.
+  jest.restoreAllMocks();
   for (const dir of createdDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -148,6 +150,36 @@ describe('showSaveDialog', () => {
     dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'clip.') });
     await expect(showSaveDialog(path.join(dir, 'clip.gif'))).resolves.toBe(path.join(dir, 'clip.gif'));
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  test('checks the completed path asynchronously so a slow share cannot block main', async () => {
+    const dir = tempDir();
+    const completed = path.join(dir, 'final.mp4');
+    // Hold the stat open: the old synchronous check would have answered, and
+    // the flow moved on, before this promise is released.
+    let releaseStat;
+    const statSpy = jest.spyOn(fs.promises, 'stat').mockReturnValueOnce(new Promise((resolve) => {
+      releaseStat = resolve;
+    }));
+    const existsSpy = jest.spyOn(fs, 'existsSync');
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(dir, 'final') });
+    dialog.showMessageBox.mockResolvedValue({ response: 0 }); // Replace
+
+    let settled = false;
+    const pending = showSaveDialog(path.join(dir, 'clip.mp4')).then((value) => {
+      settled = true;
+      return value;
+    });
+
+    // Let the dialog promise and the handler run as far as the awaited stat.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(statSpy).toHaveBeenCalledWith(completed);
+    expect(existsSpy).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+
+    releaseStat({ isFile: () => true });
+    await expect(pending).resolves.toBe(completed);
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
   });
 
   test('returns null when the user cancels', async () => {

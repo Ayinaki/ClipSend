@@ -1392,4 +1392,4 @@ class Merger {
   }
 }
 
-module.exports = { Merger, normalizeTrimPlan };
+module.exports = { Merger, normalizeTrimPlan, FILTER_JOIN_CHUNK };

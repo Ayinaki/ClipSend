@@ -64,6 +64,7 @@ function makeClipSendStub() {
     checkMergeCompat: jest.fn(async () => ({})),
     startMerge: jest.fn(async () => ({})),
     resolveMergeDestination: fn,
+    releaseMergeDestination: fn,
     cleanupFiles: fn,
     getTempPath: fn,
     showItemInFolder: jest.fn(),

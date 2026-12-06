@@ -41,6 +41,9 @@ contextBridge.exposeInMainWorld('clipSend', {
   // Forwards the renderer's vars ({name}, {codec}, {res}, {sizeMB}, {format}) so
   // the trim filename template renders for merged multi-segment exports too.
   resolveMergeDestination: (vars) => ipcRenderer.invoke('merge:resolveDestination', vars),
+  // Returns a destination main reserved but never exported (cancelled segments)
+  // so its empty placeholder does not stay in the user's folder.
+  releaseMergeDestination: (outputPath) => ipcRenderer.invoke('merge:releaseDestination', outputPath),
   startMerge: (filePaths, outputPath, trims, options) => ipcRenderer.invoke('merge:export', { filePaths, outputPath, trims, options }),
   cancelMerge: () => ipcRenderer.invoke('merge:cancel'),
   onMergeProgress: (callback) => {
