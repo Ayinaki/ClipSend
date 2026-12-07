@@ -1,6 +1,7 @@
 const path = require('path');
 const {
   VIDEO_EXTENSIONS,
+  OPEN_FILE_BATCH_DELAY_MS,
   isSupportedVideoFile,
   filePathsFromArgv,
   createOpenFileQueue
@@ -152,20 +153,33 @@ describe('createOpenFileQueue', () => {
       const sent = [];
       const queue = createOpenFileQueue({
         send: (batch) => sent.push(batch),
-        batchDelayMs: 50
+        batchDelayMs: OPEN_FILE_BATCH_DELAY_MS
       });
 
       queue.setReady(true);
       queue.enqueue([A]);
-      queue.enqueue([B]);
+      // Just short of the window: still holding, which is what lets a slow
+      // second launch join instead of opening its own batch.
+      jest.advanceTimersByTime(OPEN_FILE_BATCH_DELAY_MS - 1);
       expect(sent).toEqual([]);
 
-      jest.advanceTimersByTime(50);
+      // The second arrival restarts the trailing clock rather than flushing.
+      queue.enqueue([B]);
+      jest.advanceTimersByTime(OPEN_FILE_BATCH_DELAY_MS - 1);
+      expect(sent).toEqual([]);
+
+      jest.advanceTimersByTime(1);
       expect(sent).toEqual([[A, B]]);
       expect(queue.getPending()).toEqual([]);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test('the join window is wide enough for a cold second launch', () => {
+    // A quarter second split a multi-select whose later launches were slow; the
+    // first clip opened Trim and each later one replaced it.
+    expect(OPEN_FILE_BATCH_DELAY_MS).toBe(600);
   });
 
   test('keeps paths queued when no window accepted the batch', () => {
@@ -224,13 +238,18 @@ describe('context-menu verb launch', () => {
       const sent = [];
       const queue = createOpenFileQueue({
         send: (batch) => sent.push(batch),
-        batchDelayMs: 250
+        batchDelayMs: OPEN_FILE_BATCH_DELAY_MS
       });
 
       queue.setReady(true);
       queue.enqueue(read(['ClipSend.exe', A]));
+      // The second file's process is the slow one; it still has to land in the
+      // same batch as the first.
+      jest.advanceTimersByTime(OPEN_FILE_BATCH_DELAY_MS - 1);
+      expect(sent).toEqual([]);
+
       queue.enqueue(read(['ClipSend.exe', B]));
-      jest.advanceTimersByTime(250);
+      jest.advanceTimersByTime(OPEN_FILE_BATCH_DELAY_MS);
 
       expect(sent).toEqual([[A, B]]);
     } finally {

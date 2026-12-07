@@ -120,6 +120,55 @@ describe('probeFile', () => {
     expect(info.fileSize).toBe(1048576);
   });
 
+  test('reports the HDR color tags so the planner can warn about the range', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        {
+          codec_type: 'video',
+          codec_name: 'hevc',
+          width: 3840,
+          height: 2160,
+          r_frame_rate: '30/1',
+          pix_fmt: 'yuv420p10le',
+          color_transfer: 'smpte2084',
+          color_primaries: 'bt2020'
+        }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\hdr.mp4');
+    expect(info.colorTransfer).toBe('smpte2084');
+    expect(info.colorPrimaries).toBe('bt2020');
+  });
+
+  test('leaves the color tags null when the stream never declared them', async () => {
+    const PROBE_JSON = JSON.stringify({
+      format: { duration: '10.0', size: '1048576' },
+      streams: [
+        {
+          codec_type: 'video',
+          codec_name: 'h264',
+          width: 1280,
+          height: 720,
+          r_frame_rate: '30/1',
+          color_transfer: 'unknown',
+          color_primaries: 'reserved'
+        }
+      ]
+    });
+    child_process.execFile.mockImplementation((bin, args, opts, cb) => {
+      cb(null, PROBE_JSON, '');
+    });
+
+    const info = await probeFile('C:\\plain.mp4');
+    expect(info.colorTransfer).toBeNull();
+    expect(info.colorPrimaries).toBeNull();
+  });
+
   test('reports audio start and duration for waveform alignment', async () => {
     const PROBE_JSON = JSON.stringify({
       format: { duration: '10.0', size: '1048576' },

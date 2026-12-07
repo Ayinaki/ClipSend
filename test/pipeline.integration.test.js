@@ -372,6 +372,29 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(Math.abs(info.duration - 1)).toBeLessThanOrEqual(0.15);
   });
 
+  test('a PQ-tagged source probes as HDR and its plan carries the SDR warning', async () => {
+    // The slim build has no lavfi or rawvideo input, so the fixture is the same
+    // still image as every other clip here. FFmpeg's -color_* options alone do
+    // not reach the H.264 bitstream; x264's own VUI parameters do.
+    const hdrClip = makeClip('hdr-tagged.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 300,
+      pixFmt: 'yuv420p10le',
+      outputArgs: [
+        '-color_trc', 'smpte2084',
+        '-color_primaries', 'bt2020',
+        '-colorspace', 'bt2020nc',
+        '-x264-params', 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc'
+      ]
+    });
+
+    const info = await probeFile(hdrClip);
+    expect(info.colorTransfer).toBe('smpte2084');
+    expect(info.colorPrimaries).toBe('bt2020');
+
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 20 }));
+    expect(plan.warnings.map(w => w.id)).toContain('hdr-flattened');
+  });
+
   test('an MP4 + MKV pair re-encodes and keeps the full duration', async () => {
     const outputPath = path.join(dir, 'mixed-container.mp4');
     const result = await new Merger().runMerge([shortMp4, mkvA], outputPath);

@@ -10,7 +10,7 @@
 ; HKCU because the installer is per-user by default: the write needs no
 ; elevation, and the uninstaller removes exactly what it added. Player runs the
 ; verb once per selected file with "%1"; the app batches launches that arrive
-; within 250 ms, so a multi-select still becomes one merge.
+; within 600 ms, so a multi-select still becomes one merge.
 
 !macro clipsendWriteVerb ext
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\${ext}\shell\ClipSendCompress" "MUIVerb" "Compress with ClipSend"

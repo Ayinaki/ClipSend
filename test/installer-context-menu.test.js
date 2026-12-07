@@ -62,4 +62,10 @@ describe('Explorer context-menu verb', () => {
       'DeleteRegKey HKCU "Software\\Classes\\SystemFileAssociations\\${ext}\\shell\\ClipSendCompress"'
     );
   });
+
+  test('the hardcoded per-user paths are only shipped by a per-user install', () => {
+    // Per-machine installs write HKLM and $PROGRAMDATA, not the HKCU and $APPDATA paths below.
+    const perMachine = pkg.build.nsis.perMachine === true;
+    expect(perMachine && /(?:\bHKCU\b|\$APPDATA)/.test(nsh)).toBe(false);
+  });
 });

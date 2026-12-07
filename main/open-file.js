@@ -7,6 +7,13 @@ const path = require('path');
 const VIDEO_EXTENSIONS = Object.freeze(['mp4', 'mkv', 'mov', 'avi', 'webm']);
 const VIDEO_EXTENSION_SET = new Set(VIDEO_EXTENSIONS);
 
+// Explorer gives a multi-select one process per file, and a cold second launch
+// can take well over a quarter second to reach the running app. Either the
+// whole batch lands inside this window and opens as one merge, or the first
+// clip opens Trim and every later launch replaces it, so the window is
+// deliberately generous.
+const OPEN_FILE_BATCH_DELAY_MS = 600;
+
 /**
  * True only for an existing regular file with a supported video extension.
  * Shared by the argv path (Open With / Send To) and the IPC handlers that
@@ -197,6 +204,7 @@ function createOpenFileQueue({ send, isReady = false, batchDelayMs = 0 } = {}) {
 
 module.exports = {
   VIDEO_EXTENSIONS,
+  OPEN_FILE_BATCH_DELAY_MS,
   isSupportedVideoFile,
   filePathsFromArgv,
   createOpenFileQueue

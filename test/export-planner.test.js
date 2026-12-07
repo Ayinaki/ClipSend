@@ -1778,3 +1778,45 @@ describe('buildPlanFix', () => {
     expect(plan.planFix).toBeUndefined();
   });
 });
+
+describe('HDR source warning', () => {
+  const settings = () => sizeLimitSettings(20, { hwAccel: 'cpu', encoders: { libx264: true } });
+
+  test('a PQ source warns once that the export flattens it to SDR', () => {
+    const plan = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084', colorPrimaries: 'bt2020' },
+      0, 5, settings()
+    );
+    const hdrWarnings = plan.warnings.filter(w => w.id === 'hdr-flattened');
+
+    expect(hdrWarnings).toHaveLength(1);
+    expect(hdrWarnings[0].body).toContain('PQ');
+    expect(hdrWarnings[0].body).toContain('8-bit SDR');
+    // GIF extracts through the same yuv420p pass, so it flattens too.
+    const gif = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084' },
+      0, 5, { mode: 'auto', outputFormat: 'gif', hwAccel: 'cpu', encoders: { libx264: true } }
+    );
+    expect(gif.warnings.map(w => w.id)).toContain('hdr-flattened');
+  });
+
+  test('an HLG source warns and an SDR source does not', () => {
+    const hlg = calculatePlan(
+      { ...media1080p, colorTransfer: 'arib-std-b67' }, 0, 5, settings()
+    );
+    expect(hlg.warnings.map(w => w.id)).toContain('hdr-flattened');
+
+    const sdr = calculatePlan(
+      { ...media1080p, colorTransfer: 'bt709', colorPrimaries: 'bt709' }, 0, 5, settings()
+    );
+    expect(sdr.warnings.map(w => w.id)).not.toContain('hdr-flattened');
+  });
+
+  test('an MP3 export of an HDR clip stays quiet: there is no video to flatten', () => {
+    const plan = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084' },
+      0, 5, { mode: 'auto', outputFormat: 'mp3', hwAccel: 'cpu' }
+    );
+    expect(plan.warnings).toEqual([]);
+  });
+});

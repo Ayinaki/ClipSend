@@ -141,6 +141,20 @@ function sourceDisplayDimensions(mediaInfo) {
 }
 
 /**
+ * Name the HDR transfer function of a source, or null for SDR. PQ and HLG are
+ * the two HDR curves a consumer clip carries; everything else (bt709, a bt2020
+ * SDR curve, no tag at all) exports to yuv420p without losing range.
+ */
+function hdrTransferName(mediaInfo) {
+  const transfer = mediaInfo && typeof mediaInfo.colorTransfer === 'string'
+    ? mediaInfo.colorTransfer.toLowerCase()
+    : '';
+  if (transfer === 'smpte2084') return 'PQ';
+  if (transfer === 'arib-std-b67') return 'HLG';
+  return null;
+}
+
+/**
  * Calculate a complete export plan.
  *
  * @param {Object} mediaInfo         - Probed media information.
@@ -228,6 +242,21 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   // AFTER it — resolveResolution replaces the array wholesale, so pushing
   // early would drop them.
   const deferredWarnings = [];
+
+  // Every video and GIF plan below writes `-pix_fmt yuv420p`, and nothing here
+  // tone maps, so an HDR source is flattened to 8-bit SDR: the extra range is
+  // simply gone. That is a legitimate export, not an error, but the user should
+  // hear it from the app rather than notice it in the result. The MP3 branch
+  // returns its own empty warning list, so audio-only exports stay quiet.
+  const hdrFormat = hdrTransferName(mediaInfo);
+  if (hdrFormat) {
+    deferredWarnings.push({
+      id: 'hdr-flattened',
+      title: 'HDR source exported as SDR',
+      body: `This clip is HDR (${hdrFormat}). The export is 8-bit SDR video with no tone mapping, ` +
+        'so HDR highlights lose detail and the colors will look different from the original.'
+    });
+  }
 
   // Resolve the concrete encoder from the user's HW preference + codec choice
   // + what this machine's FFmpeg actually ships. WebM remaps an H.264 request

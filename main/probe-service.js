@@ -98,6 +98,16 @@ function normalizeSampleAspectRatio(value) {
   return `${parts[0]}:${parts[1]}`;
 }
 
+// ffprobe names the color tags in lowercase, and reports `unknown`/`reserved`
+// for a stream that never declared them. Those are normalized to null so a
+// caller can treat "not tagged" and "tag not understood" the same way.
+function normalizeColorTag(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().toLowerCase();
+  if (!tag || tag === 'unknown' || tag === 'reserved' || tag === 'n/a') return null;
+  return tag;
+}
+
 // Matroska streams routinely report duration as "N/A" but carry the real
 // value in a `DURATION` tag shaped like `00:02:39.424000000`.
 function parseClockDuration(value) {
@@ -311,6 +321,11 @@ async function probeFile(filePath) {
     rotation: rotation,
     sampleAspectRatio: normalizeSampleAspectRatio(videoStream.sample_aspect_ratio),
     formatName: format.format_name || null,
+    // Transfer characteristics and primaries are what separate a PQ/HLG source
+    // from an SDR one. Every export here writes 8-bit SDR yuv420p without tone
+    // mapping, so the planner needs them to warn before the range is lost.
+    colorTransfer: normalizeColorTag(videoStream.color_transfer),
+    colorPrimaries: normalizeColorTag(videoStream.color_primaries),
     videoTimeBase: videoStream.time_base || null,
     audioTimeBase: audioStreams.length > 0 ? (audioStreams[0].time_base || null) : null,
     videoCodec: videoStream.codec_name,

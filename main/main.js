@@ -6,7 +6,7 @@ const { createWindowStateManager } = require('./window-state');
 const { computeWindowFit, clampWindowPosition, DESIGN_SIZE, WINDOW_MARGIN } = require('./window-fit');
 const { createTray } = require('./tray');
 const { initStores, getWindowStateStore } = require('./store');
-const { filePathsFromArgv, createOpenFileQueue } = require('./open-file');
+const { filePathsFromArgv, createOpenFileQueue, OPEN_FILE_BATCH_DELAY_MS } = require('./open-file');
 
 // Tray handle + quit flag: closing the window hides to the tray instead of
 // quitting (unless the user chose Quit from the tray, which sets isQuitting).
@@ -58,8 +58,8 @@ if (!app.requestSingleInstanceLock()) {
 // looks up the window lazily so a tray-restored window still receives it.
 const openFileQueue = createOpenFileQueue({
   // Explorer can invoke one process per selected file when several files are
-  // opened together. A short trailing window joins those into one merge batch.
-  batchDelayMs: 250,
+  // opened together. A trailing window joins those into one merge batch.
+  batchDelayMs: OPEN_FILE_BATCH_DELAY_MS,
   send: (paths) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win || win.isDestroyed()) return false;
