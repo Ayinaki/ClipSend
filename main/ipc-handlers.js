@@ -21,7 +21,7 @@ const { renderFilenameTemplate, buildTemplateVars } = require('./filename-templa
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
 const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
-const { isSamePath, isExportLeftover, sweepEmptyReservations } = require('./output-path');
+const { isSameFile, isExportLeftover, sweepEmptyReservations } = require('./output-path');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -586,6 +586,17 @@ function isSegmentOutputPath(filePath, plan) {
   return path.extname(resolved).toLowerCase() === expected;
 }
 
+/**
+ * True when the destination reaches any of the inputs. Awaiting the alias
+ * check needs a loop: Array.prototype.some cannot await.
+ */
+async function isAnySameFile(target, candidates) {
+  for (const candidate of candidates) {
+    if (await isSameFile(target, candidate)) return true;
+  }
+  return false;
+}
+
 /** Remember where the last export landed, for the startup leftover sweep. */
 function rememberLastExportDirectory(outputPath) {
   try {
@@ -598,7 +609,8 @@ function rememberLastExportDirectory(outputPath) {
 /**
  * A killed export can leave x264 stats, a raw GIF frame dump or a partial
  * attempt in the folder it was writing to. The folder is remembered in
- * settings, and only names this app creates are removed.
+ * settings, and only names this app creates are removed, so one age gate fits
+ * them all: none of these names can belong to another application.
  */
 const EXPORT_LEFTOVER_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -620,15 +632,9 @@ async function sweepExportFolderLeftovers() {
   await Promise.all(entries.map(async (entry) => {
     if (!isExportLeftover(entry)) return;
     const fullPath = path.join(dir, entry);
-    // The generic x264 prefix can belong to another app's encode; give it the
-    // same day-wide gate as the temp sweep. The names this app invents are
-    // safe to remove after an hour.
-    const maxAge = /^ffmpeg2pass-/i.test(entry)
-      ? TEMP_SWEEP_MAX_AGE_MS
-      : EXPORT_LEFTOVER_MAX_AGE_MS;
     try {
       const stats = await fs.promises.stat(fullPath);
-      if (!stats.isFile() || now - stats.mtimeMs <= maxAge) return;
+      if (!stats.isFile() || now - stats.mtimeMs <= EXPORT_LEFTOVER_MAX_AGE_MS) return;
       await fs.promises.unlink(fullPath);
     } catch (e) {
       /* best effort */
@@ -1042,7 +1048,9 @@ async function registerIpcHandlers() {
       rememberIssuedOutputPath(outputPath);
     }
 
-    if (isSamePath(outputPath, inputFilePath)) {
+    // Resolves a junction or subst alias too: the same folder under a second
+    // name must not let the promote rename over the clip being read.
+    if (await isSameFile(outputPath, inputFilePath)) {
       await settleReservation(outputPath);
       return {
         success: false,
@@ -1176,7 +1184,7 @@ async function registerIpcHandlers() {
       if (!issuedOutputPaths.has(path.resolve(outputPath))) {
         return { success: false, error: 'ClipSend could not use that export path.' };
       }
-      if (filePaths.some((filePath) => isSamePath(outputPath, filePath))) {
+      if (await isAnySameFile(outputPath, filePaths)) {
         return { success: false, error: 'Choose a different name. A merge cannot write over one of its own clips.' };
       }
     }
@@ -1314,7 +1322,7 @@ async function registerIpcHandlers() {
       }
     }
 
-    if (filePaths.some((filePath) => isSamePath(outputPath, filePath))) {
+    if (await isAnySameFile(outputPath, filePaths)) {
       await settleReservation(outputPath);
       return { success: false, error: 'Choose a different name. A merge cannot write over one of its own clips.' };
     }

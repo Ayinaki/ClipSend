@@ -244,4 +244,48 @@ describe('GifExporter size descension', () => {
     // Each attempt is an indeterminate step for the taskbar, not a percent.
     expect(progress).toEqual(expect.arrayContaining([-1, -4, -7]));
   });
+
+  test('an uncapped auto export encodes once at best settings', async () => {
+    // Best Quality sends no size preset. A large GIF is the user's choice,
+    // not a target to descend toward, so gifski must run exactly once.
+    fs.statSync.mockImplementation(() => ({ size: 40e6 }));
+
+    const progress = [];
+    const result = await gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      width: 640
+    }, OUTPUT, (percent) => progress.push(percent));
+
+    expect(result.success).toBe(true);
+    expect(result.warning).toBeUndefined();
+    expect(result.finalSizeMB).toBe(38.15);
+
+    const attempts = gifskiArgs();
+    expect(attempts).toHaveLength(1);
+    expect(flagValue(attempts[0], '-r')).toBe('30');
+    expect(flagValue(attempts[0], '-Q')).toBe('90');
+    expect(flagValue(attempts[0], '-W')).toBe('640');
+
+    // The single attempt replaces the destination and nothing is discarded.
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0][0]).toMatch(/\.attempt1\.gif$/);
+    expect(unlinked.filter((p) => /\.attempt\d+\.gif$/.test(p))).toHaveLength(0);
+    expect(progress).toContain(-1);
+  });
+
+  test('a capped export that never fits names the target in its warning', async () => {
+    fs.statSync.mockImplementation(() => ({ size: 5e6 }));
+
+    const result = await gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      targetSizeMB: 1,
+      width: 640
+    }, OUTPUT);
+
+    expect(gifskiArgs()).toHaveLength(8);
+    expect(result.warning).toContain('the 1 MB target');
+    expect(result.warning).toContain('Final size: 4.77 MB');
+  });
 });

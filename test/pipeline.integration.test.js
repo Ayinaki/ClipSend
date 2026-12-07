@@ -335,6 +335,43 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(info.videoDuration).toBeLessThan(3.6);
   });
 
+  test('merging silent clips at 2x does not add an audio track', async () => {
+    // Neither source has audio, so the filter join must not fill the graph
+    // with anullsrc: that produced a merge carrying an empty AAC track. 2x
+    // speed forces the concat-filter path even for compatible clips.
+    const silentClip = (name) => {
+      const out = path.join(dir, name);
+      const frame = path.join(dir, 'frame-silent.png');
+      if (!fs.existsSync(frame)) fs.writeFileSync(frame, solidPng(320, 240, [30, 120, 60]));
+      run([
+        '-hide_banner', '-y',
+        '-loop', '1', '-i', frame,
+        '-t', '1', '-r', '30',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+        '-an', out
+      ]);
+      return out;
+    };
+    const silentA = silentClip('silent-a.mp4');
+    const silentB = silentClip('silent-b.mp4');
+    const probeAudio = (file) => ffprobeJson(file, [
+      '-select_streams', 'a',
+      '-show_entries', 'stream=index,codec_name'
+    ]).streams || [];
+    expect(probeAudio(silentA)).toEqual([]);
+
+    const outputPath = path.join(dir, 'silent-merge.mp4');
+    const result = await new Merger().runMerge([silentA, silentB], outputPath, null, { speed: 2 });
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toMatch(/^concat_filter/);
+    expect(fs.existsSync(outputPath)).toBe(true);
+    expect(probeAudio(outputPath)).toEqual([]);
+    // The retimed video is still there: two one-second clips at 2x = ~1s.
+    const info = await probeFile(outputPath);
+    expect(Math.abs(info.duration - 1)).toBeLessThanOrEqual(0.15);
+  });
+
   test('an MP4 + MKV pair re-encodes and keeps the full duration', async () => {
     const outputPath = path.join(dir, 'mixed-container.mp4');
     const result = await new Merger().runMerge([shortMp4, mkvA], outputPath);

@@ -684,7 +684,8 @@ class Merger {
     // Same rule as runMerge: the join writes a sibling so a failure cannot
     // remove the MP3 that was already at the destination.
     const workPath = temporarySibling(outputPath, 'audio');
-    const listPath = path.join(os.tmpdir(), `merge-audio-list-${Date.now()}.txt`);
+    // The clipsend- prefix is what the startup sweep matches in %TEMP%.
+    const listPath = path.join(os.tmpdir(), `clipsend-merge-audio-list-${Date.now()}.txt`);
     let audioFinished = false;
     try {
       const lines = filePaths.map(fp => {
@@ -931,7 +932,8 @@ class Merger {
     // A cancel that arrived while the caller was probing should not start the
     // join at all; the caller cannot always check between the two.
     if (this.cancelled || this.shuttingDown) throw new Error('Merge cancelled by user.');
-    const listPath = path.join(os.tmpdir(), `merge-list-${Date.now()}.txt`);
+    // The clipsend- prefix is what the startup sweep matches in %TEMP%.
+    const listPath = path.join(os.tmpdir(), `clipsend-merge-list-${Date.now()}.txt`);
 
     try {
       const lines = filePaths.map(fp => {
@@ -993,9 +995,20 @@ class Merger {
       options.audio || null
     ];
 
+    // Decided once for the whole merge, never per chunk: the chunk files are
+    // joined with -c copy afterwards, so a chunk with an audio stream next to
+    // one without would not share a layout. A merge whose clips all lack audio
+    // must not invent a track (that is the all-silent case in the export
+    // planner's terms), while any clip with audio keeps the per-clip
+    // anullsrc padding that lines the concat filter's inputs up.
+    const sourceHasAudio = clips.some(
+      (clip, i) => selectedAudioProperties(clip, audioOrdinals[i]).codec !== null
+    );
+
     if (filePaths.length <= FILTER_JOIN_CHUNK) {
       await this._runConcatFilter(
-        filePaths, clips, outputPath, totalDuration, onProgress, ...filterArgs, audioOrdinals
+        filePaths, clips, outputPath, totalDuration, onProgress,
+        ...filterArgs, audioOrdinals, null, sourceHasAudio
       );
       return;
     }
@@ -1025,7 +1038,7 @@ class Merger {
           chunkFiles, chunkClips, chunkPath, chunkDuration, (pct) => {
             // Reserve the last tenth for the lossless join of the chunks.
             if (onProgress) onProgress(((chunkIndex + pct / 100) / chunkCount) * 90);
-          }, ...filterArgs, chunkOrdinals, target
+          }, ...filterArgs, chunkOrdinals, target, sourceHasAudio
         );
       }
 
@@ -1049,11 +1062,15 @@ class Merger {
   // Private: FALLBACK PATH — concat filter (re-encode)
   // =========================================================================
 
-  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null) {
+  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null, sourceHasAudio = true) {
     // Export audio ({ muted, volume }) from the transport controls. Muting drops
     // the audio branch from the graph entirely (concat n:v=1:a=0) rather than
     // encoding a silent track, so a muted merge really has no audio stream.
-    const audioMuted = !!(audio && audio.muted);
+    // A merge where no clip carries audio takes the same branch: filling every
+    // input with anullsrc and mapping the concat audio label used to add an
+    // empty AAC track to clips that had none, which is not what the user asked
+    // for.
+    const audioMuted = !!(audio && audio.muted) || !sourceHasAudio;
     const audioGain = (audio && typeof audio.volume === 'number' && isFinite(audio.volume))
       ? Math.min(1, Math.max(0, audio.volume))
       : 1;

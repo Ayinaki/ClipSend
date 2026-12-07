@@ -31,6 +31,35 @@ function isSamePath(a, b) {
 }
 
 /**
+ * True when both arguments reach the same file on disk, not just the same
+ * string. A directory junction or a `subst` drive gives a folder a second
+ * name, so the string check alone lets an export rename over the clip it is
+ * reading. The string equality above stays the fast path; the disk lookup only
+ * runs when the strings differ, and a path that does not exist cannot be the
+ * source, so a missing side answers false.
+ */
+async function isSameFile(a, b, fsImpl = fs) {
+  if (!a || !b) return false;
+  if (isSamePath(a, b)) return true;
+  try {
+    const [realA, realB] = await Promise.all([
+      fsImpl.promises.realpath(a),
+      fsImpl.promises.realpath(b)
+    ]);
+    if (isSamePath(realA, realB)) return true;
+    // Hard links resolve to different names but share one file record.
+    const [statsA, statsB] = await Promise.all([
+      fsImpl.promises.stat(a),
+      fsImpl.promises.stat(b)
+    ]);
+    // ino is 0 on some filesystems; a shared zero would be a false match.
+    return statsA.dev === statsB.dev && statsA.ino !== 0 && statsA.ino === statsB.ino;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
  * A unique sibling of `outputPath` in the same folder, with the same
  * extension. Same folder keeps two-pass pass logs on the destination drive;
  * the extension keeps the muxer inferable.
@@ -171,11 +200,15 @@ async function sweepEmptyReservations(paths, fsImpl = fs) {
  * only after an age gate.
  */
 function isExportLeftover(name) {
-  return /^(ffmpeg2pass-|clipsend-pass-)/i.test(name) ||
-    // A sibling created by temporarySibling(). Only a killed process leaves
-    // one behind; its tag and pid-timestamp-random suffix are not a name a
-    // person would choose by accident.
-    /\.(encode|merge|audio|convert)-\d+-\d+-\d+\.[a-z0-9]+$/i.test(name) ||
+  // Only prefixes this app writes. `ffmpeg2pass-` is deliberately absent: it is
+  // FFmpeg's default name, another tool's x264 stats can carry it, and the
+  // sweep must not delete files ClipSend never created.
+  return /^clipsend-pass-/i.test(name) ||
+    // A sibling created by temporarySibling(), including the `retry2` tag from
+    // retrySibling(). Only a killed process leaves one behind; its tag and
+    // pid-timestamp-random suffix are not a name a person would choose by
+    // accident.
+    /\.(encode|merge|audio|convert|retry\d+)-\d+-\d+-\d+\.[a-z0-9]+$/i.test(name) ||
     // GIF frame dumps and attempts carry the export's own run id. Plain
     // `*.temp.y4m` / `*.attempt1.gif` are not matched: those can be the
     // user's own files, and the sweep must never delete those.
@@ -187,6 +220,7 @@ function isExportLeftover(name) {
 
 module.exports = {
   isSamePath,
+  isSameFile,
   temporarySibling,
   retrySibling,
   promoteFile,

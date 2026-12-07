@@ -53,6 +53,7 @@ const SAMPLE_PLAN = {
   videoBitrateKbps: 365,
   audioBitrateKbps: 96,
   estimatedSizeMB: 9.36,
+  targetSizeMB: 20,
   crfValue: 19,
   warnings: []
 };
@@ -96,12 +97,12 @@ describe('export estimate bar', () => {
     expect(els.size.textContent).toBe('Variable (quality-based)');
   });
 
-  test('renders GIF mode without bitrate/size', () => {
+  test('renders GIF mode without bitrate, naming its size cap', () => {
     const estimateBar = createEstimateBar(els);
     estimateBar.show(SAMPLE_PLAN, { isMp3: false, outputFormat: 'gif', mode: 'size-limit' });
 
     expect(els.vbr.textContent).toBe('GIF');
-    expect(els.size.textContent).toBe('—');
+    expect(els.size.textContent).toBe('Up to 20 MB');
   });
 
   test('hide() clears the estimate cluster', () => {

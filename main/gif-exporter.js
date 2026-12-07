@@ -59,6 +59,14 @@ class GifExporter {
 
     const { clipDuration, singlePassArgs, targetSizeMB } = plan;
 
+    // A size cap exists only when the user picked a size preset. Auto (Best
+    // Quality) sends no target, and the old `targetSizeMB || 10` fallback made
+    // the descension loop quietly downgrade a best-quality GIF toward a 10 MB
+    // cap nobody chose. null means uncapped: one encode at best settings.
+    const targetBytes = Number(targetSizeMB) > 0
+      ? targetSizeMB * 1024 * 1024 * 0.95 // 5% safety margin
+      : null;
+
     // 1. Run FFmpeg to extract Y4M. Both temp names carry a per-run id so a
     // half-written file can never collide with something the user already has
     // in the export folder (or with another ClipSend run).
@@ -94,7 +102,6 @@ class GifExporter {
       let fps = 30;
       let quality = 90;
       let scale = 1.0;
-      const maxBytes = (targetSizeMB || 10) * 1024 * 1024 * 0.95; // 5% safety margin
 
       let attempt = 1;
 
@@ -129,7 +136,7 @@ class GifExporter {
         }
         finalSize = stats.size;
 
-        if (finalSize <= maxBytes || attempt === 8) {
+        if (targetBytes == null || finalSize <= targetBytes || attempt === 8) {
           // Success or best effort. Rename replaces an existing export on
           // Windows, so the destination is never unlinked ahead of the move.
           try {
@@ -169,12 +176,12 @@ class GifExporter {
     // the export modal both treat finalSizeMB as a number).
     const finalSizeMB = parseFloat((finalSize / (1024 * 1024)).toFixed(2));
 
-    if (finalSize > (targetSizeMB || 10) * 1024 * 1024 * 0.95) {
+    if (targetBytes != null && finalSize > targetBytes) {
       return {
         success: true,
         filePath: outputPath,
         finalSizeMB,
-        warning: `Could not reach target size. Exported at best-effort settings. Final size: ${finalSizeMB} MB.`
+        warning: `Could not reach the ${targetSizeMB} MB target. Exported at best-effort settings. Final size: ${finalSizeMB} MB.`
       };
     }
 

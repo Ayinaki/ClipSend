@@ -288,3 +288,38 @@ test('does not claim a retry when the bitrate floor blocks one', async () => {
   expect(result.warning).toContain('over the 20 MB target');
   expect(result.warning).not.toContain('re-encoded it at a lower bitrate');
 });
+
+describe('isExportLeftover', () => {
+  // One real name per producer: the startup sweep only deletes what these
+  // patterns match, so a producer that changes its name shape silently stops
+  // being cleaned up.
+  test('matches the name each producer leaves behind', () => {
+    const names = [
+      'clipsend-pass-1712345678901-0.log',                    // encoder x264 stats
+      'clip.mp4.encode-1234-1712345678901-42.mp4',            // temporarySibling
+      'clip.mp4.retry2-1234-1712345678901-42.mp4',            // retrySibling
+      'joined.mp3.audio-1234-1712345678901-42.mp3',           // audio concat
+      'merged.mp4.merge-1234-1712345678901-42.mp4',           // merge join
+      'converted.mp4.convert-1234-1712345678901-42.mp4',      // merge post-convert
+      'clip.gif.clipsend-gif-1234-1712345678901-42.y4m',      // GIF frame dump
+      'clip.gif.clipsend-gif-1234-1712345678901-42.attempt2.gif',
+      'clip.clipsend-attempt-1234-1712345678901-42-0.webm'    // WebM attempt
+    ];
+
+    for (const name of names) expect(isExportLeftover(name)).toBe(true);
+  });
+
+  // The sweep deletes what it matches. Missing a leftover only wastes disk;
+  // deleting someone else's file is not recoverable.
+  test('keeps names this app never creates', () => {
+    const names = [
+      'ffmpeg2pass-0.log', // another tool's x264 stats
+      'my-clip.retry2.mp4', // a user's own file, no run id
+      'clip.recovered-1234-1712345678901-42.mp4', // a finished export, kept on purpose
+      'logo.temp.y4m',
+      'logo.attempt1.gif'
+    ];
+
+    for (const name of names) expect(isExportLeftover(name)).toBe(false);
+  });
+});

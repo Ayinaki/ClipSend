@@ -1184,6 +1184,20 @@ describe('calculatePlan — playback speed', () => {
     expect(afArg(plan.singlePassArgs)).toBeNull();
   });
 
+  test('GIF auto mode carries no target size for the exporter', () => {
+    // Auto (Best Quality) sends no preset. The exporter has to treat that as
+    // uncapped rather than inventing a cap, so the plan must stay undefined.
+    const plan = calculatePlan(media1080p, 0, 5, {
+      mode: 'auto', crfValue: 19, outputFormat: 'gif', hwAccel: 'cpu', encoders: {}
+    });
+    expect(plan.targetSizeMB).toBeUndefined();
+
+    const capped = calculatePlan(media1080p, 0, 5, {
+      mode: 'size-limit', targetSizeMB: 20, outputFormat: 'gif', hwAccel: 'cpu', encoders: {}
+    });
+    expect(capped.targetSizeMB).toBe(20);
+  });
+
   test('GIF extraction caps the frame rate at 30 to match the disk estimate', () => {
     const media120 = { ...media1080p, frameRate: 120 };
     const plan = calculatePlan(media120, 0, 5, {

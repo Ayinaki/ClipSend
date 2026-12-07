@@ -34,7 +34,11 @@ export function formatPlanDisplay(plan, { isMp3, outputFormat, mode } = {}) {
   };
 
   if (outputFormat === 'gif') {
-    return { ...base, vbrText: 'GIF', sizeText: '—' };
+    // GIF size cannot be estimated, but the cap (or its absence) is part of
+    // what the export will do. A dash read the same whether a size preset
+    // applied or not, which hid the exporter's silent 10 MB fallback.
+    const capMB = Number(plan.targetSizeMB) > 0 ? plan.targetSizeMB : null;
+    return { ...base, vbrText: 'GIF', sizeText: capMB ? `Up to ${capMB} MB` : 'No size limit' };
   }
   if (mode === 'auto') {
     return { ...base, vbrText: `CRF ${plan.crfValue}`, sizeText: 'Variable (quality-based)' };
