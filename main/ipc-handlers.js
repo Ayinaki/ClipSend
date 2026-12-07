@@ -21,7 +21,7 @@ const { renderFilenameTemplate, buildTemplateVars } = require('./filename-templa
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
 const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
-const { isSamePath, isExportLeftover } = require('./output-path');
+const { isSamePath, isExportLeftover, sweepEmptyReservations } = require('./output-path');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -154,8 +154,59 @@ function sweepOrphanedTempFiles() {
 // does not finish.
 const reservedOutputPaths = new Map();
 
+// The same reservations, written down: the placeholder is created before the
+// export starts, so a hard kill leaves no settleReservation to remove it. The
+// next startup sweeps exactly these paths, and only while they are still
+// empty. A general zero-byte sweep is deliberately not done: one of those can
+// be the user's own file.
+const PENDING_RESERVATIONS_KEY = 'pendingOutputReservations';
+
 function reservedPathKey(filePath) {
   return path.resolve(filePath);
+}
+
+function readPendingReservations() {
+  try {
+    const list = getSettingsStore().get(PENDING_RESERVATIONS_KEY);
+    return Array.isArray(list) ? list.filter(entry => typeof entry === 'string' && entry !== '') : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writePendingReservations(list) {
+  try {
+    getSettingsStore().set(PENDING_RESERVATIONS_KEY, list);
+  } catch (e) {
+    /* a missing store must not block the export */
+  }
+}
+
+function rememberPendingReservation(filePath) {
+  const key = reservedPathKey(filePath);
+  const pending = readPendingReservations();
+  if (pending.some(entry => reservedPathKey(entry) === key)) return;
+  writePendingReservations([...pending, key]);
+}
+
+function forgetPendingReservation(filePath) {
+  const key = reservedPathKey(filePath);
+  const pending = readPendingReservations();
+  const next = pending.filter(entry => reservedPathKey(entry) !== key);
+  if (next.length !== pending.length) writePendingReservations(next);
+}
+
+/**
+ * Startup: remove the placeholders a previous run reserved and never filled.
+ */
+async function sweepPendingReservations() {
+  const pending = readPendingReservations();
+  if (pending.length === 0) return [];
+  const removed = await sweepEmptyReservations(pending);
+  // Every recorded path is settled either way: a removed placeholder is gone,
+  // and a path with bytes is a finished export the user now owns.
+  writePendingReservations([]);
+  return removed;
 }
 
 /**
@@ -166,10 +217,14 @@ function reservedPathKey(filePath) {
  * EEXIST and takes the next one. Returns false when the name is taken.
  */
 async function reserveUniquePath(candidatePath) {
+  // Record before the placeholder exists: a crash between the two would leave
+  // an empty file that no later run knows about.
+  rememberPendingReservation(candidatePath);
   try {
     const handle = await fs.promises.open(candidatePath, 'wx');
     await handle.close();
   } catch (error) {
+    forgetPendingReservation(candidatePath);
     if (error && error.code === 'EEXIST') return false;
     throw error;
   }
@@ -202,6 +257,7 @@ async function settleReservation(filePath) {
   const reserved = reservedOutputPaths.get(key);
   if (reserved === undefined) return false;
   reservedOutputPaths.delete(key);
+  forgetPendingReservation(reserved);
   try {
     const stats = await fs.promises.stat(reserved);
     if (!stats.isFile() || stats.size > 0) return false;
@@ -662,6 +718,7 @@ async function registerIpcHandlers() {
   await initStores();
   sweepOrphanedTempFiles();
   sweepExportFolderLeftovers().catch(() => {});
+  sweepPendingReservations().catch(() => {});
 
   // Waveform peaks persist across sessions under userData, so reopening a clip
   // is instant instead of re-running an FFmpeg decode. Kept out of %TEMP% (the
@@ -1346,16 +1403,27 @@ async function registerIpcHandlers() {
           const dir = path.dirname(outputPath);
           const base = path.basename(outputPath, path.extname(outputPath));
           preservedPath = await getUniqueFilePath(path.join(dir, `${base}.mp4`));
-          fs.renameSync(mergeTempFile, preservedPath);
+          try {
+            fs.renameSync(mergeTempFile, preservedPath);
+          } catch (renameError) {
+            // The temp folder and the destination can be on different drives,
+            // where a rename always fails with EXDEV. Copy the finished merge
+            // next to the destination instead of dropping it.
+            fs.copyFileSync(mergeTempFile, preservedPath);
+            fs.unlinkSync(mergeTempFile);
+          }
           result.filePath = preservedPath;
           result.strategy = `${result.strategy || 'Merge'} + conversion cancelled (saved as MP4)`;
         } catch (e) {
-          // The fallback name was reserved before the rename; if the rename
-          // failed (temp and export folders on different drives) the name is
-          // still an empty placeholder and must not stay behind.
+          // Nothing could be saved by the destination: keep pointing at the
+          // finished merge instead of reporting a path that does not hold it.
+          result.filePath = mergeTempFile;
+          result.warning =
+            `The conversion was cancelled and the merged file could not be copied next to the destination: ${e.message} ` +
+            `It is still at ${mergeTempFile}.`;
         } finally {
-          // On success the rename left the real file, so this only forgets the
-          // reservation.
+          // A reserved fallback name that never received the file is still an
+          // empty placeholder; settleReservation removes it.
           if (preservedPath) await settleReservation(preservedPath);
         }
       } else {
@@ -1824,6 +1892,7 @@ module.exports = {
     isSegmentOutputPath,
     readRecentFiles,
     sweepExportFolderLeftovers,
+    sweepPendingReservations,
     getUniqueFilePath
   }
 };

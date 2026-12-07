@@ -476,6 +476,31 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(result.sizeMB).toBeLessThanOrEqual(1.15);
   });
 
+  test('a merge-to-GIF conversion reports progress across both palette passes', async () => {
+    const merged = path.join(dir, 'merged.mp4');
+    if (!fs.existsSync(merged)) {
+      await new Merger().runMerge([clipA, clipB], merged);
+    }
+    const info = await probeFile(merged);
+
+    const events = [];
+    const outputPath = path.join(dir, 'merged-progress.gif');
+    const result = await new Merger().postConvertMerged(merged, {
+      format: 'gif',
+      totalDurationSec: info.videoDuration,
+      finalPath: outputPath,
+      onProgress: (pct) => events.push(pct)
+    });
+
+    expect(fs.existsSync(outputPath)).toBe(true);
+    expect(result.path).toBe(outputPath);
+    expect(events.length).toBeGreaterThan(0);
+    // The bar ran through the palette use pass, so it ends near the top
+    // instead of restarting from 0 or sitting at 100% from the first pass.
+    expect(events[events.length - 1]).toBeGreaterThanOrEqual(90);
+    expect(events.some((pct) => pct > 0 && pct < 100)).toBe(true);
+  });
+
   test('a skipConvert merged file over target shrinks in place with no .convert partial', async () => {
     const mergedPath = path.join(dir, 'big-merged.mp4');
     fs.copyFileSync(bigClip, mergedPath);

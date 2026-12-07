@@ -15,8 +15,12 @@ const {
   displayDimensions,
   normalizeSampleAspectRatio,
   detectAvailableDecoders,
-  assertCodecsDecodable
+  assertCodecsDecodable,
+  FFPROBE_TIMEOUT_MS,
+  UNREADABLE_FILE_MESSAGE,
+  isTimeoutError
 } = require('./probe-service');
+const { translateFfmpegError } = require('./encoder');
 const {
   STRIP_METADATA_ARGS,
   _internals: {
@@ -251,6 +255,11 @@ class Merger {
     this.currentProcess = null;
     this.cancelled = false;
     this.shuttingDown = false;
+    // Probe children are tracked apart from currentProcess: compatibility
+    // checks spawn ffprobe before any join exists, and cancel() must reach them
+    // too or a locked file keeps the merge waiting for the whole deadline.
+    this.probeChildren = new Set();
+    this.probeAbort = new AbortController();
   }
 
   /**
@@ -387,6 +396,9 @@ class Merger {
   async runMerge(filePaths, outputPath, onProgress, options = {}) {
     if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
+    // A cancel aborted the shared controller; this run needs a live one or its
+    // own probes would reject immediately.
+    this.probeAbort = new AbortController();
     // FFmpeg writes to a sibling, never the user's path. A failed or
     // cancelled join can then only remove the file it created; the finished
     // sibling is renamed over the destination in one step.
@@ -723,6 +735,11 @@ class Merger {
    */
   cancel() {
     this.cancelled = true;
+    this.probeAbort.abort();
+    for (const child of this.probeChildren) {
+      try { child.kill('SIGKILL'); } catch (e) { /* already gone */ }
+    }
+    this.probeChildren.clear();
     if (this.currentProcess) {
       this.currentProcess.kill('SIGKILL');
     }
@@ -764,8 +781,26 @@ class Merger {
         filePath
       ];
 
-      execFile(ffprobePath, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      let child = null;
+      let settled = false;
+      child = execFile(ffprobePath, args, {
+        maxBuffer: 32 * 1024 * 1024,
+        windowsHide: true,
+        timeout: FFPROBE_TIMEOUT_MS,
+        // cancel() aborts this, so a probe stuck on a locked file or a
+        // sleeping drive cannot outlive the merge. The timeout covers the
+        // probe nobody cancels.
+        signal: this.probeAbort.signal
+      }, (error, stdout, stderr) => {
+        settled = true;
+        if (child) this.probeChildren.delete(child);
         if (error) {
+          // A cancel is not a broken file; the caller turns it into the
+          // cancelled result instead of showing it as an error.
+          if (this.cancelled) return reject(new Error('Merge cancelled by user.'));
+          // The same wording probe-service uses, so an unreadable clip reads
+          // the same in Trim and in Merge.
+          if (isTimeoutError(error)) return reject(new Error(UNREADABLE_FILE_MESSAGE));
           const errSnippet = stderr ? `: ${stderr.slice(-200)}` : '';
           return reject(new Error(`ffprobe error: ${error.message}${errSnippet}`));
         }
@@ -827,6 +862,9 @@ class Merger {
           reject(new Error('Failed to parse ffprobe output'));
         }
       });
+      // A test double can call back before execFile returns, so only track a
+      // child that is still running.
+      if (!settled) this.probeChildren.add(child);
     });
   }
 
@@ -1201,9 +1239,12 @@ class Merger {
         if (this.cancelled) {
           reject(new Error('Cancelled'));
         } else if (code !== 0) {
-          const lastLines = errorOutput.split('\n').slice(-10).join('\n');
-          const err = new Error(`FFmpeg exited with code ${code}.\n${lastLines}`);
+          // The same translator the trim encoder uses, so a merge failure names
+          // a next step instead of a raw exit code.
+          const translated = translateFfmpegError(code, errorOutput);
+          const err = new Error(translated.message);
           err.ffmpegStderr = errorOutput;
+          err.details = translated.details;
           reject(err);
         } else {
           resolve();
@@ -1277,11 +1318,18 @@ class Merger {
       const fpsFilter = 'fps=15';
       const preFilter = scaleFilter ? `${scaleFilter},${fpsFilter}` : fpsFilter;
       const palettePath = path.join(os.tmpdir(), `clipsend-palette-${Date.now()}.png`);
+      // The GIF is two FFmpeg runs. A 0-100 bar in each would restart when the
+      // palette pass ends, so the palette pass owns the first 40% and the
+      // palette-use pass the rest. Both get the real duration: without it the
+      // bar sat at 100% "Merging..." through the whole conversion.
+      const phase = (from, to) => (onProgress
+        ? (pct) => onProgress(from + ((to - from) * pct) / 100)
+        : null);
       try {
         // Pass 1: generate an optimized palette
         await this._runProcess(
           ['-y', '-i', inputPath, '-vf', `${preFilter},palettegen=stats_mode=diff`, palettePath],
-          0, null
+          totalDurationSec, phase(0, 40)
         );
         // Pass 2: apply the palette with dithering. preFilter always includes
         // fps=15 (with or without a scale filter), so the output stays at the
@@ -1289,7 +1337,7 @@ class Merger {
         const lavfi = `[0:v]${preFilter}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`;
         await convertWithCleanup(() => this._runProcess(
           ['-y', '-i', inputPath, '-i', palettePath, '-lavfi', lavfi, ...STRIP_METADATA_ARGS, convertPath],
-          0, onProgress
+          totalDurationSec, phase(40, 100)
         ));
       } finally {
         try {

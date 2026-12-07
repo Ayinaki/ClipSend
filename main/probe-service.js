@@ -418,6 +418,11 @@ module.exports = {
   probeFile,
   extractThumbnail,
   getCreatedThumbnails,
+  // Exported so an independent probe (the merger's) uses the same deadline
+  // and the same wording when a file cannot be read.
+  FFPROBE_TIMEOUT_MS,
+  UNREADABLE_FILE_MESSAGE,
+  isTimeoutError,
   // Exported for unit tests and the merger's independent probe.
   parseFrameRate,
   isVariableFrameRate,

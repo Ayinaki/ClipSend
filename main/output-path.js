@@ -142,6 +142,30 @@ async function discardFile(filePath) {
 }
 
 /**
+ * Delete the empty placeholders a run that crashed left at its reserved
+ * destination. Only the recorded paths are considered: looking for zero-byte
+ * files in general could delete one the user owns. A recorded path that now
+ * holds bytes is a finished export, so it is kept.
+ *
+ * @param {string[]} paths  Destination paths recorded before their placeholder
+ * @returns {Promise<string[]>} the paths that were removed
+ */
+async function sweepEmptyReservations(paths, fsImpl = fs) {
+  const removed = [];
+  for (const filePath of paths) {
+    try {
+      const stats = await fsImpl.promises.stat(filePath);
+      if (!stats.isFile() || stats.size > 0) continue;
+      await fsImpl.promises.unlink(filePath);
+      removed.push(filePath);
+    } catch (e) {
+      /* missing or locked: nothing to sweep */
+    }
+  }
+  return removed;
+}
+
+/**
  * Names left in an export folder by a run that was killed before its own
  * cleanup could run. Deliberately narrow: the sweep only deletes these, and
  * only after an age gate.
@@ -170,5 +194,6 @@ module.exports = {
   preserveCompletedFile,
   attachFinishedFile,
   discardFile,
+  sweepEmptyReservations,
   isExportLeftover
 };
