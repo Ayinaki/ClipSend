@@ -10,6 +10,7 @@ const {
   discardFile
 } = require('./output-path');
 const { detectAvailableDecoders, assertCodecsDecodable } = require('./probe-service');
+const { recordChild, forgetChild } = require('./child-registry');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
@@ -359,6 +360,10 @@ class Encoder {
       }
 
       this.currentProcess = spawn(ffmpegPath, args, { cwd, windowsHide: true });
+      // Recorded before the child does any work: if this process dies hard,
+      // the next launch can still find and stop it (see child-registry.js).
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       const stderrChunks = [];
       let stderrBytesTotal = 0;
       let timeBuffer = '';
@@ -411,6 +416,7 @@ class Encoder {
 
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) {
           reject(new Error('Cancelled'));
         } else if (code !== 0) {
@@ -427,6 +433,7 @@ class Encoder {
       
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });

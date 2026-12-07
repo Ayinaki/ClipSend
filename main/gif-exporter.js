@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { promoteFileSync, attachFinishedFile } = require('./output-path');
 const { detectAvailableDecoders, assertCodecsDecodable } = require('./probe-service');
+const { recordChild, forgetChild } = require('./child-registry');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 let gifskiPath = path.join(__dirname, '..', 'bin', 'gifski.exe');
@@ -199,6 +200,10 @@ class GifExporter {
       }
       console.log('Spawning FFmpeg with args:', args);
       this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true });
+      // Recorded before the child does any work: if this process dies hard,
+      // the next launch can still find and stop it (see child-registry.js).
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       
       let stderrLog = '';
       
@@ -218,6 +223,7 @@ class GifExporter {
 
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) return reject(new Error('Cancelled'));
         if (code !== 0) {
           const errMsg = `FFmpeg exited with code ${code}.\n\nFFmpeg Log:\n${stderrLog.slice(-1000)}`;
@@ -233,6 +239,7 @@ class GifExporter {
       // encoder/merger error handling.
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });
@@ -245,10 +252,14 @@ class GifExporter {
       }
       console.log('Spawning Gifski with args:', args);
       this.currentProcess = spawn(gifskiPath, args, { windowsHide: true });
+      // Same record as the FFmpeg stage, so a hard kill mid-Gifski is reapable.
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       let stderrLog = '';
       this.currentProcess.stderr.on('data', data => { stderrLog += data.toString(); });
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) return reject(new Error('Cancelled'));
         if (code !== 0) return reject(new Error(`Gifski exited with code ${code}.\n\nLog: ${stderrLog.slice(-500)}`));
         resolve();
@@ -258,6 +269,7 @@ class GifExporter {
       // instead of leaving the export stuck forever.
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });

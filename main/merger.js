@@ -21,6 +21,7 @@ const {
   isTimeoutError
 } = require('./probe-service');
 const { translateFfmpegError } = require('./encoder');
+const { recordChild, forgetChild } = require('./child-registry');
 const {
   STRIP_METADATA_ARGS,
   _internals: {
@@ -1217,6 +1218,10 @@ class Merger {
       }
 
       this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true, ...(cwd ? { cwd } : {}) });
+      // Recorded before the child does any work: if this process dies hard,
+      // the next launch can still find and stop it (see child-registry.js).
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       let errorOutput = '';
       let timeBuffer = '';
 
@@ -1253,6 +1258,7 @@ class Merger {
 
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) {
           reject(new Error('Cancelled'));
         } else if (code !== 0) {
@@ -1270,6 +1276,7 @@ class Merger {
 
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });
