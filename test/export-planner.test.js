@@ -46,6 +46,25 @@ function customSettings(bitrateKbps, opts = {}) {
   return { mode: 'custom', customBitrateKbps: bitrateKbps, audioBitrateKbps: 128, ...opts };
 }
 
+test('the plan carries the selected source codecs for the decoder preflight', () => {
+  const info = {
+    ...media1080p,
+    videoCodec: 'h264',
+    audioTracks: [
+      { audioOrdinal: 0, streamIndex: 1, codec: 'aac' },
+      { audioOrdinal: 1, streamIndex: 3, codec: 'ac3' }
+    ]
+  };
+  const plan = calculatePlan(info, 0, 30, sizeLimitSettings(10, {
+    hwAccel: 'cpu',
+    encoders: { libx264: true },
+    selectedAudioTrackIndex: 1
+  }));
+
+  expect(plan.sourceVideoCodec).toBe('h264');
+  expect(plan.sourceAudioCodec).toBe('ac3');
+});
+
 // ---------------------------------------------------------------------------
 // Presets module
 // ---------------------------------------------------------------------------

@@ -30,6 +30,7 @@ const { Encoder } = require('../main/encoder');
 const { Merger } = require('../main/merger');
 const { createMergeConverter, planMergePostConvert } = require('../main/merge-export');
 const gifExporter = require('../main/gif-exporter');
+const { isExportLeftover } = require('../main/output-path');
 
 const MB = 1024 * 1024;
 
@@ -143,18 +144,49 @@ whenBundled('real export pipeline (bundled binaries)', () => {
   let clipB;
   let longClip;
   let bigClip;
+  let shortMp4;
+  let mkvA;
+  let mkvB;
+  let timebase90k;
+  let rotatedPortrait;
+  let sarWide;
+  let sarSquare;
+  let oddA;
+  let oddB;
 
   const run = (args) => execFileSync(FFMPEG, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 
-  function formatTags(file) {
-    const raw = execFileSync(FFPROBE, ['-v', 'quiet', '-print_format', 'json', '-show_format', file], {
+  function ffprobeJson(file, args) {
+    const raw = execFileSync(FFPROBE, ['-v', 'quiet', '-print_format', 'json', ...args, file], {
       encoding: 'utf8'
     });
-    const parsed = JSON.parse(raw);
+    return JSON.parse(raw);
+  }
+
+  function formatTags(file) {
+    const parsed = ffprobeJson(file, ['-show_format']);
     return (parsed.format && parsed.format.tags) || {};
   }
 
-  function makeClip(name, { w, h, seconds, freq, crf = 23, bitrate = null, metadata = null }) {
+  function videoPacketCount(file) {
+    const parsed = ffprobeJson(file, [
+      '-select_streams', 'v:0',
+      '-count_packets',
+      '-show_entries', 'stream=nb_read_packets'
+    ]);
+    const stream = parsed.streams && parsed.streams[0];
+    return stream ? Number(stream.nb_read_packets) : 0;
+  }
+
+  function makeClip(name, {
+    w, h, seconds, freq,
+    crf = 23,
+    bitrate = null,
+    metadata = null,
+    pixFmt = 'yuv420p',
+    vf = null,
+    outputArgs = []
+  }) {
     const out = path.join(dir, name);
     const frame = path.join(dir, `frame-${w}x${h}.png`);
     if (!fs.existsSync(frame)) fs.writeFileSync(frame, solidPng(w, h, [40, 90, 200]));
@@ -171,9 +203,12 @@ whenBundled('real export pipeline (bundled binaries)', () => {
       '-loop', '1', '-i', frame,
       '-i', tone,
       '-t', String(seconds), '-r', '30',
-      '-c:v', 'libx264', '-preset', 'veryfast', ...videoArgs, '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart',
+      '-c:v', 'libx264', '-preset', 'veryfast', ...videoArgs, '-pix_fmt', pixFmt,
+      ...(vf ? ['-vf', vf] : []),
+      '-c:a', 'aac', '-b:a', '96k', '-shortest',
+      ...(path.extname(out).toLowerCase() === '.mp4' ? ['-movflags', '+faststart'] : []),
       ...(metadata ? Object.entries(metadata).flatMap(([key, value]) => ['-metadata', `${key}=${value}`]) : []),
+      ...outputArgs,
       out
     ]);
     return out;
@@ -186,6 +221,33 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     clipB = makeClip('b.mp4', { w: 1280, h: 720, seconds: 1.5, freq: 660 });
     longClip = makeClip('long.mp4', { w: 1280, h: 720, seconds: 8, freq: 220, crf: 18 });
     bigClip = makeClip('big.mp4', { w: 1280, h: 720, seconds: 5, freq: 520, bitrate: '2M' });
+
+    shortMp4 = makeClip('short.mp4', { w: 640, h: 360, seconds: 1, freq: 300 });
+    mkvA = makeClip('short-a.mkv', { w: 640, h: 360, seconds: 1, freq: 360 });
+    mkvB = makeClip('short-b.mkv', { w: 640, h: 360, seconds: 1, freq: 420 });
+    timebase90k = makeClip('timebase-90k.mp4', {
+      w: 640, h: 360, seconds: 1, freq: 480,
+      outputArgs: ['-video_track_timescale', '90000']
+    });
+    const rotatedSource = makeClip('rotated-source.mp4', {
+      w: 1920, h: 1080, seconds: 1, freq: 540
+    });
+    rotatedPortrait = path.join(dir, 'rotated-portrait.mp4');
+    run([
+      '-hide_banner', '-y',
+      '-display_rotation', '90',
+      '-i', rotatedSource,
+      '-c', 'copy',
+      rotatedPortrait
+    ]);
+    sarWide = makeClip('sar-4-3.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 600, vf: 'setsar=4/3'
+    });
+    sarSquare = makeClip('sar-1-1.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 660, vf: 'setsar=1/1'
+    });
+    oddA = makeClip('odd-a.mp4', { w: 321, h: 241, seconds: 1, freq: 720, pixFmt: 'yuv444p' });
+    oddB = makeClip('odd-b.mp4', { w: 321, h: 241, seconds: 1, freq: 780, pixFmt: 'yuv444p' });
 
     const caps = await detectAvailableEncoders(FFMPEG);
     if (!caps) throw new Error('encoder detection failed');
@@ -271,6 +333,102 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     const info = await probeFile(outputPath);
     expect(info.videoDuration).toBeGreaterThan(2.4);
     expect(info.videoDuration).toBeLessThan(3.6);
+  });
+
+  test('an MP4 + MKV pair re-encodes and keeps the full duration', async () => {
+    const outputPath = path.join(dir, 'mixed-container.mp4');
+    const result = await new Merger().runMerge([shortMp4, mkvA], outputPath);
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toBe('concat_filter');
+    expect(result.reason).toMatch(/Container mismatch/);
+    const info = await probeFile(outputPath);
+    expect(Math.abs(info.duration - 2.0)).toBeLessThanOrEqual(0.05);
+    expect(videoPacketCount(outputPath)).toBe(60);
+  });
+
+  test('MP4 clips with different video time bases re-encode', async () => {
+    const outputPath = path.join(dir, 'mixed-timebase.mp4');
+    const result = await new Merger().runMerge([shortMp4, timebase90k], outputPath);
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toBe('concat_filter');
+    expect(result.reason).toMatch(/Video time base mismatch/);
+    const info = await probeFile(outputPath);
+    expect(Math.abs(info.duration - 2.0)).toBeLessThanOrEqual(0.05);
+    expect(videoPacketCount(outputPath)).toBe(60);
+  });
+
+  test('a trimmed MKV joined with an untouched MKV re-encodes the MP4 temp', async () => {
+    const outputPath = path.join(dir, 'trimmed-mkv.mp4');
+    const result = await new Merger().runMerge([mkvA, mkvB], outputPath, null, {
+      trims: [{ trimIn: 0.2, trimOut: 0.8 }]
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.trimmedClips).toBe(1);
+    expect(result.strategy).toBe('concat_filter');
+    expect(result.reason).toMatch(/Container mismatch/);
+    const info = await probeFile(outputPath);
+    expect(Math.abs(info.duration - 1.6)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(videoPacketCount(outputPath) - 48)).toBeLessThanOrEqual(1);
+  });
+
+  test('a rotated source exports portrait and joins an upright clip unrotated', async () => {
+    const rotatedInfo = await probeFile(rotatedPortrait);
+    expect(rotatedInfo.rotation).toBe(90);
+    expect(rotatedInfo.width).toBe(1080);
+    expect(rotatedInfo.height).toBe(1920);
+
+    const plan = calculatePlan(rotatedInfo, 0, 1, baseSettings({ targetSizeMB: 10 }));
+    expect(plan.width).toBe(1080);
+    expect(plan.height).toBe(1920);
+
+    const trimPath = path.join(dir, 'rotated-trim.mp4');
+    const trimResult = await new Encoder().runEncodeWithSizeRetry(plan, trimPath);
+    expect(trimResult.success).toBe(true);
+    const trimInfo = await probeFile(trimPath);
+    expect(trimInfo.width).toBe(1080);
+    expect(trimInfo.height).toBe(1920);
+
+    const mergePath = path.join(dir, 'rotated-merge.mp4');
+    const mergeResult = await new Merger().runMerge([rotatedPortrait, portrait], mergePath);
+    expect(mergeResult.success).toBe(true);
+    expect(mergeResult.strategy).toBe('concat_filter');
+    expect(mergeResult.reason).toMatch(/Rotation mismatch/);
+
+    const mergeInfo = await probeFile(mergePath);
+    expect(mergeInfo.rotation).toBe(0);
+    expect(mergeInfo.width).toBe(1080);
+    expect(mergeInfo.height).toBe(1920);
+  });
+
+  test('a SAR 4:3 plus 1:1 pair re-encodes to square pixels', async () => {
+    const wideInfo = await probeFile(sarWide);
+    expect(wideInfo.sampleAspectRatio).toBe('4:3');
+
+    const outputPath = path.join(dir, 'mixed-sar.mp4');
+    const result = await new Merger().runMerge([sarWide, sarSquare], outputPath);
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toBe('concat_filter');
+    expect(result.reason).toMatch(/Sample aspect ratio mismatch/);
+    const info = await probeFile(outputPath);
+    expect(info.sampleAspectRatio).toBe('1:1');
+    expect(info.width).toBe(320);
+    expect(info.height).toBe(240);
+    expect(videoPacketCount(outputPath)).toBe(60);
+  });
+
+  test('a 321x241 pair at 2x succeeds with an even output canvas', async () => {
+    const outputPath = path.join(dir, 'odd-merge.mp4');
+    const result = await new Merger().runMerge([oddA, oddB], outputPath, null, { speed: 2 });
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toMatch(/^concat_filter/);
+    const info = await probeFile(outputPath);
+    expect(info.width).toBe(320);
+    expect(info.height).toBe(240);
   });
 
   test('trim + 2x speed merge takes the concat-filter path and retimes', async () => {
@@ -433,6 +591,34 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(gifInfo.videoCodec).toBe('gif');
     expect(fs.readdirSync(dir).filter(n => /\.y4m$|\.attempt/.test(n))).toEqual([]);
   });
+
+  (GIF_AVAILABLE && process.platform === 'win32' ? test : test.skip)(
+    'a read-only GIF destination keeps the finished attempt and names the fix',
+    async () => {
+      const info = await probeFile(clipA);
+      const plan = calculatePlan(info, 0, 1.0, baseSettings({ targetSizeMB: 5, outputFormat: 'gif' }));
+      const outputPath = path.join(dir, 'locked.gif');
+      fs.writeFileSync(outputPath, 'previous gif');
+      fs.chmodSync(outputPath, 0o444);
+
+      try {
+        const error = await gifExporter.runEncode(plan, outputPath).catch((err) => err);
+
+        expect(error.promoteFailed).toBe(true);
+        expect(error.message).toContain(outputPath);
+        expect(error.message).toContain('read-only');
+        expect(error.message).toContain(error.workPath);
+        expect(error.message).toMatch(/close/i);
+        expect(fs.readFileSync(outputPath, 'utf8')).toBe('previous gif');
+        expect(fs.existsSync(error.workPath)).toBe(true);
+        expect(path.basename(error.workPath)).toMatch(/\.recovered-\d+-\d+-\d+\.gif$/);
+        expect(isExportLeftover(path.basename(error.workPath))).toBe(false);
+        expect(fs.readdirSync(dir).filter(n => /\.y4m$/.test(n))).toEqual([]);
+      } finally {
+        fs.chmodSync(outputPath, 0o666);
+      }
+    }
+  );
 
   test('a merge runs from a directory with spaces and non-ASCII characters', async () => {
     // Spaces and non-ASCII characters in a path are what break FFmpeg argument

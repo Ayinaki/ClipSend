@@ -7,8 +7,16 @@ const {
   isSamePath,
   temporarySibling,
   promoteFile,
+  attachFinishedFile,
   discardFile
 } = require('./output-path');
+const {
+  rotationFromVideoStream,
+  displayDimensions,
+  normalizeSampleAspectRatio,
+  detectAvailableDecoders,
+  assertCodecsDecodable
+} = require('./probe-service');
 const {
   STRIP_METADATA_ARGS,
   _internals: {
@@ -115,6 +123,13 @@ function normalizeAudioOrdinal(value) {
   return Number.isInteger(n) && n >= 0 ? n : 0;
 }
 
+/** The filter path pads to an explicit canvas, which yuv420p needs even. */
+function evenDimension(value) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 2) return 2;
+  return n % 2 === 0 ? n : n - 1;
+}
+
 /**
  * Find the audio track the user picked for one clip. Probes from before this
  * feature carry only the first track's fields, so ordinal 0 still works when
@@ -143,7 +158,8 @@ function selectedAudioProperties(clip, ordinal) {
   return {
     codec: track ? track.codec : null,
     sampleRate: track ? track.sampleRate : null,
-    channels: track ? track.channels : null
+    channels: track ? track.channels : null,
+    timeBase: track ? (track.timeBase || null) : null
   };
 }
 
@@ -156,7 +172,8 @@ function audioLayoutSignature(clip) {
     track.codec || '',
     track.sampleRate || '',
     track.channels || '',
-    track.channelLayout || ''
+    track.channelLayout || '',
+    track.timeBase || ''
   ].join(':')).join('|');
 }
 
@@ -289,6 +306,26 @@ class Merger {
         reason = `Video codec mismatch: clip 1 uses ${ref.videoCodec}, clip ${i + 1} uses ${c.videoCodec}`;
         break;
       }
+      if (c.formatName !== ref.formatName) {
+        compatible = false;
+        reason = `Container mismatch: clip 1 is ${ref.formatName || 'unknown'}, clip ${i + 1} is ${c.formatName || 'unknown'}`;
+        break;
+      }
+      if (c.videoTimeBase !== ref.videoTimeBase) {
+        compatible = false;
+        reason = `Video time base mismatch: clip 1 is ${ref.videoTimeBase || 'unknown'}, clip ${i + 1} is ${c.videoTimeBase || 'unknown'}`;
+        break;
+      }
+      if (c.rotation !== ref.rotation) {
+        compatible = false;
+        reason = `Rotation mismatch: clip 1 is ${ref.rotation} degrees, clip ${i + 1} is ${c.rotation} degrees`;
+        break;
+      }
+      if (c.sampleAspectRatio !== ref.sampleAspectRatio) {
+        compatible = false;
+        reason = `Sample aspect ratio mismatch: clip 1 is ${ref.sampleAspectRatio}, clip ${i + 1} is ${c.sampleAspectRatio}`;
+        break;
+      }
       if (c.width !== ref.width || c.height !== ref.height) {
         compatible = false;
         reason = `Resolution mismatch: clip 1 is ${ref.width}x${ref.height}, clip ${i + 1} is ${c.width}x${c.height}`;
@@ -317,6 +354,11 @@ class Merger {
       if (cAudio.channels !== refAudio.channels) {
         compatible = false;
         reason = `Audio channel count mismatch: clip 1 has ${refAudio.channels}ch, clip ${i + 1} has ${cAudio.channels}ch`;
+        break;
+      }
+      if (cAudio.timeBase !== refAudio.timeBase) {
+        compatible = false;
+        reason = `Audio time base mismatch: clip 1 is ${refAudio.timeBase || 'unknown'}, clip ${i + 1} is ${cAudio.timeBase || 'unknown'}`;
         break;
       }
     }
@@ -438,6 +480,26 @@ class Merger {
       }
     });
 
+    // A trim, filter join, or re-encode has to decode every selected source.
+    // A lossless concat copy does not, so only gate the paths that need it.
+    const needsSourceDecode = trimRuns.length > 0 ||
+      !compat.compatible ||
+      speed !== 1 ||
+      !!watermark ||
+      audioFiltered ||
+      requestedOrdinals.some(ordinal => normalizeAudioOrdinal(ordinal) > 0) ||
+      new Set(compat.clips.map(audioLayoutSignature)).size > 1;
+    if (needsSourceDecode) {
+      const availableDecoders = await detectAvailableDecoders();
+      compat.clips.forEach((clip, i) => {
+        const selected = selectedAudioProperties(clip, requestedOrdinals[i]);
+        assertCodecsDecodable({
+          video: clip.videoCodec,
+          audio: audioMuted ? null : selected.codec
+        }, availableDecoders);
+      });
+    }
+
     const trimTotal = trimRuns.reduce((s, run) => s + run.trimDuration, 0);
     const outputTotal = trimPlan.reduce((s, c) => s + c.trimDuration, 0);
     const totalWork = trimTotal + outputTotal;
@@ -452,6 +514,7 @@ class Merger {
     let effectivePaths = filePaths.slice();
     let effectiveAudioOrdinals = audioOrdinals.slice();
     let strategy;
+    let mergeFinished = false;
 
     try {
       // Phase 1: trim pass — re-encode each kept range to a uniform temp file
@@ -553,6 +616,9 @@ class Merger {
         throw new Error('Merge cancelled by user.');
       }
 
+      // The join is complete. A stat or promote failure from here must not
+      // delete the only finished copy.
+      mergeFinished = true;
       const getStat = fs.promises?.stat ? fs.promises.stat : (p) => Promise.resolve(fs.statSync(p));
       const stats = await getStat(workPath);
       const sizeMB = stats.size / (1024 * 1024);
@@ -568,7 +634,12 @@ class Merger {
       };
 
     } catch (err) {
-      await discardFile(workPath);
+      // A failed promote leaves a complete merge in workPath; deleting it
+      // would lose the only finished copy. Real join failures still clean up.
+      if (!(err && err.promoteFailed)) {
+        if (mergeFinished) attachFinishedFile(err, workPath, outputPath);
+        else await discardFile(workPath);
+      }
 
       if (this.cancelled) {
         return { success: false, cancelled: true, strategy };
@@ -602,6 +673,7 @@ class Merger {
     // remove the MP3 that was already at the destination.
     const workPath = temporarySibling(outputPath, 'audio');
     const listPath = path.join(os.tmpdir(), `merge-audio-list-${Date.now()}.txt`);
+    let audioFinished = false;
     try {
       const lines = filePaths.map(fp => {
         // The concat demuxer resolves relative entries from the list's own
@@ -624,6 +696,7 @@ class Merger {
       await this._runProcess(args, totalDurationSec, (pct) => {
         if (onProgress) onProgress(pct, 'Joining audio...');
       });
+      audioFinished = true;
       const stats = await fs.promises.stat(workPath);
       await promoteFile(workPath, outputPath);
       return {
@@ -634,7 +707,10 @@ class Merger {
         trimmedClips: 0
       };
     } catch (err) {
-      await discardFile(workPath);
+      if (!(err && err.promoteFailed)) {
+        if (audioFinished) attachFinishedFile(err, workPath, outputPath);
+        else await discardFile(workPath);
+      }
       if (this.cancelled) return { success: false, cancelled: true };
       throw err;
     } finally {
@@ -714,12 +790,22 @@ class Merger {
             }
           }
 
+          const rotation = rotationFromVideoStream(videoStream);
+          const display = displayDimensions(videoStream.width, videoStream.height, rotation);
+
           resolve({
             filePath,
             duration: parseFloat(data.format.duration) || 0,
+            formatName: data.format.format_name || null,
+            videoTimeBase: videoStream.time_base || null,
+            audioTimeBase: audioStream ? (audioStream.time_base || null) : null,
             videoCodec: videoStream.codec_name,
-            width: videoStream.width,
-            height: videoStream.height,
+            width: display.width,
+            height: display.height,
+            codedWidth: videoStream.width,
+            codedHeight: videoStream.height,
+            rotation,
+            sampleAspectRatio: normalizeSampleAspectRatio(videoStream.sample_aspect_ratio),
             fps,
             pixFmt: videoStream.pix_fmt || 'yuv420p',
             audioCodec: audioStream ? audioStream.codec_name : null,
@@ -732,7 +818,8 @@ class Merger {
               codec: stream.codec_name,
               sampleRate: parseInt(stream.sample_rate, 10),
               channels: stream.channels,
-              channelLayout: stream.channel_layout || null
+              channelLayout: stream.channel_layout || null,
+              timeBase: stream.time_base || null
             }))
           });
 
@@ -933,8 +1020,10 @@ class Merger {
       ? Math.min(1, Math.max(0, audio.volume))
       : 1;
     // A batched join passes the whole merge's target so every chunk matches.
-    const targetW = (target || clips[0]).width;
-    const targetH = (target || clips[0]).height;
+    // The pad canvas is encoded as yuv420p, so an odd source dimension must be
+    // floored here even when the target came from another probe.
+    const targetW = evenDimension((target || clips[0]).width);
+    const targetH = evenDimension((target || clips[0]).height);
     const targetFps = (target || clips[0]).fps;
     const n = filePaths.length;
     const ordinals = filePaths.map((_, i) => normalizeAudioOrdinal(audioOrdinals[i]));
@@ -1353,13 +1442,20 @@ class Merger {
       }
     }
 
-    // Finalize: the destination is only replaced by a complete conversion.
+    // Read the size before promotion. If this fails, the destination is still
+    // untouched and convertPath is preserved rather than deleted.
+    let stats;
     try {
-      await promoteFile(convertPath, targetPath);
+      stats = await fs.promises.stat(convertPath);
     } catch (err) {
-      await discardFile(convertPath);
+      attachFinishedFile(err, convertPath, targetPath);
       throw err;
     }
+
+    // Finalize: the destination is only replaced by a complete conversion.
+    // promoteFile keeps convertPath on failure so a locked destination does
+    // not destroy the finished conversion.
+    await promoteFile(convertPath, targetPath);
     // Drop the merge intermediate once its replacement is in place. When the
     // conversion was in place, the rename above already replaced it. A caller
     // that will retry at a lower target keeps the input for the next attempt.
@@ -1367,7 +1463,6 @@ class Merger {
       await discardFile(inputPath);
     }
 
-    const stats = await fs.promises.stat(targetPath);
     return {
       path: targetPath,
       sizeMB: parseFloat((stats.size / (1024 * 1024)).toFixed(2))

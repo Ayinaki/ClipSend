@@ -14,9 +14,14 @@ const os = require('os');
 const path = require('path');
 
 jest.mock('child_process');
+jest.mock('../main/probe-service', () => ({
+  ...jest.requireActual('../main/probe-service'),
+  detectAvailableDecoders: jest.fn(async () => new Set(['h264', 'aac']))
+}));
 
 const childProcess = require('child_process');
 const { Encoder } = require('../main/encoder');
+const { isExportLeftover } = require('../main/output-path');
 
 let tempDir;
 let realExistsSync;
@@ -101,6 +106,72 @@ test('a failed run leaves an existing destination untouched', async () => {
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('old');
   expect(fs.existsSync(spawned[0].outputArg)).toBe(false);
 });
+
+test('refuses an unsupported source codec before spawning FFmpeg', async () => {
+  const outputPath = path.join(tempDir, 'prores.mp4');
+  const spawned = stubFfmpeg();
+  const plan = {
+    ...singlePassPlan(),
+    sourceVideoCodec: 'prores',
+    sourceAudioCodec: 'aac',
+    audioBitrateKbps: 128
+  };
+
+  const error = await new Encoder().runEncode(plan, outputPath).catch((err) => err);
+
+  expect(error.message).toContain('prores');
+  expect(error.message).toContain('H.264 video and AAC audio');
+  expect(spawned).toHaveLength(0);
+  expect(fs.existsSync(outputPath)).toBe(false);
+});
+
+test('a stat failure after a clean encode keeps the finished sibling', async () => {
+  const outputPath = path.join(tempDir, 'stat.mp4');
+  stubFfmpeg();
+  const statSpy = jest.spyOn(fs.promises, 'stat').mockRejectedValueOnce(new Error('stat boom'));
+
+  try {
+    const error = await new Encoder().runEncode(singlePassPlan(), outputPath).catch((err) => err);
+
+    expect(error.message).toContain('stat boom');
+    expect(error.message).toContain('The finished file is still at');
+    expect(fs.existsSync(outputPath)).toBe(false);
+    expect(fs.existsSync(error.workPath)).toBe(true);
+    expect(fs.readFileSync(error.workPath, 'utf8')).toBe('encoded');
+    expect(path.basename(error.workPath)).toMatch(/\.recovered-\d+-\d+-\d+\.mp4$/);
+  } finally {
+    statSpy.mockRestore();
+  }
+});
+
+(process.platform === 'win32' ? test : test.skip)(
+  'a read-only destination keeps the finished encode and names the fix',
+  async () => {
+    const outputPath = path.join(tempDir, 'locked.mp4');
+    fs.writeFileSync(outputPath, 'old');
+    fs.chmodSync(outputPath, 0o444);
+    const spawned = stubFfmpeg();
+
+    try {
+      const error = await new Encoder().runEncode(singlePassPlan(), outputPath).catch((err) => err);
+
+      expect(error.promoteFailed).toBe(true);
+      expect(error.message).toContain(outputPath);
+      expect(error.message).toContain('read-only');
+      expect(error.message).toContain(error.workPath);
+      expect(error.message).toMatch(/close/i);
+      expect(fs.readFileSync(outputPath, 'utf8')).toBe('old');
+      expect(fs.existsSync(error.workPath)).toBe(true);
+      expect(fs.readFileSync(error.workPath, 'utf8')).toBe('encoded');
+      expect(error.workPath).not.toBe(spawned[0].outputArg);
+      expect(fs.existsSync(spawned[0].outputArg)).toBe(false);
+      expect(path.basename(error.workPath)).toMatch(/\.recovered-\d+-\d+-\d+\.mp4$/);
+      expect(isExportLeftover(path.basename(error.workPath))).toBe(false);
+    } finally {
+      fs.chmodSync(outputPath, 0o666);
+    }
+  }
+);
 
 test('a cancelled run leaves an existing destination untouched', async () => {
   const outputPath = path.join(tempDir, 'clip.mp4');

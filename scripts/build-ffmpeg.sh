@@ -346,7 +346,7 @@ ENCODERS="libx264,libaom_av1,libsvtav1,aac,libmp3lame,mjpeg,png,gif,wrapped_avfr
 # --disable-everything drops every decoder, so the software AV1 path must be
 # named here too — --enable-libdav1d alone links the lib but never registers
 # the libdav1d decoder component (caught by the post-build assertion).
-DECODERS="h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video,mjpeg,png,wmv3,msmpeg4v2,msmpeg4v3,aac,mp3,ac3,eac3,opus,vorbis,flac,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_u8,pcm_f32le,truehd"
+DECODERS="h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video,mjpeg,png,wmv3,msmpeg4v2,msmpeg4v3,aac,mp3,ac3,eac3,opus,vorbis,flac,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_u8,pcm_f32le,truehd,dca,prores"
 [ "$BUILD_DAV1D" = "1" ] && DECODERS="$DECODERS,libdav1d"
 
 log "Configuring FFmpeg (minimal)"
@@ -442,7 +442,7 @@ if [ -n "$RUN_FF" ]; then
   # AV1 decode: libdav1d is the software path (the native 'av1' decoder is
   # HW-only in current master). Require the decoder, not the lib, so a dav1d
   # build failure surfaces here loudly instead of shipping silently-broken AV1.
-  for d in h264 hevc av1 vp8 vp9 mpeg4 mpeg2video mjpeg png aac mp3 ac3 eac3 opus vorbis flac alac truehd; do
+  for d in h264 hevc av1 vp8 vp9 mpeg4 mpeg2video mjpeg png aac mp3 ac3 eac3 opus vorbis flac alac truehd dca prores; do
     require_decoder "$d"
   done
   [ "$BUILD_DAV1D" = "1" ] && require_decoder libdav1d

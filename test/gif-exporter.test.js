@@ -4,6 +4,10 @@ const fs = require('fs');
 
 jest.mock('child_process');
 jest.mock('fs');
+jest.mock('../main/probe-service', () => ({
+  ...jest.requireActual('../main/probe-service'),
+  detectAvailableDecoders: jest.fn(async () => new Set(['h264']))
+}));
 
 /**
  * The GIF exporter previously only listened for 'close' on its spawned
@@ -111,6 +115,20 @@ describe('GifExporter spawn error handling', () => {
       gifExporter.runEncode(plan, 'out.gif', jest.fn())
     ).rejects.toThrow(/ffmpeg not found/);
   });
+
+  test('refuses an unsupported source codec before spawning ffmpeg', async () => {
+    child_process.spawn.mockClear();
+
+    await expect(gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      targetSizeMB: 1,
+      width: 640,
+      sourceVideoCodec: 'prores'
+    }, 'out.gif')).rejects.toThrow(/video "prores".*H\.264 video and AAC audio/);
+
+    expect(child_process.spawn).not.toHaveBeenCalled();
+  });
 });
 
 /**
@@ -167,6 +185,23 @@ describe('GifExporter size descension', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  test('a stat failure after gifski keeps the finished attempt', async () => {
+    fs.statSync.mockImplementationOnce(() => { throw new Error('stat boom'); });
+
+    const error = await gifExporter.runEncode({
+      clipDuration: 1,
+      singlePassArgs: ['-i', 'in.mp4'],
+      targetSizeMB: 1,
+      width: 640
+    }, OUTPUT).catch((err) => err);
+
+    expect(error.message).toContain('stat boom');
+    expect(error.message).toContain('The finished file is still at');
+    expect(error.workPath).toMatch(/\.recovered-\d+-\d+-\d+\.gif$/);
+    expect(renamed.some(([from, to]) => /\.attempt1\.gif$/.test(from) && /\.recovered-/.test(to))).toBe(true);
+    expect(unlinked.filter((p) => /\.attempt1\.gif$/.test(p))).toHaveLength(0);
   });
 
   test('lowers frame rate, then scale, then quality, and promotes the attempt that fits', async () => {

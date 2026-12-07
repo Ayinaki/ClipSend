@@ -17,9 +17,15 @@ function macroBody(name) {
 }
 
 describe('Explorer context-menu verb', () => {
-  test('the electron-builder config compiles the include', () => {
+  test('the electron-builder config compiles the include and claims no default handlers', () => {
     expect(pkg.build.nsis.include).toBe('build/installer.nsh');
+    expect(pkg.build.fileAssociations).toBeUndefined();
     expect(fs.existsSync(NSH_PATH)).toBe(true);
+  });
+
+  test('installer.nsh registers no per-user Open With ProgID', () => {
+    expect(nsh).not.toContain('Software\\Classes\\Applications');
+    expect(nsh).not.toContain('SupportedTypes');
   });
 
   test('install registers the verb for every video extension', () => {

@@ -19,6 +19,7 @@ const {
   sizeRetryTargets
 } = require('./export-planner');
 const { codecForFormat } = require('./encoder-profiles');
+const { promoteFile } = require('./output-path');
 
 /**
  * Pure decision table for one merge export.
@@ -136,6 +137,7 @@ function createMergeConverter({
     for (let i = 0; i < targets.length; i++) {
       let attemptInput = mergeOutputPath;
       let attemptFinal = outputPath;
+      let keepAttemptFinal = false;
       if (isWebmRetry) {
         attemptInput = path.join(os.tmpdir(), `clipsend-merge-src-${Date.now()}-${i}.mp4`);
         await fs.promises.copyFile(mergeOutputPath, attemptInput);
@@ -161,7 +163,12 @@ function createMergeConverter({
             : undefined
         });
         if (isWebmRetry) {
-          await fs.promises.rename(attemptFinal, outputPath);
+          try {
+            await promoteFile(attemptFinal, outputPath, fs);
+          } catch (err) {
+            if (err && err.promoteFailed) keepAttemptFinal = true;
+            throw err;
+          }
           attemptResult.path = outputPath;
         }
         converted = attemptResult;
@@ -178,7 +185,11 @@ function createMergeConverter({
       } finally {
         if (isWebmRetry) {
           try { await fs.promises.unlink(attemptInput); } catch (e) { /* ignore */ }
-          try { await fs.promises.unlink(attemptFinal); } catch (e) { /* ignore */ }
+          // A locked destination keeps the finished WebM for the user; only
+          // remove the attempt after it was promoted or a real encode failed.
+          if (!keepAttemptFinal) {
+            try { await fs.promises.unlink(attemptFinal); } catch (e) { /* ignore */ }
+          }
         }
       }
     }

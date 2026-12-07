@@ -2,7 +2,14 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { buildDiscountedPlan, MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR } = require('./export-planner');
-const { temporarySibling, retrySibling, promoteFile, discardFile } = require('./output-path');
+const {
+  temporarySibling,
+  retrySibling,
+  promoteFile,
+  attachFinishedFile,
+  discardFile
+} = require('./output-path');
+const { detectAvailableDecoders, assertCodecsDecodable } = require('./probe-service');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 if (ffmpegPath.includes('app.asar')) {
@@ -148,6 +155,7 @@ class Encoder {
         best = retryResult;
         if (best.finalSizeMB <= targetMB) break;
       } catch (err) {
+        if (err && err.promoteFailed) throw err;
         await discardFile(attemptPath);
         break;
       }
@@ -175,6 +183,19 @@ class Encoder {
   async runEncode(plan, outputPath, onProgress) {
     if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
+
+    // Refuse a source codec the running bundle cannot decode before the
+    // export starts. Detection is cached, and plans without source codec
+    // metadata (older persisted plans, direct encoder tests) skip this gate.
+    if (plan.sourceVideoCodec) {
+      const availableDecoders = await detectAvailableDecoders();
+      assertCodecsDecodable({
+        video: plan.outputFormat === 'mp3' ? null : plan.sourceVideoCodec,
+        audio: plan.audioBitrateKbps > 0 ? plan.sourceAudioCodec : null
+      }, availableDecoders);
+      if (this.cancelled) return { success: false, cancelled: true };
+    }
+
     const { clipDuration } = plan;
 
     // FFmpeg writes to a sibling, never to the destination the user picked.
@@ -184,6 +205,7 @@ class Encoder {
     const logPrefix = `clipsend-pass-${Date.now()}`;
     const logDir = path.dirname(workPath);
     const passLogName = logPrefix;
+    let encodeFinished = false;
 
     try {
       // --- PASS 1 ---
@@ -223,7 +245,9 @@ class Encoder {
         throw new Error('Encoding cancelled by user.');
       }
 
-      // Encode finished successfully.
+      // Encode finished successfully. From here a failure is in cleanup or
+      // promotion, not the encode, so the finished sibling must survive.
+      encodeFinished = true;
       const getStat = fs.promises?.stat ? fs.promises.stat : (p) => Promise.resolve(fs.statSync(p));
       const stats = await getStat(workPath);
       const sizeMB = stats.size / (1024 * 1024);
@@ -240,9 +264,13 @@ class Encoder {
 
     } catch (err) {
       // Remove only the sibling this run created. The destination may be a
-      // file the user already had, and a failed encode must not touch it.
+      // file the user already had, and a failed encode must not touch it. A
+      // failed promote is different: the sibling is complete, so keep it.
       await this._cleanupLogs(logDir, logPrefix);
-      await discardFile(workPath);
+      if (!(err && err.promoteFailed)) {
+        if (encodeFinished) attachFinishedFile(err, workPath, outputPath);
+        else await discardFile(workPath);
+      }
       
       if (this.cancelled) {
         return { success: false, cancelled: true };

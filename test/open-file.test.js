@@ -68,9 +68,9 @@ describe('filePathsFromArgv', () => {
     expect(VIDEO_EXTENSIONS).toEqual(['mp4', 'mkv', 'mov', 'avi', 'webm']);
   });
 
-  test('the installer registers the same five associations', () => {
+  test('the build claims no default handlers and keeps the shared extension list', () => {
     const pkg = require('../package.json');
-    expect(pkg.build.fileAssociations[0].ext).toEqual(VIDEO_EXTENSIONS);
+    expect(pkg.build.fileAssociations).toBeUndefined();
     expect(ALLOWED_EXTENSIONS).toEqual(VIDEO_EXTENSIONS);
     expect(pkg.build.files).toContain('build/icon.png');
     expect(pkg.build.nsis.include).toBe('build/installer.nsh');

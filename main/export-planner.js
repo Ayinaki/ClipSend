@@ -129,6 +129,18 @@ const {
 // ---------------------------------------------------------------------------
 
 /**
+ * The probe records coded dimensions plus a display rotation. Canvas and
+ * watermark decisions use the upright frame, so swap quarter turns before any
+ * target size is chosen.
+ */
+function sourceDisplayDimensions(mediaInfo) {
+  const width = typeof mediaInfo.codedWidth === 'number' ? mediaInfo.codedWidth : mediaInfo.width;
+  const height = typeof mediaInfo.codedHeight === 'number' ? mediaInfo.codedHeight : mediaInfo.height;
+  if (mediaInfo.rotation !== 90 && mediaInfo.rotation !== 270) return { width, height };
+  return { width: height, height: width };
+}
+
+/**
  * Calculate a complete export plan.
  *
  * @param {Object} mediaInfo         - Probed media information.
@@ -202,8 +214,9 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   const sourceHasAudio = Array.isArray(mediaInfo.audioTracks) && mediaInfo.audioTracks.length > 0;
   
   const isCropped = settings.crop && settings.crop.enable;
-  const sourceWidth = isCropped ? settings.crop.w : mediaInfo.width;
-  const sourceHeight = isCropped ? settings.crop.h : mediaInfo.height;
+  const displaySource = sourceDisplayDimensions(mediaInfo);
+  const sourceWidth = isCropped ? settings.crop.w : displaySource.width;
+  const sourceHeight = isCropped ? settings.crop.h : displaySource.height;
   
   let width = sourceWidth;
   let height = sourceHeight;
@@ -441,6 +454,10 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   // export silently (the transport was muted), and every downstream consumer
   // — stream mapping, the audio filters, and the size estimate — must agree.
   const encodeAudio = hasAudio && !audioMuted;
+  const selectedSourceAudioTrack = hasAudio
+    ? mediaInfo.audioTracks.find(t => String(t.audioOrdinal) === String(selectedAudioTrackIndex))
+    : null;
+  const sourceAudioCodec = selectedSourceAudioTrack ? selectedSourceAudioTrack.codec : null;
 
   // Speed with audio needs the atempo filter. The bundled slim FFmpeg build
   // did not ship it until atempo was added to scripts/build-ffmpeg.sh, so the
@@ -539,6 +556,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       warnings: [],
       audioTracks: mediaInfo.audioTracks,
       selectedAudioOrdinal: selectedAudioTrackIndex,
+      sourceVideoCodec: mediaInfo.videoCodec || null,
+      sourceAudioCodec,
       encoder: 'libmp3lame',
       playbackSpeed: speed,
       codec: 'mp3',
@@ -607,6 +626,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       warnings,
       audioTracks: mediaInfo.audioTracks,
       selectedAudioOrdinal: selectedAudioTrackIndex,
+      sourceVideoCodec: mediaInfo.videoCodec || null,
+      sourceAudioCodec,
       encoder,
       // GIF extraction has no real video codec/container; report it honestly.
       codec: settings.outputFormat === 'gif' ? 'gif' : videoCodec,
@@ -695,6 +716,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     pass2Args,
     audioTracks: mediaInfo.audioTracks,
     selectedAudioOrdinal: selectedAudioTrackIndex,
+    sourceVideoCodec: mediaInfo.videoCodec || null,
+    sourceAudioCodec,
     encoder,
     codec: videoCodec,
     container: containerForFormat(settings.outputFormat),

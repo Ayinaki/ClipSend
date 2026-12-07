@@ -1,6 +1,8 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { promoteFileSync, attachFinishedFile } = require('./output-path');
+const { detectAvailableDecoders, assertCodecsDecodable } = require('./probe-service');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 let gifskiPath = path.join(__dirname, '..', 'bin', 'gifski.exe');
@@ -46,6 +48,15 @@ class GifExporter {
   async runEncode(plan, outputPath, onProgress) {
     if (this.shuttingDown) throw new Error('Export cancelled by user');
     this.cancelled = false;
+
+    // Frame extraction decodes the source video. Refuse an unsupported codec
+    // before spending a single FFmpeg process on it.
+    if (plan.sourceVideoCodec) {
+      const availableDecoders = await detectAvailableDecoders();
+      assertCodecsDecodable({ video: plan.sourceVideoCodec }, availableDecoders);
+      if (this.cancelled) throw new Error('Export cancelled by user');
+    }
+
     const { clipDuration, singlePassArgs, targetSizeMB } = plan;
 
     // 1. Run FFmpeg to extract Y4M. Both temp names carry a per-run id so a
@@ -54,15 +65,17 @@ class GifExporter {
     const runId = `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     const y4mPath = `${outputPath}.clipsend-gif-${runId}.y4m`;
     // Descension-loop state, declared here so the finally block below can
-    // remove whichever attempt file happens to be in flight.
+    // remove whichever attempt file happens to be in flight. A completed
+    // attempt is kept when its size check or final rename fails.
     let attemptOutputPath = null;
+    let keepAttempt = false;
     let finalSize = 0;
 
-    // Every exit (success, cancel, encode failure, disk error) removes the
-    // raw Y4M and any attempt file. The extraction pipe is usually larger
-    // than the GIF itself, so leaking it on failure used to leave hundreds of
-    // megabytes in the export folder until the next startup sweep (which only
-    // covers %TEMP%, not a user-chosen destination).
+    // Every failure before a complete attempt removes the raw Y4M and the
+    // attempt file. The extraction pipe is usually larger than the GIF itself,
+    // so leaking it on failure used to leave hundreds of megabytes in the
+    // export folder until the next startup sweep (which only covers %TEMP%,
+    // not a user-chosen destination). A completed attempt is different.
     try {
       if (onProgress) onProgress(0, 'Extracting frames...');
 
@@ -106,14 +119,26 @@ class GifExporter {
 
         if (this.cancelled) break;
 
-        const stats = fs.statSync(attemptOutputPath);
+        let stats;
+        try {
+          stats = fs.statSync(attemptOutputPath);
+        } catch (err) {
+          attachFinishedFile(err, attemptOutputPath, outputPath);
+          keepAttempt = true;
+          throw err;
+        }
         finalSize = stats.size;
 
         if (finalSize <= maxBytes || attempt === 8) {
           // Success or best effort. Rename replaces an existing export on
           // Windows, so the destination is never unlinked ahead of the move.
-          fs.renameSync(attemptOutputPath, outputPath);
-          attemptOutputPath = null; // promoted; nothing left to clean up
+          try {
+            promoteFileSync(attemptOutputPath, outputPath);
+            attemptOutputPath = null; // promoted; nothing left to clean up
+          } catch (err) {
+            if (err && err.promoteFailed) keepAttempt = true;
+            throw err;
+          }
           break;
         }
 
@@ -131,6 +156,7 @@ class GifExporter {
     } finally {
       for (const tempPath of [y4mPath, attemptOutputPath]) {
         if (!tempPath) continue;
+        if (keepAttempt && tempPath === attemptOutputPath) continue;
         try {
           if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
         } catch (e) { /* best-effort cleanup */ }

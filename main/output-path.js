@@ -54,9 +54,82 @@ function retrySibling(outputPath, attempt) {
   return temporarySibling(outputPath, `retry${attempt}`);
 }
 
-/** Move a finished temp file onto its final path, replacing it atomically. */
-async function promoteFile(tempPath, finalPath) {
-  await fs.promises.rename(tempPath, finalPath);
+/**
+ * Move a finished sibling to a recovered name the startup leftover sweep does
+ * not match. The original temp name is a fallback when the move itself fails.
+ */
+function preserveCompletedFile(tempPath, finalPath, fsImpl = fs) {
+  const recovered = temporarySibling(finalPath, 'recovered');
+  try {
+    const rename = typeof fsImpl.renameSync === 'function' ? fsImpl.renameSync : fs.renameSync;
+    rename.call(fsImpl, tempPath, recovered);
+    return recovered;
+  } catch (e) {
+    return path.resolve(String(tempPath));
+  }
+}
+
+/**
+ * Attach a durable path to an error raised after the encode completed but
+ * before its result reached the destination (for example a failed stat).
+ */
+function attachFinishedFile(error, tempPath, finalPath, fsImpl = fs) {
+  if (!error || typeof error !== 'object') return error;
+  const exists = typeof fsImpl.existsSync === 'function' ? fsImpl.existsSync : fs.existsSync;
+  if (!exists(tempPath)) return error;
+  const surviving = preserveCompletedFile(tempPath, finalPath, fsImpl);
+  error.workPath = surviving;
+  error.message = `${error.message} The finished file is still at ${surviving}.`;
+  return error;
+}
+
+/**
+ * The destination could not be replaced after both attempts. The finished
+ * sibling is deliberately not deleted: it is the user's only complete copy.
+ */
+function promoteFailure(tempPath, finalPath, cause, fsImpl = fs) {
+  const destination = path.resolve(String(finalPath));
+  const surviving = preserveCompletedFile(tempPath, finalPath, fsImpl);
+  const error = new Error(
+    `ClipSend finished the export but could not replace ${destination}. ` +
+    `Close that file if it is open, or clear its read-only attribute, then try again. ` +
+    `The finished file is still at ${surviving}.`
+  );
+  error.promoteFailed = true;
+  error.finalPath = destination;
+  error.workPath = surviving;
+  error.cause = cause;
+  return error;
+}
+
+/** Move a finished temp file onto its final path, retrying once for a
+ * transient lock. A persistent lock leaves the finished sibling in place.
+ * Callers with an injected filesystem pass it as fsImpl. */
+async function promoteFile(tempPath, finalPath, fsImpl = fs) {
+  let cause;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await fsImpl.promises.rename(tempPath, finalPath);
+      return;
+    } catch (err) {
+      cause = err;
+    }
+  }
+  throw promoteFailure(tempPath, finalPath, cause, fsImpl);
+}
+
+/** Synchronous equivalent for the GIF exporter's attempt file. */
+function promoteFileSync(tempPath, finalPath) {
+  let cause;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.renameSync(tempPath, finalPath);
+      return;
+    } catch (err) {
+      cause = err;
+    }
+  }
+  throw promoteFailure(tempPath, finalPath, cause, fs);
 }
 
 /** Remove a temp file without caring whether it was created. */
@@ -93,6 +166,9 @@ module.exports = {
   temporarySibling,
   retrySibling,
   promoteFile,
+  promoteFileSync,
+  preserveCompletedFile,
+  attachFinishedFile,
   discardFile,
   isExportLeftover
 };
