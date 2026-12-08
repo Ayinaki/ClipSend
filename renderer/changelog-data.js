@@ -1,5 +1,13 @@
 window.changelogData = [
   {
+    "version": "v2.6.2: DTS & ProRes Support",
+    "date": "December 2026",
+    "changes": [
+      "Feature: ClipSend's bundled FFmpeg now decodes DTS audio and Apple ProRes video, so those clips load and export instead of being refused with a message asking you to remux them.",
+      "Fix: A size-capped export with audio no longer fails with a log-file error on the new FFmpeg. Two-pass encoding now applies to the video stream only."
+    ]
+  },
+  {
     "version": "v2.6.1: Merge Integrity & Leftover FFmpeg",
     "date": "December 2026",
     "changes": [
