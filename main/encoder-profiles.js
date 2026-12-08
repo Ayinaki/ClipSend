@@ -226,7 +226,13 @@ function buildVideoCodecArgs({ encoder, crfValue, videoBitrateKbps, maxQuality =
 
   const bufsize = Math.round(videoBitrateKbps * 1.5);
   if (profile.supportsTwoPass && (pass === 1 || pass === 2)) {
-    args.push(...profile.bitrateArgs(chosen, vbit, bufsize), '-pass', String(pass));
+    // Scoped to the video stream on purpose. An unscoped `-pass 2` is handed to
+    // every output stream, and FFmpeg's native AAC encoder learned two-pass: it
+    // then reads its own stats file, which pass 1 never wrote because it runs
+    // with -an. The export died with "Error reading log file ... for pass-2
+    // encoding" and an I/O error. Video-only never changes the result for the
+    // video encoder itself.
+    args.push(...profile.bitrateArgs(chosen, vbit, bufsize), '-pass:v', String(pass));
     return args;
   }
   args.push(...profile.bitrateArgs(chosen, vbit, bufsize));

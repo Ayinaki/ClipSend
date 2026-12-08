@@ -286,8 +286,12 @@ whenBundled('real export pipeline (bundled binaries)', () => {
       metadata: { location: '+37.7749-122.4194/' }
     });
     const inputTags = formatTags(tagged);
-    expect(inputTags.location).toBe('+37.7749-122.4194/');
-    expect(inputTags['location-eng']).toBe('+37.7749-122.4194/');
+    // The mov muxer normalizes an ISO 6709 location tag and appends the altitude
+    // ("+000.000/"), and recent versions no longer write the localized
+    // location-eng duplicate. Assert the coordinates survived the fixture write,
+    // not the exact string a given FFmpeg version produces; the export is still
+    // checked for both tags below.
+    expect(inputTags.location).toMatch(/^\+37\.7749-122\.4194/);
 
     const info = await probeFile(tagged);
     const plan = calculatePlan(info, 0, 2, baseSettings({ targetSizeMB: 10 }));

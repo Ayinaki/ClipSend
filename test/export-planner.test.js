@@ -795,9 +795,9 @@ describe('calculatePlan — codec & hardware encoder selection', () => {
     // 2-pass plans don't set isSinglePass (encoder.js treats it as 2-pass).
     expect(plan.isSinglePass).toBeFalsy();
     expect(plan.pass1Args).toContain('libsvtav1');
-    expect(plan.pass1Args).toContain('-pass');
-    expect(plan.pass1Args[plan.pass1Args.indexOf('-pass') + 1]).toBe('1');
-    expect(plan.pass2Args[plan.pass2Args.indexOf('-pass') + 1]).toBe('2');
+    expect(plan.pass1Args).toContain('-pass:v');
+    expect(plan.pass1Args[plan.pass1Args.indexOf('-pass:v') + 1]).toBe('1');
+    expect(plan.pass2Args[plan.pass2Args.indexOf('-pass:v') + 1]).toBe('2');
     // SVT-AV1 v4.2.0 rejects -maxrate in 2-pass ("Max Bitrate only supported
     // with CRF mode"), so size-mode SVT must not carry it.
     expect(plan.pass1Args).not.toContain('-maxrate');
@@ -968,8 +968,8 @@ describe('calculatePlan — WebM format', () => {
     expect(plan.isSinglePass).toBeFalsy();
     expect(plan.pass1Args).toContain('libvpx-vp9');
     expect(plan.pass2Args).toContain('libvpx-vp9');
-    expect(plan.pass1Args).toContain('-pass');
-    expect(plan.pass2Args[plan.pass2Args.indexOf('-pass') + 1]).toBe('2');
+    expect(plan.pass1Args).toContain('-pass:v');
+    expect(plan.pass2Args[plan.pass2Args.indexOf('-pass:v') + 1]).toBe('2');
     // WebM audio is opus (native encoder needs -strict -2, no faststart)
     expect(plan.pass2Args).toContain('opus');
     expect(plan.pass2Args).toContain('-strict');

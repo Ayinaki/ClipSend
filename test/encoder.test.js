@@ -44,8 +44,8 @@ describe('Encoder', () => {
   it('runs two passes and reports progress', async () => {
     const plan = {
       clipDuration: 10,
-      pass1Args: ['-pass', '1'],
-      pass2Args: ['-pass', '2']
+      pass1Args: ['-pass:v', '1'],
+      pass2Args: ['-pass:v', '2']
     };
 
     const progressLogs = [];
@@ -98,8 +98,8 @@ describe('Encoder', () => {
   it('cancels the process and cleans up', async () => {
     const plan = {
       clipDuration: 10,
-      pass1Args: ['-pass', '1'],
-      pass2Args: ['-pass', '2']
+      pass1Args: ['-pass:v', '1'],
+      pass2Args: ['-pass:v', '2']
     };
 
     const runPromise = encoder.runEncode(plan, 'out.mp4');
@@ -124,8 +124,8 @@ describe('Encoder', () => {
   it('attaches ffmpegStderr to error on non-zero exit', async () => {
     const plan = {
       clipDuration: 10,
-      pass1Args: ['-pass', '1'],
-      pass2Args: ['-pass', '2']
+      pass1Args: ['-pass:v', '1'],
+      pass2Args: ['-pass:v', '2']
     };
 
     const runPromise = encoder.runEncode(plan, 'out.mp4');
