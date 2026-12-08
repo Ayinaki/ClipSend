@@ -1908,4 +1908,63 @@ describe('deep-color sources', () => {
       { pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt2020' }
     ])).toEqual([]);
   });
+
+  // Primaries, transfer and matrix each have their own accepted names, and a
+  // name from the wrong field is exactly what broke Display P3 exports in
+  // 2.6.3. These tables pin the contract: a value the field cannot accept
+  // drops that one tag and leaves the other two in place, so nothing invalid
+  // ever reaches FFmpeg and a bad value cannot cost the good tags.
+  describe('color tag validation', () => {
+    const tagged = {
+      ...media1080p,
+      pixFmt: 'yuv420p10le',
+      colorTransfer: 'bt709',
+      colorPrimaries: 'bt709',
+      colorSpace: 'bt709'
+    };
+    const valueOf = (args, flag) => {
+      const i = args.indexOf(flag);
+      return i === -1 ? null : args[i + 1];
+    };
+    const runArgs = (overrides) => calculatePlan({ ...tagged, ...overrides }, 0, 5, settings()).pass2Args;
+
+    test.each([
+      ['an unknown name', 'not-a-color-name'],
+      ['a matrix name', 'bt2020nc'],
+      ['a transfer name', 'bt2020-10'],
+      ['an empty string', '']
+    ])('primaries with %s drops only -color_primaries', (label, primaries) => {
+      const args = runArgs({ colorPrimaries: primaries });
+
+      expect(valueOf(args, '-color_primaries')).toBeNull();
+      expect(valueOf(args, '-color_trc')).toBe('bt709');
+      expect(valueOf(args, '-colorspace')).toBe('bt709');
+    });
+
+    test.each([
+      ['an unknown name', 'not-a-color-name'],
+      ['a primaries name', 'smpte432'],
+      ['a matrix name', 'bt2020nc'],
+      ['an empty string', '']
+    ])('transfer with %s drops only -color_trc', (label, transfer) => {
+      const args = runArgs({ colorTransfer: transfer });
+
+      expect(valueOf(args, '-color_primaries')).toBe('bt709');
+      expect(valueOf(args, '-color_trc')).toBeNull();
+      expect(valueOf(args, '-colorspace')).toBe('bt709');
+    });
+
+    test.each([
+      ['an unknown name', 'not-a-color-name'],
+      ['a primaries name', 'smpte432'],
+      ['a transfer name', 'arib-std-b67'],
+      ['an empty string', '']
+    ])('matrix with %s drops only -colorspace', (label, space) => {
+      const args = runArgs({ colorSpace: space });
+
+      expect(valueOf(args, '-color_primaries')).toBe('bt709');
+      expect(valueOf(args, '-color_trc')).toBe('bt709');
+      expect(valueOf(args, '-colorspace')).toBeNull();
+    });
+  });
 });
