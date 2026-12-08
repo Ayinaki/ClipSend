@@ -1,5 +1,12 @@
 window.changelogData = [
   {
+    "version": "v2.6.4: Display P3 Export Fix",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Color tags now use the source's own color matrix. A Display P3 clip used to fail to export because its primaries were sent as the matrix, and a clip that never declared a matrix now carries primaries and transfer only."
+    ]
+  },
+  {
     "version": "v2.6.3: HDR Warnings & Color Tags",
     "date": "December 2026",
     "changes": [
