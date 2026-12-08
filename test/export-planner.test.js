@@ -46,6 +46,25 @@ function customSettings(bitrateKbps, opts = {}) {
   return { mode: 'custom', customBitrateKbps: bitrateKbps, audioBitrateKbps: 128, ...opts };
 }
 
+test('the plan carries the selected source codecs for the decoder preflight', () => {
+  const info = {
+    ...media1080p,
+    videoCodec: 'h264',
+    audioTracks: [
+      { audioOrdinal: 0, streamIndex: 1, codec: 'aac' },
+      { audioOrdinal: 1, streamIndex: 3, codec: 'ac3' }
+    ]
+  };
+  const plan = calculatePlan(info, 0, 30, sizeLimitSettings(10, {
+    hwAccel: 'cpu',
+    encoders: { libx264: true },
+    selectedAudioTrackIndex: 1
+  }));
+
+  expect(plan.sourceVideoCodec).toBe('h264');
+  expect(plan.sourceAudioCodec).toBe('ac3');
+});
+
 // ---------------------------------------------------------------------------
 // Presets module
 // ---------------------------------------------------------------------------
@@ -1165,6 +1184,20 @@ describe('calculatePlan — playback speed', () => {
     expect(afArg(plan.singlePassArgs)).toBeNull();
   });
 
+  test('GIF auto mode carries no target size for the exporter', () => {
+    // Auto (Best Quality) sends no preset. The exporter has to treat that as
+    // uncapped rather than inventing a cap, so the plan must stay undefined.
+    const plan = calculatePlan(media1080p, 0, 5, {
+      mode: 'auto', crfValue: 19, outputFormat: 'gif', hwAccel: 'cpu', encoders: {}
+    });
+    expect(plan.targetSizeMB).toBeUndefined();
+
+    const capped = calculatePlan(media1080p, 0, 5, {
+      mode: 'size-limit', targetSizeMB: 20, outputFormat: 'gif', hwAccel: 'cpu', encoders: {}
+    });
+    expect(capped.targetSizeMB).toBe(20);
+  });
+
   test('GIF extraction caps the frame rate at 30 to match the disk estimate', () => {
     const media120 = { ...media1080p, frameRate: 120 };
     const plan = calculatePlan(media120, 0, 5, {
@@ -1743,5 +1776,47 @@ describe('buildPlanFix', () => {
   test('a plan that fits still carries no fix (nothing to fix)', () => {
     const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, { encoders: { libx264: true } }));
     expect(plan.planFix).toBeUndefined();
+  });
+});
+
+describe('HDR source warning', () => {
+  const settings = () => sizeLimitSettings(20, { hwAccel: 'cpu', encoders: { libx264: true } });
+
+  test('a PQ source warns once that the export flattens it to SDR', () => {
+    const plan = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084', colorPrimaries: 'bt2020' },
+      0, 5, settings()
+    );
+    const hdrWarnings = plan.warnings.filter(w => w.id === 'hdr-flattened');
+
+    expect(hdrWarnings).toHaveLength(1);
+    expect(hdrWarnings[0].body).toContain('PQ');
+    expect(hdrWarnings[0].body).toContain('8-bit SDR');
+    // GIF extracts through the same yuv420p pass, so it flattens too.
+    const gif = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084' },
+      0, 5, { mode: 'auto', outputFormat: 'gif', hwAccel: 'cpu', encoders: { libx264: true } }
+    );
+    expect(gif.warnings.map(w => w.id)).toContain('hdr-flattened');
+  });
+
+  test('an HLG source warns and an SDR source does not', () => {
+    const hlg = calculatePlan(
+      { ...media1080p, colorTransfer: 'arib-std-b67' }, 0, 5, settings()
+    );
+    expect(hlg.warnings.map(w => w.id)).toContain('hdr-flattened');
+
+    const sdr = calculatePlan(
+      { ...media1080p, colorTransfer: 'bt709', colorPrimaries: 'bt709' }, 0, 5, settings()
+    );
+    expect(sdr.warnings.map(w => w.id)).not.toContain('hdr-flattened');
+  });
+
+  test('an MP3 export of an HDR clip stays quiet: there is no video to flatten', () => {
+    const plan = calculatePlan(
+      { ...media1080p, colorTransfer: 'smpte2084' },
+      0, 5, { mode: 'auto', outputFormat: 'mp3', hwAccel: 'cpu' }
+    );
+    expect(plan.warnings).toEqual([]);
   });
 });

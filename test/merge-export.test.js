@@ -5,9 +5,10 @@ const { MAX_SIZE_RETRIES, SIZE_RETRY_FACTOR, sizeRetryTargets } = require('../ma
 const MB = 1024 * 1024;
 
 function fakeFs({ size = 0 } = {}) {
-  const calls = { copyFile: [], rename: [], unlink: [] };
+  const calls = { copyFile: [], rename: [], renameSync: [], unlink: [] };
   return {
     calls,
+    renameSync: jest.fn((from, to) => { calls.renameSync.push([from, to]); }),
     promises: {
       stat: jest.fn(async () => ({ size })),
       copyFile: jest.fn(async (from, to) => { calls.copyFile.push([from, to]); }),
@@ -176,6 +177,33 @@ describe('runConvertWithSizeRetry', () => {
     expect(fs.calls.rename[1][0]).toMatch(/^C:\\out\\final\.clipsend-attempt-\d+-\d+-\d+-1\.webm$/);
     expect(fs.calls.rename[1][1]).toBe('C:\\out\\final.webm');
     expect(result.path).toBe('C:\\out\\final.webm');
+  });
+
+  test('a locked webm destination keeps the finished attempt', async () => {
+    const fs = fakeFs();
+    fs.promises.rename.mockImplementation(async (from, to) => {
+      fs.calls.rename.push([from, to]);
+      const err = new Error("EPERM: operation not permitted, rename 'attempt.webm' -> 'final.webm'");
+      err.code = 'EPERM';
+      throw err;
+    });
+    const { converter } = makeConverter({ sizes: 8, fs });
+    const plan = planMergePostConvert({ format: 'webm', codec: 'vp9', targetSizeMB: 10 });
+
+    const error = await converter.runConvertWithSizeRetry({
+      plan,
+      ...convertArgs({ outputPath: 'C:\\out\\final.webm', outputExt: '.webm', encoder: 'libvpx-vp9', convertLabel: 'WEBM' })
+    }).catch((err) => err);
+
+    expect(error.promoteFailed).toBe(true);
+    expect(error.message).toContain('final.webm');
+    expect(error.message).toContain('read-only');
+    expect(error.workPath).toMatch(/\.recovered-\d+-\d+-\d+\.webm$/);
+    expect(error.message).toContain(error.workPath);
+    expect(fs.calls.rename).toHaveLength(2);
+    expect(fs.calls.renameSync).toHaveLength(1);
+    expect(fs.calls.unlink).not.toContain(error.workPath);
+    expect(fs.calls.unlink.some(p => /clipsend-merge-src-/.test(p))).toBe(true);
   });
 
   test('an MP4 retry keeps the merge intermediate until the last attempt', async () => {

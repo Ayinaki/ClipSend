@@ -223,6 +223,50 @@ describe('Encoder', () => {
     expect(progressCalls[progressCalls.length - 1]).toBe(100);
   });
 
+  it('names the reason a lower-bitrate retry failed', async () => {
+    const plan = {
+      clipDuration: 10,
+      isSinglePass: true,
+      singlePassArgs: ['-b:v', '2000k', '-i', 'in.mp4'],
+      videoBitrateKbps: 2000,
+      audioBitrateKbps: 128,
+      estimatedSizeMB: 10,
+      targetSizeMB: 5,
+      outputFormat: 'mp4'
+    };
+
+    const waitFor = async (condition, label) => {
+      for (let i = 0; i < 200; i++) {
+        if (condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`timed out waiting for ${label}`);
+    };
+
+    // The automocked spawn is the same jest.fn across tests, so its call
+    // history from earlier cases has to go before counting spawns here.
+    mockSpawn.mockClear();
+    const runPromise = encoder.runEncodeWithSizeRetry(plan, 'out.mp4');
+
+    // First encode succeeds, but the 10 MB result busts the 5 MB target.
+    await waitFor(() => mockSpawn.mock.calls.length >= 1, 'the first encode');
+    mockProcess.on.mock.calls.filter(c => c[0] === 'close').pop()[1](0);
+    await waitFor(() => mockSpawn.mock.calls.length >= 2, 'the retry encode');
+
+    // The retry dies on a read-only destination, not on being over target.
+    const stderrHandler = mockProcess.stderr.on.mock.calls.filter(c => c[0] === 'data').pop()[1];
+    stderrHandler(Buffer.from('Error opening output files: Permission denied'));
+    mockProcess.on.mock.calls.filter(c => c[0] === 'close').pop()[1](1);
+
+    const result = await runPromise;
+
+    expect(result.success).toBe(true);
+    expect(result.finalSizeMB).toBe(10);
+    expect(result.warning).toContain('that attempt failed');
+    expect(result.warning).toContain('Windows denied access');
+    expect(result.warning).toContain('The first export was kept.');
+  });
+
   it('reports the NVENC failure stderr so the caller can fall back to the CPU', async () => {
     const plan = {
       encoder: 'h264_nvenc',

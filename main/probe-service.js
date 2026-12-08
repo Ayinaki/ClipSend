@@ -60,6 +60,54 @@ function parsePositiveNumber(value) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+// Display matrices are expressed in degrees and can be negative. The app lays
+// out targets and watermarks from the frame the viewer sees, so normalize the
+// angle to a quarter turn before swapping the coded dimensions.
+function normalizeRotation(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const quarter = Math.round(n / 90) * 90;
+  return ((quarter % 360) + 360) % 360;
+}
+
+function rotationFromVideoStream(stream) {
+  const sideData = stream && Array.isArray(stream.side_data_list) ? stream.side_data_list : [];
+  const displayMatrix = sideData.find(entry => entry && entry.rotation != null);
+  if (displayMatrix) return normalizeRotation(displayMatrix.rotation);
+  return stream && stream.tags && stream.tags.rotate != null
+    ? normalizeRotation(stream.tags.rotate)
+    : 0;
+}
+
+function displayDimensions(width, height, rotation) {
+  if (rotation !== 90 && rotation !== 270) return { width, height };
+  return { width: height, height: width };
+}
+
+// ffprobe omits the sample aspect ratio for square pixels and reports 0:1 for
+// unknown values. Both mean 1:1, so normalize them before comparing clips.
+function normalizeSampleAspectRatio(value) {
+  if (typeof value !== 'string' || !value || value === 'N/A') return '1:1';
+  const parts = value.split(/[:/]/);
+  if (parts.length !== 2) return '1:1';
+  const numerator = Number(parts[0]);
+  const denominator = Number(parts[1]);
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || numerator <= 0 || denominator <= 0) {
+    return '1:1';
+  }
+  return `${parts[0]}:${parts[1]}`;
+}
+
+// ffprobe names the color tags in lowercase, and reports `unknown`/`reserved`
+// for a stream that never declared them. Those are normalized to null so a
+// caller can treat "not tagged" and "tag not understood" the same way.
+function normalizeColorTag(value) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().toLowerCase();
+  if (!tag || tag === 'unknown' || tag === 'reserved' || tag === 'n/a') return null;
+  return tag;
+}
+
 // Matroska streams routinely report duration as "N/A" but carry the real
 // value in a `DURATION` tag shaped like `00:02:39.424000000`.
 function parseClockDuration(value) {
@@ -112,6 +160,81 @@ function audioDurationFor(stream, containerDuration, startSec) {
   }
 
   return undefined;
+}
+
+// The slim build only decodes what scripts/build-ffmpeg.sh names. Probing the
+// actual binary keeps the export preflight honest while a decoder addition is
+// waiting on a rebuilt artifact.
+function parseDecoderCapabilities(stdout) {
+  const names = new Set();
+  for (const line of String(stdout || '').split('\n')) {
+    const match = line.match(/^\s*[VAS].{5}\s+([\w-]+)/);
+    if (match) names.add(match[1].toLowerCase());
+  }
+  return names;
+}
+
+let decoderCapabilitiesPromise = null;
+function detectAvailableDecoders() {
+  if (decoderCapabilitiesPromise) return decoderCapabilitiesPromise;
+  decoderCapabilitiesPromise = new Promise((resolve) => {
+    if (!fs.existsSync(ffmpegPath)) return resolve(null);
+    execFile(ffmpegPath, ['-hide_banner', '-decoders'], {
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+      timeout: FFPROBE_TIMEOUT_MS
+    }, (error, stdout) => {
+      resolve(error ? null : parseDecoderCapabilities(stdout));
+    });
+  }).then((decoders) => {
+    // A locked or missing binary must not disable the gate for the whole
+    // session; the next export tries the one cheap probe again. An empty parse
+    // counts as unavailable too: caching it would refuse every export until
+    // the app restarted, with a message blaming the source clip.
+    if (!decoders || decoders.size === 0) {
+      decoderCapabilitiesPromise = null;
+      return null;
+    }
+    return decoders;
+  });
+  return decoderCapabilitiesPromise;
+}
+
+const DECODER_ALIASES = {
+  // FFprobe names the DTS codec "dts" in some files; FFmpeg's decoder is dca.
+  dts: 'dca',
+  // FFmpeg exposes the version 3 Microsoft decoder as msmpeg4.
+  msmpeg4v3: 'msmpeg4'
+};
+
+function decoderForCodec(codec) {
+  const name = String(codec || '').toLowerCase();
+  return DECODER_ALIASES[name] || name;
+}
+
+/**
+ * Refuse before FFmpeg starts when a selected source codec has no decoder in
+ * the running bundle. A missing decoder otherwise surfaces as a raw process
+ * failure after the progress UI has already started.
+ */
+function assertCodecsDecodable(codecs, availableDecoders) {
+  if (!availableDecoders) return;
+  const available = new Set(Array.from(availableDecoders, name => String(name).toLowerCase()));
+  const missing = [];
+  if (codecs && codecs.video && !available.has(decoderForCodec(codecs.video))) {
+    missing.push(`video "${codecs.video}"`);
+  }
+  if (codecs && codecs.audio && !available.has(decoderForCodec(codecs.audio))) {
+    missing.push(`audio "${codecs.audio}"`);
+  }
+  if (missing.length === 0) return;
+
+  const error = new Error(
+    `This clip uses ${missing.join(' and ')}, which the bundled FFmpeg cannot decode. ` +
+    'Remux it to H.264 video and AAC audio in another app, then try again.'
+  );
+  error.unsupportedCodecs = missing;
+  throw error;
 }
 
 function runFfprobe(filePath) {
@@ -182,14 +305,29 @@ async function probeFile(filePath) {
     if (!isNaN(parsed)) videoDuration = parsed;
   }
 
+  const rotation = rotationFromVideoStream(videoStream);
+  const display = displayDimensions(videoStream.width, videoStream.height, rotation);
+
   const mediaInfo = {
     filePath: filePath,
     duration: duration,
     videoDuration: videoDuration,
     frameRate: frameRate,
     isVFR: isVFR,
-    width: videoStream.width,
-    height: videoStream.height,
+    width: display.width,
+    height: display.height,
+    codedWidth: videoStream.width,
+    codedHeight: videoStream.height,
+    rotation: rotation,
+    sampleAspectRatio: normalizeSampleAspectRatio(videoStream.sample_aspect_ratio),
+    formatName: format.format_name || null,
+    // Transfer characteristics and primaries are what separate a PQ/HLG source
+    // from an SDR one. Every export here writes 8-bit SDR yuv420p without tone
+    // mapping, so the planner needs them to warn before the range is lost.
+    colorTransfer: normalizeColorTag(videoStream.color_transfer),
+    colorPrimaries: normalizeColorTag(videoStream.color_primaries),
+    videoTimeBase: videoStream.time_base || null,
+    audioTimeBase: audioStreams.length > 0 ? (audioStreams[0].time_base || null) : null,
     videoCodec: videoStream.codec_name,
     fileSize: parseInt(format.size, 10),
     audioTracks: audioStreams.map((s, index) => {
@@ -205,6 +343,7 @@ async function probeFile(filePath) {
         channels: s.channels,
         language: s.tags && s.tags.language ? s.tags.language : 'und',
         title: s.tags && s.tags.title ? s.tags.title : '',
+        timeBase: s.time_base || null,
         startSec,
         durationSec: audioDurationFor(s, duration, startSec)
       };
@@ -294,7 +433,18 @@ module.exports = {
   probeFile,
   extractThumbnail,
   getCreatedThumbnails,
-  // Exported for unit tests (pure parsing helpers).
+  // Exported so an independent probe (the merger's) uses the same deadline
+  // and the same wording when a file cannot be read.
+  FFPROBE_TIMEOUT_MS,
+  UNREADABLE_FILE_MESSAGE,
+  isTimeoutError,
+  // Exported for unit tests and the merger's independent probe.
   parseFrameRate,
-  isVariableFrameRate
+  isVariableFrameRate,
+  rotationFromVideoStream,
+  displayDimensions,
+  normalizeSampleAspectRatio,
+  parseDecoderCapabilities,
+  detectAvailableDecoders,
+  assertCodecsDecodable
 };

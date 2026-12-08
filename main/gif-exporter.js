@@ -1,6 +1,9 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { promoteFileSync, attachFinishedFile } = require('./output-path');
+const { detectAvailableDecoders, assertCodecsDecodable } = require('./probe-service');
+const { recordChild, forgetChild } = require('./child-registry');
 
 let ffmpegPath = path.join(__dirname, '..', 'bin', 'ffmpeg.exe');
 let gifskiPath = path.join(__dirname, '..', 'bin', 'gifski.exe');
@@ -46,7 +49,24 @@ class GifExporter {
   async runEncode(plan, outputPath, onProgress) {
     if (this.shuttingDown) throw new Error('Export cancelled by user');
     this.cancelled = false;
+
+    // Frame extraction decodes the source video. Refuse an unsupported codec
+    // before spending a single FFmpeg process on it.
+    if (plan.sourceVideoCodec) {
+      const availableDecoders = await detectAvailableDecoders();
+      assertCodecsDecodable({ video: plan.sourceVideoCodec }, availableDecoders);
+      if (this.cancelled) throw new Error('Export cancelled by user');
+    }
+
     const { clipDuration, singlePassArgs, targetSizeMB } = plan;
+
+    // A size cap exists only when the user picked a size preset. Auto (Best
+    // Quality) sends no target, and the old `targetSizeMB || 10` fallback made
+    // the descension loop quietly downgrade a best-quality GIF toward a 10 MB
+    // cap nobody chose. null means uncapped: one encode at best settings.
+    const targetBytes = Number(targetSizeMB) > 0
+      ? targetSizeMB * 1024 * 1024 * 0.95 // 5% safety margin
+      : null;
 
     // 1. Run FFmpeg to extract Y4M. Both temp names carry a per-run id so a
     // half-written file can never collide with something the user already has
@@ -54,15 +74,17 @@ class GifExporter {
     const runId = `${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
     const y4mPath = `${outputPath}.clipsend-gif-${runId}.y4m`;
     // Descension-loop state, declared here so the finally block below can
-    // remove whichever attempt file happens to be in flight.
+    // remove whichever attempt file happens to be in flight. A completed
+    // attempt is kept when its size check or final rename fails.
     let attemptOutputPath = null;
+    let keepAttempt = false;
     let finalSize = 0;
 
-    // Every exit (success, cancel, encode failure, disk error) removes the
-    // raw Y4M and any attempt file. The extraction pipe is usually larger
-    // than the GIF itself, so leaking it on failure used to leave hundreds of
-    // megabytes in the export folder until the next startup sweep (which only
-    // covers %TEMP%, not a user-chosen destination).
+    // Every failure before a complete attempt removes the raw Y4M and the
+    // attempt file. The extraction pipe is usually larger than the GIF itself,
+    // so leaking it on failure used to leave hundreds of megabytes in the
+    // export folder until the next startup sweep (which only covers %TEMP%,
+    // not a user-chosen destination). A completed attempt is different.
     try {
       if (onProgress) onProgress(0, 'Extracting frames...');
 
@@ -81,7 +103,6 @@ class GifExporter {
       let fps = 30;
       let quality = 90;
       let scale = 1.0;
-      const maxBytes = (targetSizeMB || 10) * 1024 * 1024 * 0.95; // 5% safety margin
 
       let attempt = 1;
 
@@ -106,14 +127,26 @@ class GifExporter {
 
         if (this.cancelled) break;
 
-        const stats = fs.statSync(attemptOutputPath);
+        let stats;
+        try {
+          stats = fs.statSync(attemptOutputPath);
+        } catch (err) {
+          attachFinishedFile(err, attemptOutputPath, outputPath);
+          keepAttempt = true;
+          throw err;
+        }
         finalSize = stats.size;
 
-        if (finalSize <= maxBytes || attempt === 8) {
+        if (targetBytes == null || finalSize <= targetBytes || attempt === 8) {
           // Success or best effort. Rename replaces an existing export on
           // Windows, so the destination is never unlinked ahead of the move.
-          fs.renameSync(attemptOutputPath, outputPath);
-          attemptOutputPath = null; // promoted; nothing left to clean up
+          try {
+            promoteFileSync(attemptOutputPath, outputPath);
+            attemptOutputPath = null; // promoted; nothing left to clean up
+          } catch (err) {
+            if (err && err.promoteFailed) keepAttempt = true;
+            throw err;
+          }
           break;
         }
 
@@ -131,6 +164,7 @@ class GifExporter {
     } finally {
       for (const tempPath of [y4mPath, attemptOutputPath]) {
         if (!tempPath) continue;
+        if (keepAttempt && tempPath === attemptOutputPath) continue;
         try {
           if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
         } catch (e) { /* best-effort cleanup */ }
@@ -143,12 +177,12 @@ class GifExporter {
     // the export modal both treat finalSizeMB as a number).
     const finalSizeMB = parseFloat((finalSize / (1024 * 1024)).toFixed(2));
 
-    if (finalSize > (targetSizeMB || 10) * 1024 * 1024 * 0.95) {
+    if (targetBytes != null && finalSize > targetBytes) {
       return {
         success: true,
         filePath: outputPath,
         finalSizeMB,
-        warning: `Could not reach target size. Exported at best-effort settings. Final size: ${finalSizeMB} MB.`
+        warning: `Could not reach the ${targetSizeMB} MB target. Exported at best-effort settings. Final size: ${finalSizeMB} MB.`
       };
     }
 
@@ -166,6 +200,10 @@ class GifExporter {
       }
       console.log('Spawning FFmpeg with args:', args);
       this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true });
+      // Recorded before the child does any work: if this process dies hard,
+      // the next launch can still find and stop it (see child-registry.js).
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       
       let stderrLog = '';
       
@@ -185,6 +223,7 @@ class GifExporter {
 
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) return reject(new Error('Cancelled'));
         if (code !== 0) {
           const errMsg = `FFmpeg exited with code ${code}.\n\nFFmpeg Log:\n${stderrLog.slice(-1000)}`;
@@ -200,6 +239,7 @@ class GifExporter {
       // encoder/merger error handling.
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });
@@ -212,10 +252,14 @@ class GifExporter {
       }
       console.log('Spawning Gifski with args:', args);
       this.currentProcess = spawn(gifskiPath, args, { windowsHide: true });
+      // Same record as the FFmpeg stage, so a hard kill mid-Gifski is reapable.
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       let stderrLog = '';
       this.currentProcess.stderr.on('data', data => { stderrLog += data.toString(); });
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) return reject(new Error('Cancelled'));
         if (code !== 0) return reject(new Error(`Gifski exited with code ${code}.\n\nLog: ${stderrLog.slice(-500)}`));
         resolve();
@@ -225,6 +269,7 @@ class GifExporter {
       // instead of leaving the export stuck forever.
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });

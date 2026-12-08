@@ -294,6 +294,37 @@ describe('export:start destination safety', () => {
     expect(response.error).toMatch(/could not use that export path/i);
   });
 
+  (process.platform === 'win32' ? test : test.skip)(
+    'refuses a destination that reaches the source through a junction',
+    async () => {
+      // A junction names the source folder a second way. The strings differ, so
+      // only a realpath comparison keeps the promote from renaming over the
+      // clip being read.
+      const source = tempFile('junction-source.mp4');
+      const linkDir = path.join(tempRoot, `clipsend-junction-${process.pid}-${Date.now()}`);
+      fs.symlinkSync(tempRoot, linkDir, 'junction');
+      try {
+        const aliased = path.join(linkDir, path.basename(source));
+        expect(aliased).not.toBe(source);
+        expect(fs.existsSync(aliased)).toBe(true);
+        mockSaveDialogResult = aliased;
+
+        const response = await handler('export:start')({ sender: {} }, {
+          mediaInfo: { filePath: source },
+          trimIn: 0,
+          trimOut: 5,
+          settings: { outputFormat: 'mp4' }
+        });
+
+        expect(response.success).toBe(false);
+        expect(response.error).toMatch(/cannot replace the video/i);
+        expect(fs.readFileSync(source, 'utf8')).toBe('x');
+      } finally {
+        fs.unlinkSync(linkDir);
+      }
+    }
+  );
+
   test('maps a hardware encoder failure to the CPU fallback signal', async () => {
     const dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-boundary-hw-'));
     created.push(dir);
@@ -615,22 +646,25 @@ describe('export folder sweep', () => {
     // logo.attempt1.gif or logo.temp.y4m must survive the same age gate.
     const oldY4m = path.join(dir, 'clip.gif.clipsend-gif-1234-5678-9.y4m');
     const oldAttempt = path.join(dir, 'clip.gif.clipsend-gif-1234-5678-9.attempt1.gif');
-    const oldFfmpeg = path.join(dir, 'ffmpeg2pass-1-0.log');
     const oldSibling = path.join(dir, 'clip.merge-1234-5678-9.mp4');
+    const oldRetry = path.join(dir, 'clip.retry2-1234-5678-9.mp4');
     const oldWebmAttempt = path.join(dir, 'clip.clipsend-attempt-1234-5678-9-0.webm');
+    // FFmpeg's default pass-log prefix. Another tool's x264 stats can look like
+    // this, so it survives even when it is a day old in our export folder.
+    const otherAppPass = path.join(dir, 'ffmpeg2pass-1-0.log');
     const freshPass = path.join(dir, 'clipsend-pass-2-0.log');
     const userY4m = path.join(dir, 'logo.temp.y4m');
     const userAttempt = path.join(dir, 'logo.attempt1.gif');
     const keep = path.join(dir, 'clip.mp4');
-    for (const filePath of [oldPass, oldY4m, oldAttempt, oldFfmpeg, oldSibling, oldWebmAttempt, freshPass, userY4m, userAttempt, keep]) {
+    for (const filePath of [oldPass, oldY4m, oldAttempt, oldSibling, oldRetry, oldWebmAttempt, otherAppPass, freshPass, userY4m, userAttempt, keep]) {
       fs.writeFileSync(filePath, 'x');
     }
     const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    for (const filePath of [oldPass, oldY4m, oldAttempt, oldSibling, oldWebmAttempt, userY4m, userAttempt]) {
+    for (const filePath of [oldPass, oldY4m, oldAttempt, oldSibling, oldRetry, oldWebmAttempt, userY4m, userAttempt]) {
       fs.utimesSync(filePath, twoHoursAgo, twoHoursAgo);
     }
     const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
-    fs.utimesSync(oldFfmpeg, dayAgo, dayAgo);
+    fs.utimesSync(otherAppPass, dayAgo, dayAgo);
     mockStoreData.lastExportDirectory = dir;
 
     await sweepExportFolderLeftovers();
@@ -638,11 +672,12 @@ describe('export folder sweep', () => {
     expect(fs.existsSync(oldPass)).toBe(false);
     expect(fs.existsSync(oldY4m)).toBe(false);
     expect(fs.existsSync(oldAttempt)).toBe(false);
-    expect(fs.existsSync(oldFfmpeg)).toBe(false);
     expect(fs.existsSync(oldSibling)).toBe(false);
+    expect(fs.existsSync(oldRetry)).toBe(false);
     expect(fs.existsSync(oldWebmAttempt)).toBe(false);
     expect(fs.existsSync(freshPass)).toBe(true);
     // Not ClipSend's names, even though they look like old leftovers.
+    expect(fs.existsSync(otherAppPass)).toBe(true);
     expect(fs.existsSync(userY4m)).toBe(true);
     expect(fs.existsSync(userAttempt)).toBe(true);
     expect(fs.existsSync(keep)).toBe(true);

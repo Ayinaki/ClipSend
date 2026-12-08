@@ -14,9 +14,14 @@ const os = require('os');
 const path = require('path');
 
 jest.mock('child_process');
+jest.mock('../main/probe-service', () => ({
+  ...jest.requireActual('../main/probe-service'),
+  detectAvailableDecoders: jest.fn(async () => new Set(['h264', 'aac']))
+}));
 
 const childProcess = require('child_process');
 const { Encoder } = require('../main/encoder');
+const { isExportLeftover } = require('../main/output-path');
 
 let tempDir;
 let realExistsSync;
@@ -101,6 +106,72 @@ test('a failed run leaves an existing destination untouched', async () => {
   expect(fs.readFileSync(outputPath, 'utf8')).toBe('old');
   expect(fs.existsSync(spawned[0].outputArg)).toBe(false);
 });
+
+test('refuses an unsupported source codec before spawning FFmpeg', async () => {
+  const outputPath = path.join(tempDir, 'prores.mp4');
+  const spawned = stubFfmpeg();
+  const plan = {
+    ...singlePassPlan(),
+    sourceVideoCodec: 'prores',
+    sourceAudioCodec: 'aac',
+    audioBitrateKbps: 128
+  };
+
+  const error = await new Encoder().runEncode(plan, outputPath).catch((err) => err);
+
+  expect(error.message).toContain('prores');
+  expect(error.message).toContain('H.264 video and AAC audio');
+  expect(spawned).toHaveLength(0);
+  expect(fs.existsSync(outputPath)).toBe(false);
+});
+
+test('a stat failure after a clean encode keeps the finished sibling', async () => {
+  const outputPath = path.join(tempDir, 'stat.mp4');
+  stubFfmpeg();
+  const statSpy = jest.spyOn(fs.promises, 'stat').mockRejectedValueOnce(new Error('stat boom'));
+
+  try {
+    const error = await new Encoder().runEncode(singlePassPlan(), outputPath).catch((err) => err);
+
+    expect(error.message).toContain('stat boom');
+    expect(error.message).toContain('The finished file is still at');
+    expect(fs.existsSync(outputPath)).toBe(false);
+    expect(fs.existsSync(error.workPath)).toBe(true);
+    expect(fs.readFileSync(error.workPath, 'utf8')).toBe('encoded');
+    expect(path.basename(error.workPath)).toMatch(/\.recovered-\d+-\d+-\d+\.mp4$/);
+  } finally {
+    statSpy.mockRestore();
+  }
+});
+
+(process.platform === 'win32' ? test : test.skip)(
+  'a read-only destination keeps the finished encode and names the fix',
+  async () => {
+    const outputPath = path.join(tempDir, 'locked.mp4');
+    fs.writeFileSync(outputPath, 'old');
+    fs.chmodSync(outputPath, 0o444);
+    const spawned = stubFfmpeg();
+
+    try {
+      const error = await new Encoder().runEncode(singlePassPlan(), outputPath).catch((err) => err);
+
+      expect(error.promoteFailed).toBe(true);
+      expect(error.message).toContain(outputPath);
+      expect(error.message).toContain('read-only');
+      expect(error.message).toContain(error.workPath);
+      expect(error.message).toMatch(/close/i);
+      expect(fs.readFileSync(outputPath, 'utf8')).toBe('old');
+      expect(fs.existsSync(error.workPath)).toBe(true);
+      expect(fs.readFileSync(error.workPath, 'utf8')).toBe('encoded');
+      expect(error.workPath).not.toBe(spawned[0].outputArg);
+      expect(fs.existsSync(spawned[0].outputArg)).toBe(false);
+      expect(path.basename(error.workPath)).toMatch(/\.recovered-\d+-\d+-\d+\.mp4$/);
+      expect(isExportLeftover(path.basename(error.workPath))).toBe(false);
+    } finally {
+      fs.chmodSync(outputPath, 0o666);
+    }
+  }
+);
 
 test('a cancelled run leaves an existing destination untouched', async () => {
   const outputPath = path.join(tempDir, 'clip.mp4');
@@ -216,4 +287,39 @@ test('does not claim a retry when the bitrate floor blocks one', async () => {
   expect(encoder.runEncode).toHaveBeenCalledTimes(1);
   expect(result.warning).toContain('over the 20 MB target');
   expect(result.warning).not.toContain('re-encoded it at a lower bitrate');
+});
+
+describe('isExportLeftover', () => {
+  // One real name per producer: the startup sweep only deletes what these
+  // patterns match, so a producer that changes its name shape silently stops
+  // being cleaned up.
+  test('matches the name each producer leaves behind', () => {
+    const names = [
+      'clipsend-pass-1712345678901-0.log',                    // encoder x264 stats
+      'clip.mp4.encode-1234-1712345678901-42.mp4',            // temporarySibling
+      'clip.mp4.retry2-1234-1712345678901-42.mp4',            // retrySibling
+      'joined.mp3.audio-1234-1712345678901-42.mp3',           // audio concat
+      'merged.mp4.merge-1234-1712345678901-42.mp4',           // merge join
+      'converted.mp4.convert-1234-1712345678901-42.mp4',      // merge post-convert
+      'clip.gif.clipsend-gif-1234-1712345678901-42.y4m',      // GIF frame dump
+      'clip.gif.clipsend-gif-1234-1712345678901-42.attempt2.gif',
+      'clip.clipsend-attempt-1234-1712345678901-42-0.webm'    // WebM attempt
+    ];
+
+    for (const name of names) expect(isExportLeftover(name)).toBe(true);
+  });
+
+  // The sweep deletes what it matches. Missing a leftover only wastes disk;
+  // deleting someone else's file is not recoverable.
+  test('keeps names this app never creates', () => {
+    const names = [
+      'ffmpeg2pass-0.log', // another tool's x264 stats
+      'my-clip.retry2.mp4', // a user's own file, no run id
+      'clip.recovered-1234-1712345678901-42.mp4', // a finished export, kept on purpose
+      'logo.temp.y4m',
+      'logo.attempt1.gif'
+    ];
+
+    for (const name of names) expect(isExportLeftover(name)).toBe(false);
+  });
 });

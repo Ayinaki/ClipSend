@@ -41,21 +41,6 @@
         "to": "icon.ico"
       }
     ],
-    "fileAssociations": [
-      {
-        "ext": [
-          "mp4",
-          "mkv",
-          "mov",
-          "avi",
-          "webm"
-        ],
-        "name": "Video clip",
-        "description": "Video clip",
-        "icon": "build/icon.ico",
-        "role": "Editor"
-      }
-    ],
     "files": [
       "main/**/*",
       "renderer/**/*",

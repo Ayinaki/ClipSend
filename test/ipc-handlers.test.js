@@ -54,7 +54,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { registerIpcHandlers, _internals: { isSafeTempPath, rememberDeletableExport } } = require('../main/ipc-handlers');
+const {
+  registerIpcHandlers,
+  _internals: { isSafeTempPath, rememberDeletableExport, sweepPendingReservations, getUniqueFilePath }
+} = require('../main/ipc-handlers');
 const { detectDeadAir, detectSilence } = require('../main/silence-service');
 
 const tempRoot = path.resolve(os.tmpdir());
@@ -253,5 +256,53 @@ describe('registered IPC handlers', () => {
       clipDuration: 7
     });
     expect(response).toEqual({ success: false, error: 'waveform failed' });
+  });
+});
+
+describe('pending export reservations', () => {
+  let dir;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(tempRoot, 'clipsend-reservation-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    delete mockStoreData.pendingOutputReservations;
+  });
+
+  test('startup removes a recorded empty placeholder and keeps a filled one', async () => {
+    const empty = path.join(dir, 'crashed.mp4');
+    const filled = path.join(dir, 'finished.mp4');
+    fs.writeFileSync(empty, '');
+    fs.writeFileSync(filled, 'video');
+    mockStoreData.pendingOutputReservations = [empty, filled];
+
+    const removed = await sweepPendingReservations();
+
+    expect(removed).toEqual([empty]);
+    expect(fs.existsSync(empty)).toBe(false);
+    expect(fs.readFileSync(filled, 'utf8')).toBe('video');
+    // The record is settled either way: a path with bytes is the user's file.
+    expect(mockStoreData.pendingOutputReservations).toEqual([]);
+  });
+
+  test('a reserved name is written to the record while its placeholder exists', async () => {
+    const target = path.join(dir, 'clip.mp4');
+
+    const reserved = await getUniqueFilePath(target);
+
+    expect(fs.existsSync(reserved)).toBe(true);
+    expect(mockStoreData.pendingOutputReservations).toEqual([path.resolve(reserved)]);
+  });
+
+  test('an empty file nobody reserved is left alone', async () => {
+    const userFile = path.join(dir, 'notes.mp4');
+    fs.writeFileSync(userFile, '');
+    mockStoreData.pendingOutputReservations = [];
+
+    await sweepPendingReservations();
+
+    expect(fs.existsSync(userFile)).toBe(true);
   });
 });

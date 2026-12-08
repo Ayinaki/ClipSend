@@ -33,11 +33,17 @@ describe('formatPlanDisplay', () => {
     });
   });
 
-  test('gif shows a static GIF label', () => {
-    const d = formatPlanDisplay(PLAN, { isMp3: false, outputFormat: 'gif', mode: 'size-limit' });
+  test('gif names the size cap when a preset applies', () => {
+    const d = formatPlanDisplay({ ...PLAN, targetSizeMB: 20 }, { isMp3: false, outputFormat: 'gif', mode: 'size-limit' });
     expect(d.vbrText).toBe('GIF');
-    expect(d.sizeText).toBe('—');
+    expect(d.sizeText).toBe('Up to 20 MB');
     expect(d.resText).toBe('854x480');
+  });
+
+  test('gif auto mode states that there is no size cap', () => {
+    const d = formatPlanDisplay({ ...PLAN, targetSizeMB: undefined }, { isMp3: false, outputFormat: 'gif', mode: 'auto' });
+    expect(d.vbrText).toBe('GIF');
+    expect(d.sizeText).toBe('No size limit');
   });
 
   test('webm shows the same size-based display as mp4', () => {

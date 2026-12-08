@@ -17,9 +17,15 @@ function macroBody(name) {
 }
 
 describe('Explorer context-menu verb', () => {
-  test('the electron-builder config compiles the include', () => {
+  test('the electron-builder config compiles the include and claims no default handlers', () => {
     expect(pkg.build.nsis.include).toBe('build/installer.nsh');
+    expect(pkg.build.fileAssociations).toBeUndefined();
     expect(fs.existsSync(NSH_PATH)).toBe(true);
+  });
+
+  test('installer.nsh registers no per-user Open With ProgID', () => {
+    expect(nsh).not.toContain('Software\\Classes\\Applications');
+    expect(nsh).not.toContain('SupportedTypes');
   });
 
   test('install registers the verb for every video extension', () => {
@@ -55,5 +61,11 @@ describe('Explorer context-menu verb', () => {
     expect(remove).toContain(
       'DeleteRegKey HKCU "Software\\Classes\\SystemFileAssociations\\${ext}\\shell\\ClipSendCompress"'
     );
+  });
+
+  test('the hardcoded per-user paths are only shipped by a per-user install', () => {
+    // Per-machine installs write HKLM and $PROGRAMDATA, not the HKCU and $APPDATA paths below.
+    const perMachine = pkg.build.nsis.perMachine === true;
+    expect(perMachine && /(?:\bHKCU\b|\$APPDATA)/.test(nsh)).toBe(false);
   });
 });

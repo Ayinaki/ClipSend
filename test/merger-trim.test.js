@@ -133,6 +133,11 @@ describe('Merger.runMerge with trims', () => {
     ],
     format: { duration: '10' }
   });
+  const DECODER_OUTPUT = [
+    ' V....D h264  H.264',
+    ' A....D aac   AAC',
+    ' A....D opus  Opus'
+  ].join('\n');
 
   // OBS-style recording: two audio streams with the same format, so only the
   // selected ordinal distinguishes them.
@@ -148,7 +153,7 @@ describe('Merger.runMerge with trims', () => {
   function useProbeJson(json) {
     execFileMock.mockImplementation((bin, args, opts, cb) => {
       if (typeof opts === 'function') cb = opts;
-      cb(null, json, '');
+      cb(null, args.includes('-decoders') ? DECODER_OUTPUT : json, '');
     });
   }
 
@@ -180,7 +185,7 @@ describe('Merger.runMerge with trims', () => {
 
     execFileMock = jest.spyOn(child_process, 'execFile').mockImplementation((bin, args, opts, cb) => {
       if (typeof opts === 'function') cb = opts;
-      cb(null, PROBE_JSON, '');
+      cb(null, args.includes('-decoders') ? DECODER_OUTPUT : PROBE_JSON, '');
     });
 
     fs.promises = {
@@ -640,6 +645,25 @@ describe('Merger.runMerge with trims', () => {
     completeProcess(processes[0]);
     const result = await runPromise;
     expect(result.strategy).toBe('concat_demuxer');
+  });
+
+  test('refuses an unsupported source codec before the trim pass', async () => {
+    useProbeJson(JSON.stringify({
+      streams: [
+        { codec_type: 'video', codec_name: 'prores', width: 1920, height: 1080, r_frame_rate: '30/1', pix_fmt: 'yuv422p10le' },
+        { codec_type: 'audio', codec_name: 'aac', sample_rate: '44100', channels: 2, channel_layout: 'stereo' }
+      ],
+      format: { duration: '10' }
+    }));
+
+    await expect(merger.runMerge(
+      ['C:\\prores-a.mp4', 'C:\\prores-b.mp4'],
+      'C:\\out-prores.mp4',
+      onProgress,
+      { trims: [{ trimIn: 1, trimOut: 2 }, { trimIn: 0, trimOut: 10 }] }
+    )).rejects.toThrow(/video "prores".*H\.264 video and AAC audio/);
+
+    expect(mockSpawn).not.toHaveBeenCalled();
   });
 
   test('a mixed per-clip selection forces the filter and maps each source', async () => {

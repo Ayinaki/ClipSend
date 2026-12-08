@@ -6,7 +6,8 @@ const { createWindowStateManager } = require('./window-state');
 const { computeWindowFit, clampWindowPosition, DESIGN_SIZE, WINDOW_MARGIN } = require('./window-fit');
 const { createTray } = require('./tray');
 const { initStores, getWindowStateStore } = require('./store');
-const { filePathsFromArgv, createOpenFileQueue } = require('./open-file');
+const { filePathsFromArgv, createOpenFileQueue, OPEN_FILE_BATCH_DELAY_MS } = require('./open-file');
+const { configureChildRegistry, clearChildRecord, sweepStaleChildren } = require('./child-registry');
 
 // Tray handle + quit flag: closing the window hides to the tray instead of
 // quitting (unless the user chose Quit from the tray, which sets isQuitting).
@@ -36,6 +37,10 @@ app.on('before-quit', (event) => {
 app.on('session-end', () => {
   isQuitting = true;
 });
+// Nothing is running by the time a normal quit gets here (before-quit cancels
+// active exports and waits for them), so the record can go. A stale entry is
+// only useful after a crash.
+app.on('will-quit', () => clearChildRecord());
 
 // Disable OS hardware media key handling so multimedia keys don't trigger video playback
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
@@ -58,8 +63,8 @@ if (!app.requestSingleInstanceLock()) {
 // looks up the window lazily so a tray-restored window still receives it.
 const openFileQueue = createOpenFileQueue({
   // Explorer can invoke one process per selected file when several files are
-  // opened together. A short trailing window joins those into one merge batch.
-  batchDelayMs: 250,
+  // opened together. A trailing window joins those into one merge batch.
+  batchDelayMs: OPEN_FILE_BATCH_DELAY_MS,
   send: (paths) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win || win.isDestroyed()) return false;
@@ -295,6 +300,19 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // A hard kill of this process leaves its FFmpeg or Gifski running with no
+  // parent, still writing to a temp sibling nothing will promote. The previous
+  // session's record names those children, so reap the ones it can still
+  // identify before anything can spawn a new one. A clean exit deletes the
+  // record, which makes the usual launch a single missing-file check.
+  try {
+    configureChildRegistry({ filePath: path.join(app.getPath('userData'), 'active-children.json') });
+  } catch (e) {
+    // No userData path: exports still run, they just cannot be reaped later.
+  }
+  await sweepStaleChildren().catch((error) => {
+    console.error('Could not check for leftover export processes:', error);
+  });
   // A store that cannot be opened must not leave the user with no window.
   // initStores already falls back to in-memory storage, and this catch covers
   // anything unexpected on the way there (an import error, a locked profile).

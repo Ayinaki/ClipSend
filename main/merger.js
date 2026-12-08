@@ -7,8 +7,21 @@ const {
   isSamePath,
   temporarySibling,
   promoteFile,
+  attachFinishedFile,
   discardFile
 } = require('./output-path');
+const {
+  rotationFromVideoStream,
+  displayDimensions,
+  normalizeSampleAspectRatio,
+  detectAvailableDecoders,
+  assertCodecsDecodable,
+  FFPROBE_TIMEOUT_MS,
+  UNREADABLE_FILE_MESSAGE,
+  isTimeoutError
+} = require('./probe-service');
+const { translateFfmpegError } = require('./encoder');
+const { recordChild, forgetChild } = require('./child-registry');
 const {
   STRIP_METADATA_ARGS,
   _internals: {
@@ -115,6 +128,13 @@ function normalizeAudioOrdinal(value) {
   return Number.isInteger(n) && n >= 0 ? n : 0;
 }
 
+/** The filter path pads to an explicit canvas, which yuv420p needs even. */
+function evenDimension(value) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 2) return 2;
+  return n % 2 === 0 ? n : n - 1;
+}
+
 /**
  * Find the audio track the user picked for one clip. Probes from before this
  * feature carry only the first track's fields, so ordinal 0 still works when
@@ -143,7 +163,8 @@ function selectedAudioProperties(clip, ordinal) {
   return {
     codec: track ? track.codec : null,
     sampleRate: track ? track.sampleRate : null,
-    channels: track ? track.channels : null
+    channels: track ? track.channels : null,
+    timeBase: track ? (track.timeBase || null) : null
   };
 }
 
@@ -156,7 +177,8 @@ function audioLayoutSignature(clip) {
     track.codec || '',
     track.sampleRate || '',
     track.channels || '',
-    track.channelLayout || ''
+    track.channelLayout || '',
+    track.timeBase || ''
   ].join(':')).join('|');
 }
 
@@ -234,6 +256,11 @@ class Merger {
     this.currentProcess = null;
     this.cancelled = false;
     this.shuttingDown = false;
+    // Probe children are tracked apart from currentProcess: compatibility
+    // checks spawn ffprobe before any join exists, and cancel() must reach them
+    // too or a locked file keeps the merge waiting for the whole deadline.
+    this.probeChildren = new Set();
+    this.probeAbort = new AbortController();
   }
 
   /**
@@ -289,6 +316,26 @@ class Merger {
         reason = `Video codec mismatch: clip 1 uses ${ref.videoCodec}, clip ${i + 1} uses ${c.videoCodec}`;
         break;
       }
+      if (c.formatName !== ref.formatName) {
+        compatible = false;
+        reason = `Container mismatch: clip 1 is ${ref.formatName || 'unknown'}, clip ${i + 1} is ${c.formatName || 'unknown'}`;
+        break;
+      }
+      if (c.videoTimeBase !== ref.videoTimeBase) {
+        compatible = false;
+        reason = `Video time base mismatch: clip 1 is ${ref.videoTimeBase || 'unknown'}, clip ${i + 1} is ${c.videoTimeBase || 'unknown'}`;
+        break;
+      }
+      if (c.rotation !== ref.rotation) {
+        compatible = false;
+        reason = `Rotation mismatch: clip 1 is ${ref.rotation} degrees, clip ${i + 1} is ${c.rotation} degrees`;
+        break;
+      }
+      if (c.sampleAspectRatio !== ref.sampleAspectRatio) {
+        compatible = false;
+        reason = `Sample aspect ratio mismatch: clip 1 is ${ref.sampleAspectRatio}, clip ${i + 1} is ${c.sampleAspectRatio}`;
+        break;
+      }
       if (c.width !== ref.width || c.height !== ref.height) {
         compatible = false;
         reason = `Resolution mismatch: clip 1 is ${ref.width}x${ref.height}, clip ${i + 1} is ${c.width}x${c.height}`;
@@ -319,6 +366,11 @@ class Merger {
         reason = `Audio channel count mismatch: clip 1 has ${refAudio.channels}ch, clip ${i + 1} has ${cAudio.channels}ch`;
         break;
       }
+      if (cAudio.timeBase !== refAudio.timeBase) {
+        compatible = false;
+        reason = `Audio time base mismatch: clip 1 is ${refAudio.timeBase || 'unknown'}, clip ${i + 1} is ${cAudio.timeBase || 'unknown'}`;
+        break;
+      }
     }
 
     return { compatible, clips, reason };
@@ -345,6 +397,9 @@ class Merger {
   async runMerge(filePaths, outputPath, onProgress, options = {}) {
     if (this.shuttingDown) return { success: false, cancelled: true };
     this.cancelled = false;
+    // A cancel aborted the shared controller; this run needs a live one or its
+    // own probes would reject immediately.
+    this.probeAbort = new AbortController();
     // FFmpeg writes to a sibling, never the user's path. A failed or
     // cancelled join can then only remove the file it created; the finished
     // sibling is renamed over the destination in one step.
@@ -438,6 +493,26 @@ class Merger {
       }
     });
 
+    // A trim, filter join, or re-encode has to decode every selected source.
+    // A lossless concat copy does not, so only gate the paths that need it.
+    const needsSourceDecode = trimRuns.length > 0 ||
+      !compat.compatible ||
+      speed !== 1 ||
+      !!watermark ||
+      audioFiltered ||
+      requestedOrdinals.some(ordinal => normalizeAudioOrdinal(ordinal) > 0) ||
+      new Set(compat.clips.map(audioLayoutSignature)).size > 1;
+    if (needsSourceDecode) {
+      const availableDecoders = await detectAvailableDecoders();
+      compat.clips.forEach((clip, i) => {
+        const selected = selectedAudioProperties(clip, requestedOrdinals[i]);
+        assertCodecsDecodable({
+          video: clip.videoCodec,
+          audio: audioMuted ? null : selected.codec
+        }, availableDecoders);
+      });
+    }
+
     const trimTotal = trimRuns.reduce((s, run) => s + run.trimDuration, 0);
     const outputTotal = trimPlan.reduce((s, c) => s + c.trimDuration, 0);
     const totalWork = trimTotal + outputTotal;
@@ -452,6 +527,7 @@ class Merger {
     let effectivePaths = filePaths.slice();
     let effectiveAudioOrdinals = audioOrdinals.slice();
     let strategy;
+    let mergeFinished = false;
 
     try {
       // Phase 1: trim pass — re-encode each kept range to a uniform temp file
@@ -553,6 +629,9 @@ class Merger {
         throw new Error('Merge cancelled by user.');
       }
 
+      // The join is complete. A stat or promote failure from here must not
+      // delete the only finished copy.
+      mergeFinished = true;
       const getStat = fs.promises?.stat ? fs.promises.stat : (p) => Promise.resolve(fs.statSync(p));
       const stats = await getStat(workPath);
       const sizeMB = stats.size / (1024 * 1024);
@@ -568,7 +647,12 @@ class Merger {
       };
 
     } catch (err) {
-      await discardFile(workPath);
+      // A failed promote leaves a complete merge in workPath; deleting it
+      // would lose the only finished copy. Real join failures still clean up.
+      if (!(err && err.promoteFailed)) {
+        if (mergeFinished) attachFinishedFile(err, workPath, outputPath);
+        else await discardFile(workPath);
+      }
 
       if (this.cancelled) {
         return { success: false, cancelled: true, strategy };
@@ -601,7 +685,9 @@ class Merger {
     // Same rule as runMerge: the join writes a sibling so a failure cannot
     // remove the MP3 that was already at the destination.
     const workPath = temporarySibling(outputPath, 'audio');
-    const listPath = path.join(os.tmpdir(), `merge-audio-list-${Date.now()}.txt`);
+    // The clipsend- prefix is what the startup sweep matches in %TEMP%.
+    const listPath = path.join(os.tmpdir(), `clipsend-merge-audio-list-${Date.now()}.txt`);
+    let audioFinished = false;
     try {
       const lines = filePaths.map(fp => {
         // The concat demuxer resolves relative entries from the list's own
@@ -624,6 +710,7 @@ class Merger {
       await this._runProcess(args, totalDurationSec, (pct) => {
         if (onProgress) onProgress(pct, 'Joining audio...');
       });
+      audioFinished = true;
       const stats = await fs.promises.stat(workPath);
       await promoteFile(workPath, outputPath);
       return {
@@ -634,7 +721,10 @@ class Merger {
         trimmedClips: 0
       };
     } catch (err) {
-      await discardFile(workPath);
+      if (!(err && err.promoteFailed)) {
+        if (audioFinished) attachFinishedFile(err, workPath, outputPath);
+        else await discardFile(workPath);
+      }
       if (this.cancelled) return { success: false, cancelled: true };
       throw err;
     } finally {
@@ -647,6 +737,11 @@ class Merger {
    */
   cancel() {
     this.cancelled = true;
+    this.probeAbort.abort();
+    for (const child of this.probeChildren) {
+      try { child.kill('SIGKILL'); } catch (e) { /* already gone */ }
+    }
+    this.probeChildren.clear();
     if (this.currentProcess) {
       this.currentProcess.kill('SIGKILL');
     }
@@ -688,8 +783,26 @@ class Merger {
         filePath
       ];
 
-      execFile(ffprobePath, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      let child = null;
+      let settled = false;
+      child = execFile(ffprobePath, args, {
+        maxBuffer: 32 * 1024 * 1024,
+        windowsHide: true,
+        timeout: FFPROBE_TIMEOUT_MS,
+        // cancel() aborts this, so a probe stuck on a locked file or a
+        // sleeping drive cannot outlive the merge. The timeout covers the
+        // probe nobody cancels.
+        signal: this.probeAbort.signal
+      }, (error, stdout, stderr) => {
+        settled = true;
+        if (child) this.probeChildren.delete(child);
         if (error) {
+          // A cancel is not a broken file; the caller turns it into the
+          // cancelled result instead of showing it as an error.
+          if (this.cancelled) return reject(new Error('Merge cancelled by user.'));
+          // The same wording probe-service uses, so an unreadable clip reads
+          // the same in Trim and in Merge.
+          if (isTimeoutError(error)) return reject(new Error(UNREADABLE_FILE_MESSAGE));
           const errSnippet = stderr ? `: ${stderr.slice(-200)}` : '';
           return reject(new Error(`ffprobe error: ${error.message}${errSnippet}`));
         }
@@ -714,12 +827,22 @@ class Merger {
             }
           }
 
+          const rotation = rotationFromVideoStream(videoStream);
+          const display = displayDimensions(videoStream.width, videoStream.height, rotation);
+
           resolve({
             filePath,
             duration: parseFloat(data.format.duration) || 0,
+            formatName: data.format.format_name || null,
+            videoTimeBase: videoStream.time_base || null,
+            audioTimeBase: audioStream ? (audioStream.time_base || null) : null,
             videoCodec: videoStream.codec_name,
-            width: videoStream.width,
-            height: videoStream.height,
+            width: display.width,
+            height: display.height,
+            codedWidth: videoStream.width,
+            codedHeight: videoStream.height,
+            rotation,
+            sampleAspectRatio: normalizeSampleAspectRatio(videoStream.sample_aspect_ratio),
             fps,
             pixFmt: videoStream.pix_fmt || 'yuv420p',
             audioCodec: audioStream ? audioStream.codec_name : null,
@@ -732,7 +855,8 @@ class Merger {
               codec: stream.codec_name,
               sampleRate: parseInt(stream.sample_rate, 10),
               channels: stream.channels,
-              channelLayout: stream.channel_layout || null
+              channelLayout: stream.channel_layout || null,
+              timeBase: stream.time_base || null
             }))
           });
 
@@ -740,6 +864,9 @@ class Merger {
           reject(new Error('Failed to parse ffprobe output'));
         }
       });
+      // A test double can call back before execFile returns, so only track a
+      // child that is still running.
+      if (!settled) this.probeChildren.add(child);
     });
   }
 
@@ -806,7 +933,8 @@ class Merger {
     // A cancel that arrived while the caller was probing should not start the
     // join at all; the caller cannot always check between the two.
     if (this.cancelled || this.shuttingDown) throw new Error('Merge cancelled by user.');
-    const listPath = path.join(os.tmpdir(), `merge-list-${Date.now()}.txt`);
+    // The clipsend- prefix is what the startup sweep matches in %TEMP%.
+    const listPath = path.join(os.tmpdir(), `clipsend-merge-list-${Date.now()}.txt`);
 
     try {
       const lines = filePaths.map(fp => {
@@ -868,9 +996,20 @@ class Merger {
       options.audio || null
     ];
 
+    // Decided once for the whole merge, never per chunk: the chunk files are
+    // joined with -c copy afterwards, so a chunk with an audio stream next to
+    // one without would not share a layout. A merge whose clips all lack audio
+    // must not invent a track (that is the all-silent case in the export
+    // planner's terms), while any clip with audio keeps the per-clip
+    // anullsrc padding that lines the concat filter's inputs up.
+    const sourceHasAudio = clips.some(
+      (clip, i) => selectedAudioProperties(clip, audioOrdinals[i]).codec !== null
+    );
+
     if (filePaths.length <= FILTER_JOIN_CHUNK) {
       await this._runConcatFilter(
-        filePaths, clips, outputPath, totalDuration, onProgress, ...filterArgs, audioOrdinals
+        filePaths, clips, outputPath, totalDuration, onProgress,
+        ...filterArgs, audioOrdinals, null, sourceHasAudio
       );
       return;
     }
@@ -900,7 +1039,7 @@ class Merger {
           chunkFiles, chunkClips, chunkPath, chunkDuration, (pct) => {
             // Reserve the last tenth for the lossless join of the chunks.
             if (onProgress) onProgress(((chunkIndex + pct / 100) / chunkCount) * 90);
-          }, ...filterArgs, chunkOrdinals, target
+          }, ...filterArgs, chunkOrdinals, target, sourceHasAudio
         );
       }
 
@@ -924,17 +1063,23 @@ class Merger {
   // Private: FALLBACK PATH — concat filter (re-encode)
   // =========================================================================
 
-  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null) {
+  async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null, sourceHasAudio = true) {
     // Export audio ({ muted, volume }) from the transport controls. Muting drops
     // the audio branch from the graph entirely (concat n:v=1:a=0) rather than
     // encoding a silent track, so a muted merge really has no audio stream.
-    const audioMuted = !!(audio && audio.muted);
+    // A merge where no clip carries audio takes the same branch: filling every
+    // input with anullsrc and mapping the concat audio label used to add an
+    // empty AAC track to clips that had none, which is not what the user asked
+    // for.
+    const audioMuted = !!(audio && audio.muted) || !sourceHasAudio;
     const audioGain = (audio && typeof audio.volume === 'number' && isFinite(audio.volume))
       ? Math.min(1, Math.max(0, audio.volume))
       : 1;
     // A batched join passes the whole merge's target so every chunk matches.
-    const targetW = (target || clips[0]).width;
-    const targetH = (target || clips[0]).height;
+    // The pad canvas is encoded as yuv420p, so an odd source dimension must be
+    // floored here even when the target came from another probe.
+    const targetW = evenDimension((target || clips[0]).width);
+    const targetH = evenDimension((target || clips[0]).height);
     const targetFps = (target || clips[0]).fps;
     const n = filePaths.length;
     const ordinals = filePaths.map((_, i) => normalizeAudioOrdinal(audioOrdinals[i]));
@@ -1073,6 +1218,10 @@ class Merger {
       }
 
       this.currentProcess = spawn(ffmpegPath, args, { windowsHide: true, ...(cwd ? { cwd } : {}) });
+      // Recorded before the child does any work: if this process dies hard,
+      // the next launch can still find and stop it (see child-registry.js).
+      const childPid = this.currentProcess.pid;
+      recordChild(childPid);
       let errorOutput = '';
       let timeBuffer = '';
 
@@ -1109,12 +1258,16 @@ class Merger {
 
       this.currentProcess.on('close', (code) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         if (this.cancelled) {
           reject(new Error('Cancelled'));
         } else if (code !== 0) {
-          const lastLines = errorOutput.split('\n').slice(-10).join('\n');
-          const err = new Error(`FFmpeg exited with code ${code}.\n${lastLines}`);
+          // The same translator the trim encoder uses, so a merge failure names
+          // a next step instead of a raw exit code.
+          const translated = translateFfmpegError(code, errorOutput);
+          const err = new Error(translated.message);
           err.ffmpegStderr = errorOutput;
+          err.details = translated.details;
           reject(err);
         } else {
           resolve();
@@ -1123,6 +1276,7 @@ class Merger {
 
       this.currentProcess.on('error', (err) => {
         this.currentProcess = null;
+        forgetChild(childPid);
         reject(err);
       });
     });
@@ -1188,11 +1342,18 @@ class Merger {
       const fpsFilter = 'fps=15';
       const preFilter = scaleFilter ? `${scaleFilter},${fpsFilter}` : fpsFilter;
       const palettePath = path.join(os.tmpdir(), `clipsend-palette-${Date.now()}.png`);
+      // The GIF is two FFmpeg runs. A 0-100 bar in each would restart when the
+      // palette pass ends, so the palette pass owns the first 40% and the
+      // palette-use pass the rest. Both get the real duration: without it the
+      // bar sat at 100% "Merging..." through the whole conversion.
+      const phase = (from, to) => (onProgress
+        ? (pct) => onProgress(from + ((to - from) * pct) / 100)
+        : null);
       try {
         // Pass 1: generate an optimized palette
         await this._runProcess(
           ['-y', '-i', inputPath, '-vf', `${preFilter},palettegen=stats_mode=diff`, palettePath],
-          0, null
+          totalDurationSec, phase(0, 40)
         );
         // Pass 2: apply the palette with dithering. preFilter always includes
         // fps=15 (with or without a scale filter), so the output stays at the
@@ -1200,7 +1361,7 @@ class Merger {
         const lavfi = `[0:v]${preFilter}[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=5`;
         await convertWithCleanup(() => this._runProcess(
           ['-y', '-i', inputPath, '-i', palettePath, '-lavfi', lavfi, ...STRIP_METADATA_ARGS, convertPath],
-          0, onProgress
+          totalDurationSec, phase(40, 100)
         ));
       } finally {
         try {
@@ -1353,13 +1514,20 @@ class Merger {
       }
     }
 
-    // Finalize: the destination is only replaced by a complete conversion.
+    // Read the size before promotion. If this fails, the destination is still
+    // untouched and convertPath is preserved rather than deleted.
+    let stats;
     try {
-      await promoteFile(convertPath, targetPath);
+      stats = await fs.promises.stat(convertPath);
     } catch (err) {
-      await discardFile(convertPath);
+      attachFinishedFile(err, convertPath, targetPath);
       throw err;
     }
+
+    // Finalize: the destination is only replaced by a complete conversion.
+    // promoteFile keeps convertPath on failure so a locked destination does
+    // not destroy the finished conversion.
+    await promoteFile(convertPath, targetPath);
     // Drop the merge intermediate once its replacement is in place. When the
     // conversion was in place, the rename above already replaced it. A caller
     // that will retry at a lower target keeps the input for the next attempt.
@@ -1367,7 +1535,6 @@ class Merger {
       await discardFile(inputPath);
     }
 
-    const stats = await fs.promises.stat(targetPath);
     return {
       path: targetPath,
       sizeMB: parseFloat((stats.size / (1024 * 1024)).toFixed(2))
