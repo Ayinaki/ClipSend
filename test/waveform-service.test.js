@@ -245,6 +245,10 @@ describe('waveform-service disk cache tier', () => {
     expect(read[POINTS - 1]).toBeCloseTo((POINTS - 1) / POINTS, 5);
   });
 
+  // This case writes 65 files and then stats every one. On a loaded Windows CI
+  // runner the scanner can spend several seconds on that, which tripped the
+  // default 5s limit even though the work itself takes milliseconds, so it
+  // gets its own budget.
   test('evictDiskCache keeps at most MAX_DISK_ENTRIES, dropping the oldest', async () => {
     const total = _internals.MAX_DISK_ENTRIES + 5;
     const nameFor = (i) => `entry-${String(i).padStart(3, '0')}.json`;
@@ -261,5 +265,5 @@ describe('waveform-service disk cache tier', () => {
     expect(remaining.length).toBe(_internals.MAX_DISK_ENTRIES);
     expect(fs.existsSync(path.join(cacheDir, nameFor(0)))).toBe(false);
     expect(fs.existsSync(path.join(cacheDir, nameFor(total - 1)))).toBe(true);
-  });
+  }, 20000);
 });
