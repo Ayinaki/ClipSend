@@ -153,7 +153,7 @@ function createWindow() {
     frame: false,
     resizable: false,
     backgroundColor: '#1e1e1e',
-    // Multi-size .ico — Windows taskbar/titlebar pick the right size and are
+    // Multi-size .ico: Windows taskbar/titlebar pick the right size and are
     // less prone to icon-cache staleness than a single PNG.
     icon: path.join(__dirname, '..', 'build', 'icon.ico')
   });
@@ -264,7 +264,7 @@ function createWindow() {
   let persistTimer = null;
   const persist = () => {
     if (mainWindow.isDestroyed()) return;
-    // getNormalBounds always returns the window's normal (restored) bounds —
+    // getNormalBounds always returns the window's normal (restored) bounds:
     // even while maximized or minimized (a minimized Windows window reports
     // off-screen coordinates from getBounds, which would be persisted).
     const b = mainWindow.getNormalBounds();

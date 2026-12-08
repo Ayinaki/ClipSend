@@ -144,7 +144,7 @@ describe('buildPlanWarnings', () => {
   });
 
   test('does not warn when the video track is not meaningfully shorter than the container', () => {
-    // Normal file: videoDuration ≈ container duration — a trim to the very
+    // Normal file: videoDuration ≈ container duration. A trim to the very
     // end must not be flagged even though trimIn ≈ videoDuration.
     const warnings = buildPlanWarnings(
       { warnings: [] },

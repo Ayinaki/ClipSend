@@ -59,7 +59,7 @@ class CropManager {
     this.isEnabled = enabled;
     if (this.enableCheckbox) this.enableCheckbox.checked = enabled;
     // Restore the preset pill + aspect-ratio lock too, so undo brings back
-    // the full crop configuration (older snapshots lack these — default safe).
+    // the full crop configuration (older snapshots lack these: default safe).
     if (state.preset !== undefined) {
       this.lockedAspectRatio = state.ratio || null;
       if (this.pills && this.pills.length) this._setPreset(state.preset || 'none');

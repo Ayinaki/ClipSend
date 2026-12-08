@@ -1,5 +1,5 @@
 /**
- * Encoder profiles — the single source of truth for which video encoders
+ * Encoder profiles: the single source of truth for which video encoders
  * ClipSend can use and how to translate "quality" / "size-targeted" modes
  * into FFmpeg argument lists.
  *
@@ -11,7 +11,7 @@
  *
  * WebM gets its own codec story: the container cannot carry H.264, so a
  * WebM export with the H.264 setting is remapped to VP9 (libvpx-vp9,
- * software-only in this app) via codecForFormat(). AV1 is kept as-is —
+ * software-only in this app) via codecForFormat(). AV1 is kept as-is.
  * AV1-in-WebM is valid and keeps the hardware AV1 encoders usable.
  *
  * Detection is presence-based: `ffmpeg -encoders` lists what the bundled
@@ -80,7 +80,7 @@ function pickEncoder({ hwAccel = 'auto', videoCodec = 'h264', encoders = {}, has
   const cpu = resolveCpuEncoder(codec, encoders);
 
   // VP9 is software-only here (no nvenc/qsv/amf VP9 profiles), so any
-  // hardware preference is irrelevant — always the CPU encoder.
+     // hardware preference is irrelevant: always the CPU encoder.
   if (codec === 'vp9') return cpu;
 
   // Legacy callers passed hasNvenc instead of the capabilities map.
@@ -241,7 +241,7 @@ function buildVideoCodecArgs({ encoder, crfValue, videoBitrateKbps, maxQuality =
 
 /**
  * Audio encoder for a container. MP4 (H.264 or AV1) uses AAC; WebM uses the
- * native FFmpeg Opus encoder — NOT libopus, because the slim bundled build
+ * native FFmpeg Opus encoder, not libopus, because the slim bundled build
  * links no external audio libs beyond libmp3lame, and the in-tree opus
  * encoder (a port of the libopus reference encoder) is byte-for-byte
  * equivalent at a fraction of the build complexity. FFmpeg still marks it
@@ -316,7 +316,7 @@ function parseEncoderCapabilities(stdout) {
  */
 function parseFilterCapabilities(stdout) {
   const lines = String(stdout || '').split('\n');
-  // Filter lines look like: " .. setpts  V->V  Set PTS for the output..." —
+  // Filter lines look like: " .. setpts  V->V  Set PTS for the output...":
   // two flag chars (timeline/slice/audio/video), then the filter name.
   const hasAtempo = lines.some(line =>
     /^\s*[TSC.][ASV.]\s+atempo\b/.test(line)
@@ -326,7 +326,7 @@ function parseFilterCapabilities(stdout) {
   const hasOverlay = lines.some(line =>
     /^\s*[TSC.][ASV.]\s+overlay\b/.test(line)
   );
-  // volume (export audio gain from the transport slider) — same story as
+  // volume (export audio gain from the transport slider). Same story as
   // atempo/overlay: probed at runtime so a build without it fails with a clear
   // message instead of "No such filter: 'volume'".
   const hasVolume = lines.some(line =>

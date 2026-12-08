@@ -1,5 +1,5 @@
 /**
- * ExportPlanner — Computes a deterministic 2-pass FFmpeg encoding plan.
+ * ExportPlanner: Computes a deterministic 2-pass FFmpeg encoding plan.
  *
  * Encoder selection is delegated to encoder-profiles.js: given the user's
  * hardware-acceleration preference, the chosen video codec (H.264 / AV1),
@@ -19,7 +19,7 @@
  *   4. Builds exact FFmpeg argument arrays for pass 1 and pass 2.
  *   5. Returns warnings for impossible or poor-quality scenarios.
  *
- * IMPORTANT: This module is pure computation — no I/O, no spawning.
+ * IMPORTANT: This module is pure computation: no I/O, no spawning.
  *            It is fully unit-testable with no mocks required.
  */
 
@@ -66,7 +66,7 @@ const SAFETY_MARGIN = 0.95;
 const SVT_SAFETY_FACTOR = 0.92;
 
 /**
- * Muxing overhead reserve — fraction of the safe budget set aside for
+ * Muxing overhead reserve: fraction of the safe budget set aside for
  * MP4 container headers, moov atom, and faststart relocation.
  * 1.5% is a conservative estimate that covers most files.
  */
@@ -96,9 +96,9 @@ const DEFAULT_AUDIO_BITRATE_KBPS = 128;
  * refused with a nonsense error (the message blamed the clip duration, which
  * was fine).
  *
- * Audio is the negotiable side of a tight budget — nobody needs 128 kbps
+ * Audio is the negotiable side of a tight budget: nobody needs 128 kbps
  * stereo to follow speech in a size-capped clip, and a quarter of the budget
- * is plenty for AAC — so the split caps audio here and hands the rest to the
+ * is plenty for AAC, so the split caps audio here and hands the rest to the
  * video, which is what the viewer actually looks at.
  */
 const AUDIO_BUDGET_SHARE = 0.25;
@@ -322,7 +322,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   let videoBitrateKbps = 0;
 
   // Whether the source carries audio at all. A silent source must not pay the
-  // audio bitrate out of a size-limit budget — subtracting it anyway used to
+  // audio bitrate out of a size-limit budget. Subtracting it anyway used to
   // hand such clips 128 kbps less video than the target could afford. The full
   // track validation (ordinal existence) still runs below, after the budget is
   // settled; this only decides how the budget is split.
@@ -340,7 +340,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   let warnings = [];
   // Warnings produced before the resolution decision (codec remaps, a
   // squeezed audio bitrate) are collected here and merged into `warnings`
-  // AFTER it — resolveResolution replaces the array wholesale, so pushing
+  // AFTER it: resolveResolution replaces the array wholesale, so pushing
   // early would drop them.
   const deferredWarnings = [];
 
@@ -429,7 +429,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       sizeLimitTargetMB = settings.targetSizeMB ?? 10;
       requestedAudioKbps = (sourceHasAudio && !audioMuted) ? audioBitrateKbps : 0;
       // The budget decides the split, so the audio bitrate the plan encodes at
-      // must come back out of it — encoding at the requested rate while
+      // must come back out of it: encoding at the requested rate while
       // budgeting for a smaller one is how a size-capped export overshoots.
       const budget = planSizeLimitBudget(
         sizeLimitTargetMB,
@@ -450,7 +450,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       }
       audioBitrateKbps = budget.audioBitrateKbps;
     } else {
-      // custom mode — user supplies video bitrate directly
+      // custom mode: user supplies video bitrate directly
       videoBitrateKbps = settings.customBitrateKbps;
     }
 
@@ -523,7 +523,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
 
   // SVT-AV1 2-pass runs hot on short high-detail clips (see SVT_SAFETY_FACTOR):
   // discount its bitrate budget so the output stays under the platform cap.
-  // Applied AFTER the resolution decision on purpose — the resolution is
+  // Applied AFTER the resolution decision on purpose: the resolution is
   // chosen from the full budget the user's target size affords (SVT's hot
   // runs actually deliver ~the full budget on the clips it overshoots), and
   // discounting earlier would push plans just above a quality floor into an
@@ -532,7 +532,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   if (settings.mode === 'size-limit' && encoder === 'libsvtav1') {
     videoBitrateKbps *= SVT_SAFETY_FACTOR;
     // The pre-discount budget already passed ABSOLUTE_MIN above, but the
-    // discount can push a 50-54 kbps plan below the declared floor — refuse
+    // discount can push a 50-54 kbps plan below the declared floor. Refuse
     // rather than silently encode below it. Round to match what
     // buildVideoCodecArgs actually encodes (Math.round), so a 49.5 kbps
     // budget that lands on the valid 50 kbps minimum is not rejected.
@@ -575,8 +575,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   }
 
   // Audio actually written to the file. The source may have tracks and still
-  // export silently (the transport was muted), and every downstream consumer
-  // — stream mapping, the audio filters, and the size estimate — must agree.
+  // export silently (the transport was muted). Every downstream consumer
+  // must agree: stream mapping, the audio filters, and the size estimate.
   const encodeAudio = hasAudio && !audioMuted;
   const selectedSourceAudioTrack = hasAudio
     ? mediaInfo.audioTracks.find(t => String(t.audioOrdinal) === String(selectedAudioTrackIndex))
@@ -783,7 +783,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     crop: settings.crop,
     maxQuality: settings.maxQuality,
     // The 2-pass path used to omit outputFormat, which made buildPassArgs
-    // default to the mp4 container — invisible while mp4 was the only 2-pass
+    // default to the mp4 container: invisible while mp4 was the only 2-pass
     // format, but wrong for WebM (opus audio + no faststart).
     outputFormat: settings.outputFormat,
     codec: videoCodec,
@@ -983,7 +983,7 @@ const MAX_TARGET_SEARCH_MB = 1000000;
  * Smallest target size (MB) whose budget still clears the video floor.
  * Bisected rather than solved in closed form: the audio split has a min/max
  * kink (and the safety margin steps down by duration), so an algebraic answer
- * is easy to get wrong by a few megabytes — which is exactly the number the
+ * is easy to get wrong by a few megabytes, which is exactly the number the
  * user is being told to pick.
  *
  * @returns {number|null} null when no reasonable target fits
@@ -1515,7 +1515,7 @@ function buildPassArgs(opts) {
       const audioBitrateArg = audioBitrateKbps + 'k';
       args.push('-b:a', audioBitrateArg);
       // The native opus encoder (WebM audio) is marked experimental and
-      // refuses to open without this — the slim build deliberately avoids
+      // refuses to open without this: the slim build deliberately avoids
       // linking libopus, so WebM always goes through the in-tree encoder.
       if (container === 'webm') {
         args.push('-strict', '-2');
@@ -1593,7 +1593,7 @@ function buildDiscountedPlan(plan, factor) {
   // Every PROFILES.bitrateArgs shape puts the video bitrate in its own
   // argument right after the flag (-b:v / -maxrate / -bufsize). Audio
   // (-b:a) is deliberately not touched. libsvtav1 has no -maxrate (it
-  // rejects it in 2-pass), which is fine — the walk simply finds none.
+     // rejects it in 2-pass), which is fine: the walk simply finds none.
   const scaleValueToken = (token) => {
     const m = /^(\d+)k$/.exec(token);
     if (!m) return token;
@@ -1659,7 +1659,7 @@ function sizeRetryTargets(targetMB, maxRetries = MAX_SIZE_RETRIES, factor = SIZE
 module.exports = {
   calculatePlan,
   // Used at runtime by the encoder/merge retry loops (not just tests), so
-  // they live at top level alongside calculatePlan — keep them here when
+  // they live at top level alongside calculatePlan. Keep them here when
   // adding runtime consumers.
   MAX_SIZE_RETRIES,
   SIZE_RETRY_FACTOR,

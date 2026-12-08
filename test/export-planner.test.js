@@ -231,7 +231,7 @@ describe('planSizeLimitBudget', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Budget bisections (internal) — the numbers quoted in the size-cap error
+// Budget bisections (internal): the numbers quoted in the size-cap error
 // ---------------------------------------------------------------------------
 
 describe('size-limit floor guidance', () => {
@@ -421,10 +421,10 @@ describe('computeSeekTimes', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — size-limit mode
+// calculatePlan: size-limit mode
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — size-limit mode', () => {
+describe('calculatePlan: size-limit mode', () => {
   test('10 MB / 30s 1080p clip produces a valid plan', () => {
     const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(10));
     expect(plan.videoBitrateKbps).toBeGreaterThan(0);
@@ -473,7 +473,7 @@ describe('calculatePlan — size-limit mode', () => {
     expect(plan.videoBitrateKbps).toBeGreaterThanOrEqual(ABSOLUTE_MIN_VIDEO_BITRATE_KBPS);
     expect(plan.audioBitrateKbps).toBe(budget.audioBitrateKbps);
     expect(plan.audioBitrateKbps).toBeLessThan(128);
-    // The squeezed rate is what actually gets encoded — budgeting for a
+    // The squeezed rate is what actually gets encoded: budgeting for a
     // smaller audio track than the one written would overshoot the size cap.
     expect(plan.pass2Args[plan.pass2Args.indexOf('-b:a') + 1]).toBe(`${plan.audioBitrateKbps}k`);
     expect(plan.warnings.map(w => w.id)).toContain('audio-squeezed');
@@ -530,10 +530,10 @@ describe('calculatePlan — size-limit mode', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — custom mode
+// calculatePlan: custom mode
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — custom mode', () => {
+describe('calculatePlan: custom mode', () => {
   test('custom 5000 kbps on 1440p → keeps source resolution', () => {
     const plan = calculatePlan(media1440p, 0, 30, customSettings(5000));
     expect(plan.videoBitrateKbps).toBe(5000);
@@ -562,10 +562,10 @@ describe('calculatePlan — custom mode', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — audio track selection
+// calculatePlan: audio track selection
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — audio track', () => {
+describe('calculatePlan: audio track', () => {
   test('default audio track uses audioOrdinal 0', () => {
     // Planner fallback uses the first audio track's ordinal (0)
     const plan = calculatePlan(media1080p, 0, 10, customSettings(5000));
@@ -586,10 +586,10 @@ describe('calculatePlan — audio track', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — FFmpeg arg structure
+// calculatePlan: FFmpeg arg structure
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — FFmpeg arg structure', () => {
+describe('calculatePlan: FFmpeg arg structure', () => {
   let plan;
 
   beforeAll(() => {
@@ -667,10 +667,10 @@ describe('calculatePlan — FFmpeg arg structure', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — input validation
+// calculatePlan: input validation
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — validation', () => {
+describe('calculatePlan: validation', () => {
   test('throws if mediaInfo is null', () => {
     expect(() => calculatePlan(null, 0, 10, sizeLimitSettings(10))).toThrow();
   });
@@ -698,10 +698,10 @@ describe('calculatePlan — validation', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — MP3 audio-only export
+// calculatePlan: MP3 audio-only export
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — MP3 audio export', () => {
+describe('calculatePlan: MP3 audio export', () => {
   test('produces a single-pass audio-only plan', () => {
     const plan = calculatePlan(media1080p, 10, 40, { mode: 'size-limit', targetSizeMB: 10, outputFormat: 'mp3' });
     expect(plan.isSinglePass).toBe(true);
@@ -751,7 +751,7 @@ describe('calculatePlan — MP3 audio export', () => {
       .toThrow(/does not exist in the source file/);
   });
 
-  test('ignores mode/crf — works even with auto mode settings', () => {
+  test('ignores mode/crf: works even with auto mode settings', () => {
     const plan = calculatePlan(media1080p, 0, 60, { mode: 'auto', crfValue: 19, outputFormat: 'mp3' });
     expect(plan.isSinglePass).toBe(true);
     expect(plan.crfValue).toBeUndefined();
@@ -761,10 +761,10 @@ describe('calculatePlan — MP3 audio export', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — codec & hardware encoder selection
+// calculatePlan: codec & hardware encoder selection
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — codec & hardware encoder selection', () => {
+describe('calculatePlan: codec & hardware encoder selection', () => {
   const CAPS_ALL = {
     nvenc: { h264: true, av1: true },
     qsv: { h264: true, av1: true },
@@ -943,10 +943,10 @@ describe('calculatePlan — codec & hardware encoder selection', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — WebM format (VP9/AV1 + Opus)
+// calculatePlan: WebM format (VP9/AV1 + Opus)
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — WebM format', () => {
+describe('calculatePlan: WebM format', () => {
   const CAPS_VPX = {
     nvenc: { h264: true, av1: true },
     qsv: { h264: true, av1: false },
@@ -1033,10 +1033,10 @@ describe('calculatePlan — WebM format', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — playback speed (setpts/atempo)
+// calculatePlan: playback speed (setpts/atempo)
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — playback speed', () => {
+describe('calculatePlan: playback speed', () => {
   const CAPS_WITH_ATEMPO = { libx264: true, atempo: true, volume: true };
   const CAPS_NO_ATEMPO = { libx264: true, atempo: false };
 
@@ -1236,10 +1236,10 @@ describe('calculatePlan — playback speed', () => {
 });
 
 // ---------------------------------------------------------------------------
-// calculatePlan — edge cases
+// calculatePlan: edge cases
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — edge cases', () => {
+describe('calculatePlan: edge cases', () => {
   test('very short clip (1s) at 10 MB → high bitrate, no downscale', () => {
     const plan = calculatePlan(media1440p, 0, 1, sizeLimitSettings(10));
     expect(plan.videoBitrateKbps).toBe(25000);
@@ -1280,7 +1280,7 @@ describe('calculatePlan — edge cases', () => {
 });
 
 // ---------------------------------------------------------------------------
-// buildDiscountedPlan (internal) — post-encode size-retry re-planning
+// buildDiscountedPlan (internal): post-encode size-retry re-planning
 // ---------------------------------------------------------------------------
 
 describe('buildDiscountedPlan', () => {
@@ -1398,7 +1398,7 @@ describe('buildDiscountedPlan', () => {
 });
 
 // ---------------------------------------------------------------------------
-// sizeRetryTargets (internal) — merge post-convert retry target sequence
+// sizeRetryTargets (internal): merge post-convert retry target sequence
 // ---------------------------------------------------------------------------
 
 describe('sizeRetryTargets', () => {
@@ -1417,7 +1417,7 @@ describe('sizeRetryTargets', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Watermark overlay — normalizeWatermark / watermarkFilterParts /
+// Watermark overlay: normalizeWatermark / watermarkFilterParts /
 // applyVideoFilters / calculatePlan wiring
 // ---------------------------------------------------------------------------
 
@@ -1609,7 +1609,7 @@ describe('calculatePlan with a watermark', () => {
 });
 
 // ---------------------------------------------------------------------------
-// estimateRequiredBytes — the pre-export disk-space budget
+// estimateRequiredBytes: the pre-export disk-space budget
 // ---------------------------------------------------------------------------
 
 describe('estimateRequiredBytes', () => {
@@ -1657,7 +1657,7 @@ describe('estimateRequiredBytes', () => {
 // Export audio (mute / volume) and structured plan-fix data
 // ---------------------------------------------------------------------------
 
-describe('calculatePlan — export audio', () => {
+describe('calculatePlan: export audio', () => {
   const ENCODERS = { libx264: true, atempo: true, overlay: true, volume: true };
 
   test('muting drops the audio stream entirely (-an, no audio map, no audio args)', () => {

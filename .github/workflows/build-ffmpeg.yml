@@ -6,7 +6,7 @@ name: Build Minimal FFmpeg (Windows x64)
 #
 # Run it manually (Actions -> "Build Minimal FFmpeg" -> Run workflow), then
 # download the "ffmpeg-minimal-win64" artifact and drop ffmpeg.exe /
-# ffprobe.exe into bin/ before rebuilding the app. Everything stays bundled —
+# ffprobe.exe into bin/ before rebuilding the app. Everything stays bundled,
 # users still get a working app straight from the installer, it's just far
 # smaller.
 

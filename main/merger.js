@@ -252,7 +252,7 @@ function normalizeTrimPlan(filePaths, trims, clipDurations) {
 }
 
 /**
- * Merger — handles multi-clip video concatenation via FFmpeg.
+ * Merger: handles multi-clip video concatenation via FFmpeg.
  */
 class Merger {
   constructor() {
@@ -389,9 +389,9 @@ class Merger {
    * @param {string}   outputPath   Output file path
    * @param {Function} onProgress   (percent, statusString) => void
    * @param {Object}   [options]
-   * @param {number}   [options.speed] — playback speed; retimed via setpts/atempo after the join (forces the re-encode path).
-   * @param {Object}   [options.watermark] — image overlay burned into the final frame (forces the re-encode path).
-   * @param {Array<{trimIn?:number, trimOut?:number, audioOrdinal?:number}|null>} [options.trims] — per-clip trim ranges aligned with filePaths.
+   * @param {number}   [options.speed] : playback speed; retimed via setpts/atempo after the join (forces the re-encode path).
+   * @param {Object}   [options.watermark] : image overlay burned into the final frame (forces the re-encode path).
+   * @param {Array<{trimIn?:number, trimOut?:number, audioOrdinal?:number}|null>} [options.trims] : per-clip trim ranges aligned with filePaths.
    *   `audioOrdinal` selects the source audio stream (0-based). When any clip
    *   has a meaningful trim, that clip is first re-encoded to a uniform
    *   temporary file (frame-consistent trim) before the concat step.
@@ -446,7 +446,7 @@ class Merger {
     for (let i = 0; i < trimPlan.length; i++) {
       if (trimPlan[i].isTrimmed && trimPlan[i].trimDuration < 0.2) {
         throw new Error(
-          `Clip ${i + 1} has an invalid trim range (${trimPlan[i].trimDuration.toFixed(2)}s) — make the selection longer.`
+          `Clip ${i + 1} has an invalid trim range (${trimPlan[i].trimDuration.toFixed(2)}s). Make the selection longer.`
         );
       }
     }
@@ -537,7 +537,7 @@ class Merger {
     let mergeFinished = false;
 
     try {
-      // Phase 1: trim pass — re-encode each kept range to a uniform temp file
+      // Phase 1: trim pass, re-encode each kept range to a uniform temp file
       if (trimRuns.length > 0) {
         let accumulated = 0;
         for (let i = 0; i < trimRuns.length; i++) {
@@ -889,15 +889,15 @@ class Merger {
   }
 
   // =========================================================================
-  // Private: trim pass — re-encode a clip's trim range to a uniform temp file
+     // Private: trim pass, re-encode a clip's trim range to a uniform temp file
   // =========================================================================
 
   /**
    * Re-encode the trimmed portion of a clip to a temporary MP4 so the final
    * concat step sees clean, frame-consistent input with uniform codecs.
-   * @param {Object} task      — { filePath, trimIn, trimDuration } from the trim plan
-   * @param {string} tempPath  — pre-registered temp output path
-   * @param {number} [audioOrdinal] — which source audio stream to keep
+   * @param {Object} task      : { filePath, trimIn, trimDuration } from the trim plan
+   * @param {string} tempPath  : pre-registered temp output path
+   * @param {number} [audioOrdinal] : which source audio stream to keep
    * @returns {Promise<string>} temp file path
    */
   async _trimClipToTempFile(task, tempPath, encoder = 'libx264', onProgress, audioEdgeFadeInSec = 0, audioEdgeFadeOutSec = audioEdgeFadeInSec, audioOrdinal = 0) {
@@ -945,7 +945,7 @@ class Merger {
   }
 
   // =========================================================================
-  // Private: FAST PATH — concat demuxer (-c copy)
+  // Private: FAST PATH, concat demuxer (-c copy)
   // =========================================================================
 
   async _runConcatDemuxer(filePaths, outputPath, totalDuration, onProgress) {
@@ -1079,7 +1079,7 @@ class Merger {
   }
 
   // =========================================================================
-  // Private: FALLBACK PATH — concat filter (re-encode)
+  // Private: FALLBACK PATH, concat filter (re-encode)
   // =========================================================================
 
   async _runConcatFilter(filePaths, clips, outputPath, totalDuration, onProgress, encoder = 'libx264', codec = 'h264', speed = 1, watermark = null, audio = null, audioOrdinals = [], target = null, sourceHasAudio = true) {
@@ -1185,7 +1185,7 @@ class Merger {
     // final container/codec is applied by postConvertMerged when a conversion
     // is scheduled), so audio follows the mp4 path. The multi-segment trim
     // flow (skipConvert) instead pre-encodes segments in the final codec and
-    // skips post-conversion, so its destination can be .webm — derive the
+    // skips post-conversion, so its destination can be .webm. Derive the
     // container from the output extension so the re-encode lands in the muxer
     // the output will actually use (VP9/Opus segments must not become H.264
     // into a .webm file). The video encoder itself is passed in codec-appropriate.
@@ -1306,7 +1306,7 @@ class Merger {
   }
 
   // =========================================================================
-  // Post-merge conversion — honors shared export settings (format / resolution
+  // Post-merge conversion: honors shared export settings (format / resolution
   // / target size) that the fast lossless merge path can't satisfy.
   // =========================================================================
 
@@ -1465,7 +1465,7 @@ class Merger {
           // file, which matters most for ensureMergedFitsTarget (in-place).
           await convertWithCleanup(async () => {
           try {
-            // Pass 1: analysis only — no audio, discard the output.
+            // Pass 1: analysis only: no audio, discard the output.
             const pass1Args = ['-y', '-i', inputPath];
             if (scaleFilter) pass1Args.push('-vf', scaleFilter);
             pass1Args.push(

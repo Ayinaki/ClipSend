@@ -1,6 +1,6 @@
 > **Current menu:** The sections below are historical. The current ranked list is [Post-v2.5.1 follow-up menu](#post-v251-follow-up-menu) at the bottom of this file. Some features listed as open in the old sections have shipped.
 
-# ClipSend — Feature Brainstorm
+# ClipSend: Feature Brainstorm
 
 *Generated August 12, 2026 · grounded in a code audit of the v2.1.1 tree (`main/`, `renderer/`, `scripts/build-ffmpeg.sh`, tests, changelog).*
 
@@ -12,13 +12,13 @@
 
 **Gaps and weak spots noticed during the audit:**
 
-1. **Format/codec picker is narrow.** Only MP4/GIF/MP3. `encoder-profiles.js` already carries a `webm → libopus` branch explicitly "for completeness/future use", but the slim FFmpeg ships **no VP8/VP9, HEVC, or WebP encoder** — so those formats would each need a `build-ffmpeg.sh` change first. HEVC decode *is* shipped, and the README advertises H.264/AV1 as the whole codec story.
+1. **Format/codec picker is narrow.** Only MP4/GIF/MP3. `encoder-profiles.js` already carries a `webm → libopus` branch explicitly "for completeness/future use", but the slim FFmpeg ships **no VP8/VP9, HEVC, or WebP encoder**. So those formats would each need a `build-ffmpeg.sh` change first. HEVC decode *is* shipped, and the README advertises H.264/AV1 as the whole codec story.
 2. **Presets are Discord-only** (10/50/500 MB + custom) even though the README/AGENTS claims "Discord/Slack presets". Slack, Telegram, WhatsApp, X, and vertical-video (Shorts/TikTok) targets are absent.
 3. **No batch/queue, no session persistence, no undo.** Multi-segment "separate" exports run sequentially with no visible queue; a merge session (clip list + trims + settings) is lost on close; destructive ops (reset trim, delete clip) have no undo.
 4. **Clip-prep staples missing.** No speed control (despite `setpts` being bundled), no watermark (despite `overlay` + PNG decoder being bundled), no subtitle burn-in, no loudness normalization (despite `volume` support).
 5. **Hardcoded strings & filenames.** Export names are hardcoded (`"X - Trimmed"`, `"Merged Video - YYYY-MM-DD"`), shortcuts are a static modal, UI is dark-only and en-US-only.
 6. **Temp-file hygiene & diagnostics are partial.** Cleanup happens on `will-quit` only (crashes leak `clipsend-*` files in `%TEMP%`); disk-space preflight exists for GIF only; there's no way to export a diagnostics bundle for support.
-7. **Test suite never spawns FFmpeg** (by design) — encoder arg regressions are only caught by CI packaging, not tests; `crop-manager.js` has no test file at all.
+7. **Test suite never spawns FFmpeg** (by design): encoder arg regressions are only caught by CI packaging, not tests; `crop-manager.js` has no test file at all.
 
 ---
 
@@ -28,7 +28,7 @@
 
 **1. Image watermark / logo overlay**
 - **What:** Add a PNG logo overlay with position (corners), opacity, and size controls in the trim/merge export.
-- **Where:** New collapsible panel next to Cropping; `buildPassArgs` filter chain in `export-planner.js` already builds `-vf` — add `overlay=W:H:...` + `format=rgba`. **Zero FFmpeg build changes needed**: the slim build already ships `overlay` and `png` decode.
+- **Where:** New collapsible panel next to Cropping; `buildPassArgs` filter chain in `export-planner.js` already builds `-vf`: add `overlay=W:H:...` + `format=rgba`. **Zero FFmpeg build changes needed**: the slim build already ships `overlay` and `png` decode.
 - **Effort:** S · **Impact:** Med-High
 - **Why now:** The single most-requested "prepare clip for sharing" feature; every filter it needs is already bundled.
 
@@ -36,7 +36,7 @@
 - **What:** Speed up or slow down a clip (or the whole merge) before export; preview plays at the chosen speed.
 - **Where:** `setpts` filter is **already bundled** (video-only speed ships today); audio needs `atempo` added to `--enable-filter` in `scripts/build-ffmpeg.sh` (+ CI assertion). Planner gains a `speed` setting; preview uses `video.playbackRate`.
 - **Effort:** S (video-only) → M (full, needs next FFmpeg build) · **Impact:** High
-- **Why now:** "Rapidly preparing clips" — speed is the classic clip-prep tool this app doesn't have; the video half is free.
+- **Why now:** "Rapidly preparing clips": speed is the classic clip-prep tool this app doesn't have; the video half is free.
 
 **3. Platform size presets (Slack / Telegram / WhatsApp / X / Shorts)**
 - **What:** Presets beyond Discord: Slack (1 GB), Telegram (2 GB), WhatsApp (2 GB), X (512 MB), plus vertical-video bundles (9:16 crop + size).
@@ -44,14 +44,14 @@
 - **Effort:** S · **Impact:** Med
 - **Why now:** README claims "Discord/Slack presets" but Slack is missing; Discord-only presets underserve the sharing use case the app is built for.
 
-**4. WebM export (VP9/VP8)** — ✅ **SHIPPED**
+**4. WebM export (VP9/VP8)**: ✅ **SHIPPED**
 - **What:** Add WebM to the format picker for Discord-unsupported-but-web-friendly sharing (Slack, HTML5 embeds, OpenToonz-adjacent tools).
 - **Where:** `encoder-profiles.js` (`codecForFormat` remaps H.264→VP9 for WebM, `libvpx-vp9` profile, native `opus` audio), `build-ffmpeg.sh` (`BUILD_VPX`), the renderer `format-select` (`index.html`), planner container handling, and merge post-convert. AV1-in-WebM is also supported (keeps the hardware AV1 encoders).
 - **Effort:** M (build + CI + UI) · **Impact:** Med
 - **Why now:** The hook literally existed; the slim build just never got the encoder.
 
 **5. HEVC/H.265 codec option**
-- **What:** Third codec in Settings alongside H.264/AV1 — smaller than H.264, plays on far more devices than AV1.
+- **What:** Third codec in Settings alongside H.264/AV1: smaller than H.264, plays on far more devices than AV1.
 - **Where:** `renderer/settings.js` `setting-video-codec`; new `hevc` profiles in `encoder-profiles.js` (`libx265` CPU + `hevc_nvenc/qsv/amf`); requires adding those encoders to `build-ffmpeg.sh` (HEVC decode is already shipped).
 - **Effort:** M · **Impact:** High
 - **Why now:** Quality-per-MB ladder is H.264 → AV1 with nothing between; HEVC is the compatibility sweet spot and hardware encoders are cheap wins.
@@ -64,7 +64,7 @@
 
 **7. Undo / redo**
 - **What:** Undo/redo for trims, crop box moves, segment add/delete, clip reorder/removal.
-- **Where:** New small history module in `renderer/utils/`; snapshot the relevant state objects (trim ranges, crop rect, clip order) — all already held in JS state.
+- **Where:** New small history module in `renderer/utils/`; snapshot the relevant state objects (trim ranges, crop rect, clip order): all already held in JS state.
 - **Effort:** M · **Impact:** Med
 - **Why now:** Destructive ops exist (Reset Trim, delete clip, reset crop) with no recovery; the state model is already JS-object-shaped for easy snapshotting.
 
@@ -83,7 +83,7 @@
 - **Why now:** `getUniqueFilePath` collision handling already exists; naming is the only hardcoded string left in the export flow.
 
 **10. Session / project save (`.clipsend` files)**
-- **What:** Save a working session — merge clip list + per-clip trims + export settings — to a JSON project file and reopen to resume.
+- **What:** Save a working session (merge clip list + per-clip trims + export settings) to a JSON project file and reopen to resume.
 - **Where:** The merge state is plain JS objects in `app.js`; persist via an IPC handler + the existing `electron-store`/`file-manager` patterns (window-state.js shows the store discipline).
 - **Effort:** M · **Impact:** Med-High
 - **Why now:** Nothing survives a close today; a session file turns one-off merges into repeatable, tweakable projects.
@@ -92,11 +92,11 @@
 - **What:** Remap transport/shortcut keys from Settings instead of the static modal (`index.html` shortcuts list).
 - **Where:** New keymap stored via `electron-store`; the shortcut modal becomes data-driven; keydown dispatch in `app.js`/`control-bar.js` reads the map.
 - **Effort:** M · **Impact:** Med
-- **Why now:** Shortcuts (I/O/Home/End/`[`/`]`) are hardcoded and the modal is static — a natural power-user upgrade.
+- **Why now:** Shortcuts (I/O/Home/End/`[`/`]`) are hardcoded and the modal is static: a natural power-user upgrade.
 
 **12. Headless CLI mode**
 - **What:** `video-compressor.exe --input clip.mkv --trim 1:00-2:30 --size 10 --out clip.mp4` runs the pipeline without UI.
-- **Where:** `export-planner.js` is already pure and `encoder.js` is decoupled from IPC — a small CLI entry in `main/main.js` (detect argv) reuses both.
+- **Where:** `export-planner.js` is already pure and `encoder.js` is decoupled from IPC: a small CLI entry in `main/main.js` (detect argv) reuses both.
 - **Effort:** L · **Impact:** Med (niche: automation, scripting, power users)
 - **Why now:** The planning engine is the most tested code in the app and has zero non-IPC surface.
 
@@ -121,7 +121,7 @@
 - **Why now:** Every recent changelog entry is FFmpeg-component fixes; CI fetches the artifact but tests never exercise it.
 
 **16. Renderer tests for `crop-manager.js` (and more)**
-- **What:** Unit tests for crop-box math, aspect-ratio locking, and re-center — jsdom-testable like `settings.test.js`/`timeline.test.js`.
+- **What:** Unit tests for crop-box math, aspect-ratio locking, and re-center: jsdom-testable like `settings.test.js`/`timeline.test.js`.
 - **Where:** `test/renderer/` + `renderer/crop-manager.js`.
 - **Effort:** S · **Impact:** Med
 - **Why now:** It's the only feature module with zero test coverage.
@@ -141,7 +141,7 @@
 - **Why now:** The proxy pattern and the button both exist; the missing link is a worker-side GitHub API call.
 
 **19. Shareable "clip recipes" (export presets as URLs/JSON)**
-- **What:** Export a recipe — target platform + codec + crop + speed + watermark + size — as a JSON/URL that anyone can drop in to apply the same settings.
+- **What:** Export a recipe (target platform + codec + crop + speed + watermark + size) as a JSON/URL that anyone can drop in to apply the same settings.
 - **Where:** The plan settings object in `app.js` is already serializable; add a copy/apply affordance near Export Settings.
 - **Effort:** M-L · **Impact:** High
 - **Why now:** Teams and creators share "how to export for X" knowledge constantly; this makes it one click.
@@ -164,7 +164,7 @@
 
 **22. Real-time filter preview**
 - **What:** Preview speed/crop/watermark applied live (WebCodecs/WebGL on the canvas timeline) before committing to an export.
-- **Where:** Today `preview:remux` is a `-c copy` remux — filters are only visible in output. Replacing the `<video>` path for filtered previews is the ambitious version.
+- **Where:** Today `preview:remux` is a `-c copy` remux: filters are only visible in output. Replacing the `<video>` path for filtered previews is the ambitious version.
 - **Effort:** L · **Impact:** High
 - **Why now:** The app's preview is deliberately zero-filter today; this is the "wow" upgrade that makes it feel like a real editor.
 
@@ -172,7 +172,7 @@
 - **What:** Paste a link to pull a clip directly into Trim/Merge (via yt-dlp or similar), respecting each platform's terms.
 - **Where:** New "Import from link" entry alongside `dialog:openFile`; probe flow stays identical once downloaded.
 - **Effort:** L · **Impact:** Med (legal/ToS caveats)
-- **Why now:** The entire pipeline is file-based and URL import would slot in before probing — but platform terms make this a careful call.
+- **Why now:** The entire pipeline is file-based and URL import would slot in before probing. But platform terms make this a careful call.
 
 ---
 
@@ -226,7 +226,7 @@
 
 ---
 
-## Update — August 13, 2026 (re-audit of the current tree)
+## Update: August 13, 2026 (re-audit of the current tree)
 
 *Re-audited the tree a day after the original brainstorm. Several of the "Quick wins" below have **already shipped**, and the session in between added new surface area (custom dropdowns, themes, undo, speed, filename templates, an a11y font). Status of the original list, then a fresh idea menu grounded in the current code.*
 
@@ -254,11 +254,11 @@
 
 ### Fresh gaps found in this re-audit
 
-1. **Merge exports ignore playback speed.** The knob lives in the trim transport only — `app.js` line ~2357 explicitly comments "merge EXPORTS stay at normal speed". `setpts`/`atempo` are already bundled and the planner already computes speed-adjusted budgets for trim.
+1. **Merge exports ignore playback speed.** The knob lives in the trim transport only: `app.js` line ~2357 explicitly comments "merge EXPORTS stay at normal speed". `setpts`/`atempo` are already bundled and the planner already computes speed-adjusted budgets for trim.
 2. **No recent-files.** Nothing remembers what you opened; every session starts from Browse… or drag-drop.
-3. **Waveform cache is memory-only.** `waveform-service.js` has a bounded LRU (50 entries / 5 MB) — reopening the same file recomputes peaks every session.
+3. **Waveform cache is memory-only.** `waveform-service.js` has a bounded LRU (50 entries / 5 MB): reopening the same file recomputes peaks every session.
 4. **Merge has no copy-to-clipboard.** `clipboard:copyFile` (PowerShell `Set-Clipboard`) exists and the README advertises it for Trim Mode only.
-5. **Dev preview pages are broken.** `transport-preview.html`, `settings-preview.html`, `select-preview.html`, `theme-fade-preview.html` all `<link>` to `renderer/styles/index.css`, which 404s on the preview server (root-files-only) — they render unstyled.
+5. **Dev preview pages are broken.** `transport-preview.html`, `settings-preview.html`, `select-preview.html`, `theme-fade-preview.html` all `<link>` to `renderer/styles/index.css`, which 404s on the preview server (root-files-only): they render unstyled.
 6. **Shortcuts modal is still static** (custom keymap open); **crop-manager untested**; **disk preflight GIF-only** (unchanged from Aug 12).
 
 ### Fresh idea menu
@@ -266,7 +266,7 @@
 **1. Recent files**
 - **What:** "Open recent" list in the Trim sidebar (and Add Clips in Merge) showing the last ~10 opened files with full paths.
 - **Where:** The custom dropdown (`dropdown.js`) is a ready-made picker; store paths via `electron-store` (`defaultExportDirectory` pattern); loading a path reuses the existing `dialog:openFile` probe flow.
-- **Effort:** S · **Impact:** Med — the highest-frequency action in the app is re-opening the file you just had.
+- **Effort:** S · **Impact:** Med: the highest-frequency action in the app is re-opening the file you just had.
 
 **2. Watermark / logo overlay** *(carried from Aug 12, still open)*
 - **What:** PNG overlay with corner position, opacity, size, in trim + merge exports.
@@ -276,7 +276,7 @@
 **3. Merge export speed**
 - **What:** Let the existing speed knob apply to merge exports too (it already affects merge *preview* via `playbackRate`).
 - **Where:** `merger.js` concat/re-encode fallback + trim pre-encode args gain the same `setpts`/`atempo` treatment `export-planner.js` already computes for trim; gate on the same runtime `atempo` capability check.
-- **Effort:** S-M · **Impact:** Med — closes a silent inconsistency (knob says 2×, merged file comes out 1×).
+- **Effort:** S-M · **Impact:** Med: closes a silent inconsistency (knob says 2×, merged file comes out 1×).
 
 **4. Copy merged file to clipboard**
 - **What:** After a merge export, offer the same "Copy to Clipboard" the trim flow has.
@@ -290,39 +290,39 @@
 **6. Persistent waveform cache**
 - **What:** Cache waveform peaks on disk (userData) keyed by path + size + mtime, so reopening a file is instant instead of recomputing.
 - **Where:** `waveform-service.js` LRU (memory) + `waveform-worker.js`; the LRU keying (`filePath_trackIndex_numPoints`) extends naturally to a disk tier.
-- **Effort:** M · **Impact:** Med-High — the biggest repeated-cost in the app's startup/load path.
+- **Effort:** M · **Impact:** Med-High: the biggest repeated-cost in the app's startup/load path.
 
 **7. Clip recipes / export presets** *(carried, still open)*
-- **What:** Save a named preset — platform + codec + crop + speed + format + size — and apply/share as JSON.
+- **What:** Save a named preset (platform + codec + crop + speed + format + size) and apply/share as JSON.
 - **Where:** Settings modal now has labeled sections (natural home for "Presets"); the plan settings object in `app.js` is already serializable.
 - **Effort:** M · **Impact:** High.
 
 **8. Session / project files** *(carried, still open)*
 - **What:** Save/load a `.clipsend` session (merge clip list + per-clip trims + export settings).
-- **Where:** `captureTrimState`/`captureMergeState` already snapshot exactly this for undo — reuse them for serialization.
+- **Where:** `captureTrimState`/`captureMergeState` already snapshot exactly this for undo: reuse them for serialization.
 - **Effort:** M · **Impact:** Med-High.
 
 **9. High-contrast theme**
 - **What:** A third theme (dark/light/high-contrast) for visibility; themes are already pure `[data-theme]` variable sets, and the CSS already handles `prefers-reduced-transparency`.
-- **Effort:** S · **Impact:** Med — continues the a11y thread (OpenDyslexic) with minimal machinery.
+- **Effort:** S · **Impact:** Med: continues the a11y thread (OpenDyslexic) with minimal machinery.
 
 **10. Auto "best settings" recommendation**
 - **What:** After probing, recommend codec/res/size from content analysis (resolution, duration, motion proxies) and prefill the plan, with an inline "why".
 - **Where:** `probe-service.js` mediaInfo + `export-planner.js` decision logic (already deterministic) + the existing plan warnings UI.
-- **Effort:** M · **Impact:** Med-High — turns expert bitrate knowledge into a one-click default.
+- **Effort:** M · **Impact:** Med-High: turns expert bitrate knowledge into a one-click default.
 
-**11. Disk-space preflight for all exports** *(carried)* — generalize the GIF-only check to video/MP3 (2-pass + temp segments can exhaust a small drive). **S / Med.**
+**11. Disk-space preflight for all exports** *(carried)*: generalize the GIF-only check to video/MP3 (2-pass + temp segments can exhaust a small drive). **S / Med.**
 
-**12. `crop-manager.js` tests** *(carried)* — aspect-lock + re-center unit tests; the only untested feature module. **S / Med.**
+**12. `crop-manager.js` tests** *(carried)*: aspect-lock + re-center unit tests; the only untested feature module. **S / Med.**
 
-**13. FFmpeg integration tests** *(carried)* — golden-arg runs against the real `bin/ffmpeg.exe` in CI. **M / High.**
+**13. FFmpeg integration tests** *(carried)*: golden-arg runs against the real `bin/ffmpeg.exe` in CI. **M / High.**
 
 **14. Fix the dev preview pages**
 - **What:** Make `transport-preview.html` / `settings-preview.html` / `select-preview.html` / `theme-fade-preview.html` self-contained (inline the app CSS or copy it next to them) so the Preview tab shows the real styling.
 - **Where:** Root-level dev files; the preview server only serves root files.
-- **Effort:** S · **Impact:** Low-Med (DX) — I hit this repeatedly during the transport/settings/dropdown work.
+- **Effort:** S · **Impact:** Low-Med (DX): I hit this repeatedly during the transport/settings/dropdown work.
 
-**15. Batch export queue** *(carried)* — L / High. **16. Custom shortcuts** *(carried)* — M / Med. **17. Diagnostics bundle** *(carried)* — S / Med. **18. Auto-file GitHub issues** *(carried)* — M / Low-Med. **19. i18n** *(carried)* — L / Med. **20. Headless CLI** *(carried)* — L / Med. **21. Import from URL** *(carried, ToS caveats)* — L / Med. **22. Real-time filter preview** *(carried)* — L / High.
+**15. Batch export queue** *(carried)*: L / High. **16. Custom shortcuts** *(carried)*: M / Med. **17. Diagnostics bundle** *(carried)*: S / Med. **18. Auto-file GitHub issues** *(carried)*: M / Low-Med. **19. i18n** *(carried)*: L / Med. **20. Headless CLI** *(carried)*: L / Med. **21. Import from URL** *(carried, ToS caveats)*: L / Med. **22. Real-time filter preview** *(carried)*: L / High.
 
 ### Updated shortlist
 

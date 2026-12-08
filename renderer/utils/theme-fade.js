@@ -1,6 +1,6 @@
 /**
  * The theme "fade" transition: when the app flips between dark and light, a
- * wash of the OLD theme's background color fades out over the new theme — a
+ * wash of the OLD theme's background color fades out over the new theme: a
  * quick, unobtrusive crossfade instead of an instant snap. The wash starts
  * at ~60% opacity and is pointer-transparent, so the app stays visible and
  * clickable the whole time. Called by settings.applyTheme() just before the
@@ -16,7 +16,7 @@
 let activeLayer = null;
 
 /**
- * Start the fade transition with the given (already-resolved) color — the
+ * Start the fade transition with the given (already-resolved) color, the
  * theme that is ABOUT to be replaced.
  * @param {string} oldColor - CSS color of the outgoing theme's background
  */
@@ -28,7 +28,7 @@ export function fadeTheme(oldColor) {
   if (!oldColor) return;
   try {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  } catch (e) { /* no matchMedia (jsdom) — proceed */ }
+  } catch (e) { /* no matchMedia (jsdom), proceed */ }
 
   const layer = document.createElement('div');
   layer.className = 'cs-theme-fade';

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
 # Build a MINIMAL ffmpeg.exe + ffprobe.exe for Windows x64, cross-compiled on
-# Linux with the mingw-w64 toolchain — the same approach gyan.dev and
+# Linux with the mingw-w64 toolchain, the same approach gyan.dev and
 # BtbN/FFmpeg-Builds use.
 #
 # WHY: the stock gyan.dev "essentials" builds ship ~100 libraries ClipSend
 # never touches (cairo, gnutls, srt, ssh, zmq, avisynth, SDL, openjpeg, vmaf,
 # rubberband, ...) which is why each binary is ~98 MB. ClipSend actually uses
 # a handful of encoders, demuxers and filters; a --disable-everything build
-# with just those lands at roughly 10-20 MB per binary — cutting the bundled
+# with just those lands at roughly 10-20 MB per binary, cutting the bundled
 # footprint from ~196 MB to ~30 MB and the installed app from ~480 MB to
-# ~320 MB — while still shipping the binaries in the installer (no manual
+# ~320 MB, while still shipping the binaries in the installer (no manual
 # downloads for users).
 #
 # REQUIRED feature set (audited against main/*.js):
@@ -33,11 +33,11 @@
 #
 #   AV1 DECODE: current FFmpeg master's native 'av1' decoder refuses software
 #   decode ("Your platform doesn't support hardware accelerated AV1 decoding"
-#   when no hwaccel initializes — the get_pixel_format() loop below never
+#   when no hwaccel initializes: the get_pixel_format() loop below never
 #   tests the trailing software format), so libdav1d is the ONLY software AV1
 #   decode path. Without it, AV1 clips silently fail everywhere: merge
 #   thumbnails, trims, and re-encodes. libdav1d registers before the native
-#   decoder, so the CLI auto-selects it — no app-side changes needed.
+#   decoder, so the CLI auto-selects it, no app-side changes needed.
 #
 # Usage (in CI or locally on Linux):
 #   bash scripts/build-ffmpeg.sh
@@ -301,15 +301,15 @@ if [ "$BUILD_AMF" = "1" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# FFmpeg — minimal configure
+# FFmpeg: minimal configure
 # ---------------------------------------------------------------------------
 log "Cloning FFmpeg"
 fetch FFmpeg https://github.com/FFmpeg/FFmpeg.git
 
 # Patch the off-by-one in av1dec.c's get_pixel_format() so the native AV1
 # decoder's software path actually works. The early "already-decided format"
-# loop exits at `pix_fmts[i] == pix_fmt` WITHOUT testing that element — and
-# the software format is always the last element — so software AV1 decode
+# loop exits at `pix_fmts[i] == pix_fmt` WITHOUT testing that element, and
+# the software format is always the last element, so software AV1 decode
 # always fell through to the "no hwaccel -> ENOSYS" error. Test every element
 # up to the AV_PIX_FMT_NONE terminator instead. (libdav1d is auto-selected for
 # AV1 inputs, so this is a fallback for -c:v av1 and BUILD_DAV1D=0 builds.)
@@ -334,7 +334,7 @@ EXTRA_LIBS="-lstdc++ -lpthread -static"
 # The hardware encoder names are built-in; only the *_nvenc / *_qsv / *_amf
 # entries matter, and they require the SDK lines above. libvpx_vp9 (the WebM
 # video encoder) is appended conditionally because it needs --enable-libvpx;
-# `opus` is FFmpeg's native Opus encoder (no external lib — the slim build
+# `opus` is FFmpeg's native Opus encoder (no external lib, the slim build
 # deliberately avoids linking libopus). It is flagged experimental, so the
 # planner appends `-strict -2` for WebM audio.
 ENCODERS="libx264,libaom_av1,libsvtav1,aac,libmp3lame,mjpeg,png,gif,wrapped_avframe,rawvideo,pcm_s16le,opus"
@@ -344,7 +344,7 @@ ENCODERS="libx264,libaom_av1,libsvtav1,aac,libmp3lame,mjpeg,png,gif,wrapped_avfr
 [ "$BUILD_AMF" = "1" ]   && ENCODERS="$ENCODERS,h264_amf,av1_amf"
 
 # --disable-everything drops every decoder, so the software AV1 path must be
-# named here too — --enable-libdav1d alone links the lib but never registers
+# named here too: --enable-libdav1d alone links the lib but never registers
 # the libdav1d decoder component (caught by the post-build assertion).
 DECODERS="h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video,mjpeg,png,wmv3,msmpeg4v2,msmpeg4v3,aac,mp3,ac3,eac3,opus,vorbis,flac,alac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_u8,pcm_f32le,truehd,dca,prores"
 [ "$BUILD_DAV1D" = "1" ] && DECODERS="$DECODERS,libdav1d"

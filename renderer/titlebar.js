@@ -304,7 +304,7 @@ export function initTitlebarTooltips(scope, { showDelay = 180, hideDelay = 60 } 
     anchor.setAttribute('aria-describedby', bubble.id);
 
     // Force a reflow between the class removal and re-add so the entrance
-    // animation restarts — this is what makes sliding straight from one
+    // animation restarts: this is what makes sliding straight from one
     // button to its neighbour replay the pop-in instead of skipping it.
     void bubble.offsetHeight;
     bubble.classList.add('visible');
@@ -313,7 +313,7 @@ export function initTitlebarTooltips(scope, { showDelay = 180, hideDelay = 60 } 
   function show(anchor) {
     clearTimers();
     // Moving straight from one button to its neighbour cancels the pending
-    // hide, so strip the previous button's reference before switching — it
+    // hide, so strip the previous button's reference before switching: it
     // must never point at a bubble that now describes a different button.
     if (currentAnchor && currentAnchor !== anchor) {
       currentAnchor.removeAttribute('aria-describedby');

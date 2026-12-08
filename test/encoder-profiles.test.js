@@ -180,7 +180,7 @@ describe('helpers', () => {
     expect(cpuEncoderFor('h264')).toBe('libx264');
     expect(cpuEncoderFor('av1')).toBe('libsvtav1');
     expect(cpuEncoderFor('vp9')).toBe('libvpx-vp9');
-    // Video muxes into the picked format — mp4 uses AAC, webm uses the native
+    // Video muxes into the picked format: mp4 uses AAC, webm uses the native
     // opus encoder (the slim build links no external audio libs).
     expect(audioCodecFor('mp4')).toBe('aac');
     expect(audioCodecFor('webm')).toBe('opus');

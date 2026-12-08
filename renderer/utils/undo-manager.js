@@ -1,10 +1,10 @@
 /**
- * UndoManager — a tiny two-stack undo/redo history for opaque snapshots.
+ * UndoManager: a tiny two-stack undo/redo history for opaque snapshots.
  *
  * Snapshots are plain data (whatever the caller captures); the manager only
  * owns the stacks. Pushing a new snapshot clears the redo branch (standard
- * linear history). Undo/redo pop the stacks and return the snapshot to apply
- * — the caller decides how to restore it, keeping this module UI-agnostic
+ * linear history). Undo/redo pop the stacks and return the snapshot to apply.
+ * The caller decides how to restore it, keeping this module UI-agnostic
  * and unit-testable in plain jsdom.
  */
 
@@ -26,7 +26,7 @@ export function createUndoManager(limit = 50) {
 
   /**
    * Pop the last pre-edit snapshot. The caller passes its CURRENT state so
-   * that state (the post-edit one) lands on the redo stack — redo must
+   * that state (the post-edit one) lands on the redo stack: redo must
    * restore the edited state, not re-apply the pre-edit one.
    */
   function undo(current) {

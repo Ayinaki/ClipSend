@@ -2,7 +2,7 @@
 //
 // Why this exists: the renderer used to assemble URLs by hand as
 // `file://` + path-with-forward-slashes. That is wrong for legal Windows
-// filenames — a `#` starts a fragment (so `my#1.mp4` loaded the non-existent
+// filenames, a `#` starts a fragment (so `my#1.mp4` loaded the non-existent
 // `my`), a `%` is read as an escape prefix (so `100% done.mp4` decoded to a
 // different name), and spaces only worked because Chromium happened to
 // percent-encode them. Merge mode and the trim preview both hand arbitrary

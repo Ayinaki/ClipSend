@@ -17,7 +17,7 @@ the maintainer.
 
 ## Data handling
 
-### Media files — processed locally only
+### Media files: processed locally only
 
 All trimming, merging, exporting, cropping, waveform, and thumbnail generation
 is performed on your own device using bundled FFmpeg binaries. ClipSend does
@@ -50,13 +50,13 @@ data is transmitted.
 
 ## Third parties
 
-- **GitHub** — update checks and release downloads. GitHub's own
+- **GitHub**: update checks and release downloads. GitHub's own
   [Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement)
   applies to those interactions.
-- **Cloudflare Workers** — relays optional feedback submissions. Cloudflare's
+- **Cloudflare Workers**: relays optional feedback submissions. Cloudflare's
   own [Privacy Policy](https://www.cloudflare.com/privacypolicy/) applies to
   that interaction.
-- **Discord** — receives optional feedback submissions via the relay.
+- **Discord**: receives optional feedback submissions via the relay.
   Discord's own [Privacy Policy](https://discord.com/privacy) applies to
   that data.
 

@@ -222,7 +222,7 @@ describe('title bar tooltip bubbles', () => {
     initTitlebarTooltips(document, { showDelay: 150, hideDelay: 60 });
 
     helpBtn.dispatchEvent(new window.MouseEvent('mouseenter', { bubbles: true }));
-    // Not shown yet — the show delay must elapse first.
+    // Not shown yet: the show delay must elapse first.
     expect(bubble.classList.contains('visible')).toBe(false);
     jest.advanceTimersByTime(150);
     expect(bubble.classList.contains('visible')).toBe(true);
@@ -264,7 +264,7 @@ describe('title bar tooltip bubbles', () => {
     expect(bubble.textContent).toBe('Keyboard Shortcuts');
 
     // Move straight to Settings: leaving Help schedules a hide, but entering
-    // Settings cancels it — the bubble must swap labels and stay visible.
+    // Settings cancels it: the bubble must swap labels and stay visible.
     helpBtn.dispatchEvent(new window.MouseEvent('mouseleave', { bubbles: true }));
     settingsBtn.dispatchEvent(new window.MouseEvent('mouseenter', { bubbles: true }));
     jest.advanceTimersByTime(150);

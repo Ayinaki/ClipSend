@@ -296,7 +296,7 @@ async function probeFile(filePath) {
 
   // Video track length, which can be shorter than the container/audio
   // duration (music files with a short cover-art video). A trim that starts
-  // at or past this encodes zero frames — surfaced as an early warning.
+  // at or past this encodes zero frames, surfaced as an early warning.
   // Normalize to undefined when absent/unparseable ('N/A') so downstream
   // checks treat it as unknown rather than NaN.
   let videoDuration;

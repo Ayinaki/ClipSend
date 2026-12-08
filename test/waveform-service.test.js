@@ -175,7 +175,7 @@ describe('waveform-service disk cache tier', () => {
     for (let i = 0; i < POINTS; i++) expect(result[i]).toBeCloseTo(peaks[i], 5);
 
     // With the entry gone, an unchanged source can only fall through to
-    // extraction (which fails for a non-media file) — so returning null here
+    // extraction (which fails for a non-media file), so returning null here
     // proves the peaks above came from the disk tier, not a re-encode.
     clearCache();
     fs.unlinkSync(_internals.diskEntryPath(key));

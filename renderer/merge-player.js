@@ -1,5 +1,5 @@
 /**
- * MergePlayer — Sequential multi-clip preview engine with unified scrubber.
+ * MergePlayer. Sequential multi-clip preview engine with unified scrubber.
  *
  * Owns a primary <video> element for playback, a hidden preload <video> for
  * gapless transitions, and a <canvas> for the unified timeline scrubber that
@@ -23,7 +23,7 @@ const STRIP_PADDING_LEFT = 12;
 // --- Scrubber colours ---
 // Dark/light pairs: the scrubber flips with the app theme (read from
 // <html data-theme>) so it doesn't read as a dark bar inside the light-mode
-// chrome. The progress teal is shared — it clears both backgrounds.
+// chrome. The progress teal is shared: it clears both backgrounds.
 const COL_DARK = {
   bg:       '#1a1a1a',
   boundary: 'rgba(255,255,255,0.3)',
@@ -39,11 +39,11 @@ const COL_PROGRESS = '#2ba87e'; // app accent color (teal)
 export class MergePlayer {
   /**
    * @param {object} opts
-   * @param {HTMLVideoElement} opts.videoElement      — primary playback element
-   * @param {HTMLVideoElement} opts.preloadElement     — hidden preload element
-   * @param {HTMLCanvasElement} opts.scrubberCanvas    — unified scrubber canvas
-   * @param {HTMLElement}       opts.timecodeDisplay   — element to show elapsed/total
-   * @param {function(boolean)} opts.onPlayStateChange — called with isPlaying
+   * @param {HTMLVideoElement} opts.videoElement: primary playback element
+   * @param {HTMLVideoElement} opts.preloadElement: hidden preload element
+   * @param {HTMLCanvasElement} opts.scrubberCanvas: unified scrubber canvas
+   * @param {HTMLElement}       opts.timecodeDisplay: element to show elapsed/total
+   * @param {function(boolean)} opts.onPlayStateChange: called with isPlaying
    */
   constructor({ videoElement, preloadElement, scrubberCanvas, timecodeDisplay, onPlayStateChange, onClipChange }) {
     this.video = videoElement;
@@ -282,8 +282,8 @@ export class MergePlayer {
 
   /**
    * Seek to a global timestamp across the entire merged sequence.
-   * @param {number} globalSeconds — timestamp in merged-sequence seconds
-   * @param {boolean} [autoplay]   — resume playback after seeking (used by
+   * @param {number} globalSeconds: timestamp in merged-sequence seconds
+   * @param {boolean} [autoplay]: resume playback after seeking (used by
    *                                 click-to-seek while the sequence plays)
    */
   seekToGlobal(globalSeconds, autoplay = false) {
@@ -324,10 +324,10 @@ export class MergePlayer {
     const localTime = this.video.currentTime || 0;
 
     if (index === wasCurrentIndex) {
-      // Currently playing this clip — jump to next or previous
+      // Currently playing this clip: jump to next or previous
       this.video.pause();
       if (this.clips.length <= 1) {
-        // About to become empty — handled by setClips caller
+        // About to become empty: handled by setClips caller
         this.currentClipIndex = 0;
         return;
       }
@@ -347,7 +347,7 @@ export class MergePlayer {
   }
 
   // =========================================================================
-  // Internal — clip loading & transitions
+  // Internal: clip loading & transitions
   // =========================================================================
 
   _recalcBoundaries() {
@@ -363,9 +363,9 @@ export class MergePlayer {
 
   /**
    * Load a specific clip into the video element and seek to localOffset.
-   * @param {number} index      — clip index
-   * @param {number} localTime  — seconds within that clip's trimmed window (0 = trimIn)
-   * @param {boolean} autoplay  — whether to auto-play after loading
+   * @param {number} index: clip index
+   * @param {number} localTime: seconds within that clip's trimmed window (0 = trimIn)
+   * @param {boolean} autoplay: whether to auto-play after loading
    */
   _loadClip(index, localTime = 0, autoplay = false) {
     if (index < 0 || index >= this.clips.length) return;
@@ -539,10 +539,10 @@ export class MergePlayer {
       // Advance to next clip and continue playing
       this._loadClip(nextIdx, 0, true);
     } else if (this.loop) {
-      // Loop enabled — restart the whole sequence from the first clip
+      // Loop enabled: restart the whole sequence from the first clip
       this._loadClip(0, 0, true);
     } else {
-      // End of sequence — park the video at the final kept out-point (it is
+      // End of sequence: park the video at the final kept out-point (it is
       // mid-file here, so it would otherwise keep playing removed audio).
       const ranges = this._getKeptRanges(this.currentClipIndex);
       this.video.pause();
@@ -560,10 +560,10 @@ export class MergePlayer {
       // Advance to next clip and continue playing
       this._loadClip(nextIdx, 0, true);
     } else if (this.loop) {
-      // Loop enabled — restart the whole sequence from the first clip
+      // Loop enabled: restart the whole sequence from the first clip
       this._loadClip(0, 0, true);
     } else {
-      // End of sequence — stay on last frame, paused
+      // End of sequence: stay on last frame, paused
       this.isPlaying = false;
       this.onPlayStateChange(false);
       this._updateTimecodeDisplay(this.totalDuration);
@@ -603,7 +603,7 @@ export class MergePlayer {
   }
 
   // =========================================================================
-  // Scrubber — sizing
+  // Scrubber: sizing
   // =========================================================================
 
   _setupScrubberSize() {
@@ -643,7 +643,7 @@ export class MergePlayer {
   }
 
   // =========================================================================
-  // Scrubber — drawing
+  // Scrubber: drawing
   // =========================================================================
 
   /** True when the app is in light theme (the scrubber flips with it). */
@@ -732,7 +732,7 @@ export class MergePlayer {
       return (s / this.totalDuration) * W;
     };
 
-    // Draw filled progress — only over each clip's kept (non-dimmed) range, so
+    // Draw filled progress: only over each clip's kept (non-dimmed) range, so
     // the fill stops at a clip's trim out-point and resumes at the next clip's
     // trim in-point, matching the playhead instead of painting through the
     // trimmed-away (dimmed) sections.
@@ -807,7 +807,7 @@ export class MergePlayer {
   }
 
   // =========================================================================
-  // Scrubber — interaction
+  // Scrubber: interaction
   // =========================================================================
 
   _bindScrubberEvents() {

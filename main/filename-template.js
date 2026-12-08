@@ -1,5 +1,5 @@
 /**
- * Filename templates — turn a user-configured template string plus export
+ * Filename templates: turn a user-configured template string plus export
  * context into a safe, legal Windows filename.
  *
  * Tokens (case-insensitive, `{token}` syntax):
@@ -15,7 +15,7 @@
  * never crashes or silently drops user input. The result is sanitized to
  * characters Windows allows in filenames.
  *
- * Pure computation — no I/O — so it is unit-testable without mocks.
+ * Pure computation: no I/O, so it is unit-testable without mocks.
  */
 
 /** Characters Windows forbids in filenames (plus control chars). */

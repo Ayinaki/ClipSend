@@ -5,7 +5,7 @@
  *
  * Why this exists: the watermark overlay and the merge retime are the two
  * places where a wrong graph still encodes "successfully". The unit suites mock
- * child_process, so they can only assert the argument arrays — they cannot tell
+ * child_process, so they can only assert the argument arrays: they cannot tell
  * you the logo landed in the wrong corner, that the alpha channel was dropped,
  * or that setpts never retimed anything. This suite runs the graph and looks at
  * the frames.
@@ -378,7 +378,7 @@ whenBundled('FFmpeg render graphs (real bundled binaries)', () => {
 
     test('a muted merge drops the audio branch and still renders', async () => {
       // Muting rebuilds the concat graph with a=0 (no audio inputs at all), so
-      // this is the check that the graph FFmpeg is handed is actually valid —
+      // this is the check that the graph FFmpeg is handed is actually valid:
       // an invalid one only ever fails at runtime, never in the arg builder.
       const outFile = outputFor('merge-muted');
       const result = await new Merger().runMerge([clipWithAudio, clipWithAudio], outFile, null, {

@@ -28,7 +28,7 @@ const path = require('path');
 let mainWindowRef = null;
 let lastCheckState = null; // 'available' | 'not-available'
 // Wiring is process-wide (one autoUpdater, one set of IPC handlers), so a
-// second window must not register the same listeners/handlers again —
+// second window must not register the same listeners/handlers again:
 // ipcMain.handle throws on a duplicate channel.
 let updaterWired = false;
 let updaterIpcRegistered = false;
@@ -144,7 +144,7 @@ function processUpdateAttemptMarker() {
   } catch (e) {
     logUpdater('Failed processing update-attempt marker on start:', e);
     // A malformed marker would otherwise be reprocessed (and re-logged) every
-    // startup — remove it so the failure is reported once.
+    // startup. Remove it so the failure is reported once.
     try { fs.unlinkSync(updateAttemptMarkerPath()); } catch (cleanupErr) { /* ignore */ }
   }
 }
@@ -206,7 +206,7 @@ function wireUpdaterEvents() {
     // before the app closes.
     setTimeout(() => {
       try {
-        // isSilent = false, isForceRunAfter = true — quit, show the NSIS
+        // isSilent = false, isForceRunAfter = true: quit, show the NSIS
         // installer window and let the user complete the update manually
         // (SmartScreen warnings can be clicked through), then relaunch the
         // app once the install finishes.
@@ -268,7 +268,7 @@ function initUpdater(mainWindow) {
 
   // The marker reports how the last install attempt went. It must reach the
   // renderer's `updater:installedResult` listener, and initUpdater runs right
-  // after loadFile() — before that listener necessarily exists. Wait for the
+  // after loadFile(), before that listener necessarily exists. Wait for the
   // page to finish loading, otherwise the one-shot report is consumed and lost.
   const reportAttempt = () => processUpdateAttemptMarker();
   const contents = mainWindow && mainWindow.webContents;

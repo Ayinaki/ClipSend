@@ -3,7 +3,7 @@
  *
  * Unit tests for MergePlayer's click-to-seek mapping (globalSecondsForClientX)
  * and the autoplay-aware seekToGlobal. The mapping is what makes clicking a
- * clip block in the merge timeline land on the exact position clicked — the
+ * clip block in the merge timeline land on the exact position clicked: the
  * same geometry the scrubber bar uses, so both surfaces agree.
  */
 const { MergePlayer } = require('../renderer/merge-player.js');

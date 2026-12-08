@@ -2,7 +2,7 @@ name = "clipsend-feedback"
 main = "feedback-worker.js"
 compatibility_date = "2026-08-04"
 
-# No vars needed — DISCORD_WEBHOOK_URL is set as a secret:
+# No vars needed: DISCORD_WEBHOOK_URL is set as a secret:
 #   wrangler secret put DISCORD_WEBHOOK_URL
 #
 # Per-IP rate limit for the feedback relay: 5 submissions per minute in each

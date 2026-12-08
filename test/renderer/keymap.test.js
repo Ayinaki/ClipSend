@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  *
  * Tests for the remappable keyboard shortcut module (renderer/utils/keymap.js).
- * Pure logic: serialization, matching, overrides — no DOM.
+ * Pure logic: serialization, matching, overrides, no DOM.
  */
 const {
   ACTIONS,
@@ -111,7 +111,7 @@ describe('keymap', () => {
     expect(shouldIgnoreCaptureEvent(fakeEvent('Escape'))).toBe(true);
     expect(shouldIgnoreCaptureEvent(fakeEvent('KeyI', { repeat: true }))).toBe(true);
 
-    // Real bindable keys are never ignored — even with modifiers held.
+    // Real bindable keys are never ignored, even with modifiers held.
     expect(shouldIgnoreCaptureEvent(fakeEvent('KeyI'))).toBe(false);
     expect(shouldIgnoreCaptureEvent(fakeEvent('KeyZ', { ctrl: true }))).toBe(false);
     expect(shouldIgnoreCaptureEvent(fakeEvent('Space'))).toBe(false);

@@ -2,7 +2,7 @@
 
 `ffmpeg.exe`, `ffprobe.exe`, and `gifski.exe` live in this directory and are
 shipped inside the installer, so the app works out of the box (no manual
-downloads for users). The exes are gitignored — download or build them, drop
+downloads for users). The exes are gitignored: download or build them, drop
 them here, and CI/local builds pick them up automatically.
 
 - **`ffmpeg.exe` & `ffprobe.exe`**
@@ -11,7 +11,7 @@ them here, and CI/local builds pick them up automatically.
 ## ⚠️ The 480 MB footprint problem
 
 The stock gyan.dev "essentials" builds (`ffmpeg.exe` + `ffprobe.exe`) are
-**~98 MB each** — together **~196 MB**, roughly 40% of the ~480 MB installed
+**~98 MB each**: together **~196 MB**, roughly 40% of the ~480 MB installed
 app. They ship ~100 libraries ClipSend never touches (cairo, gnutls, libsrt,
 libssh, zmq, avisynth, SDL2, openjpeg, x265, vmaf, rubberband, ...).
 
@@ -20,7 +20,7 @@ encoders (`libx264`, `libaom-av1`, `libsvtav1`, `aac`, `libmp3lame`, `mjpeg`,
 hardware `nvenc`/`qsv`/`amf`), common container demuxers/muxers, and a few
 filters (`trim`, `scale`, `crop`, `concat`, `setpts`...).
 
-### Recommended: build minimal binaries (64 MB total — saves ~130 MB installed)
+### Recommended: build minimal binaries (64 MB total, saves ~130 MB installed)
 
 Measured results (v2.1.1, Aug 2026): `ffmpeg.exe` + `ffprobe.exe` drop from
 **~196 MB to ~64 MB**, the installed footprint (`dist/win-unpacked`) from
@@ -43,7 +43,7 @@ Or run the **"Build Minimal FFmpeg (Windows x64)"** GitHub Actions workflow
 Hardware encoders can be toggled off from the workflow inputs if a dependency
 misbehaves (`BUILD_VPL=0`, `BUILD_NVENC=0`, `BUILD_AMF=0` env flags do the
 same locally). **Intel QSV (oneVPL) is the most likely build friction point**
-when cross-compiling — if the build dies there, rerun with QSV off and export
+when cross-compiling: if the build dies there, rerun with QSV off and export
 those clips with a CPU/hardware encoder you have.
 
 Then copy `ffmpeg.exe` / `ffprobe.exe` over the ones in `bin/` and rebuild.
@@ -58,14 +58,14 @@ Notes:
   SVT-AV1 release breaks the build, bump the tag in `scripts/build-ffmpeg.sh`.
 - The decoder/demuxer lists are deliberately a bit wider than the app's
   own `ALLOWED_EXTENSIONS` (`mp4/mkv/mov/avi/webm`) so odd input files still
-  load — trim `flv/mpegts/ogg` etc. if you want the last few MB back.
+  load: trim `flv/mpegts/ogg` etc. if you want the last few MB back.
 - **AV1 decode needs `libdav1d`.** Current FFmpeg master's native `av1`
   decoder is HW-only (it errors with "Your platform doesn't support hardware
   accelerated AV1 decoding" when no hwaccel initializes), so the minimal
   build MUST include dav1d (`--enable-libdav1d`, pinned to `v1.5.4`).
   Without it, AV1 clips silently fail everywhere: merge thumbnails, trims,
   and re-encodes. libdav1d registers before the native decoder, so the CLI
-  auto-selects it — no app-side changes. The build script also patches an
+  auto-selects it. No app-side changes. The build script also patches an
   off-by-one in `av1dec.c`'s `get_pixel_format()` so `-c:v av1` still works
   as a fallback when dav1d is disabled.
 
