@@ -1826,7 +1826,7 @@ describe('deep-color sources', () => {
 
   test('a tagged 10-bit source tags the output with its own color', () => {
     const plan = calculatePlan(
-      { ...media1080p, pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt709' },
+      { ...media1080p, pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt709', colorSpace: 'bt709' },
       0, 5, settings()
     );
     const args = plan.pass2Args.join(' ');
@@ -1835,6 +1835,37 @@ describe('deep-color sources', () => {
     expect(args).toContain('-color_trc bt709');
     expect(args).toContain('-colorspace bt709');
     expect(plan.warnings.map(w => w.id)).not.toContain('ten-bit-untagged');
+  });
+
+  test('a Display P3 source keeps smpte432 primaries and its own matrix', () => {
+    const plan = calculatePlan(
+      {
+        ...media1080p,
+        pixFmt: 'yuv420p10le',
+        colorTransfer: 'bt709',
+        colorPrimaries: 'smpte432',
+        colorSpace: 'bt709'
+      },
+      0, 5, settings()
+    );
+    const args = plan.pass2Args.join(' ');
+
+    expect(args).toContain('-color_primaries smpte432');
+    expect(args).toContain('-colorspace bt709');
+    // smpte432 is a primaries name, never a -colorspace value.
+    expect(args).not.toContain('-colorspace smpte432');
+  });
+
+  test('a source with no matrix gets primaries and transfer only', () => {
+    const plan = calculatePlan(
+      { ...media1080p, pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt2020' },
+      0, 5, settings()
+    );
+    const args = plan.pass2Args.join(' ');
+
+    expect(args).toContain('-color_primaries bt2020');
+    expect(args).toContain('-color_trc bt709');
+    expect(args).not.toContain('-colorspace');
   });
 
   test('an untagged 10-bit source warns and still plans an export', () => {

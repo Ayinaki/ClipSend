@@ -863,6 +863,7 @@ class Merger {
             // or untagged deep-color source with the planner's own wording.
             colorTransfer: normalizeColorTag(videoStream.color_transfer),
             colorPrimaries: normalizeColorTag(videoStream.color_primaries),
+            colorSpace: normalizeColorTag(videoStream.color_space),
             audioCodec: audioStream ? audioStream.codec_name : null,
             audioSampleRate: audioStream ? parseInt(audioStream.sample_rate, 10) : null,
             audioChannels: audioStream ? audioStream.channels : null,

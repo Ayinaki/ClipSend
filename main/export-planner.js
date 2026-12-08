@@ -169,12 +169,34 @@ function isTenBitSource(mediaInfo) {
   return !!mediaInfo && isTenBitPixelFormat(mediaInfo.pixFmt);
 }
 
+// The names FFmpeg accepts for each color option. Primaries, transfer and
+// matrix are three separate fields with three separate sets of valid values:
+// a Display P3 clip reports smpte432 primaries with a bt709 matrix, and
+// smpte432 is not a -colorspace value at all. FFmpeg rejects the whole export
+// when a tag lands in the wrong option, so each one is checked against its own
+// set and dropped (never substituted) when it is not a known name.
+const VALID_COLOR_PRIMARIES = new Set([
+  'bt709', 'bt470m', 'bt470bg', 'smpte170m', 'smpte240m', 'film',
+  'bt2020', 'smpte428', 'smpte431', 'smpte432', 'ebu3213', 'jedec-p22'
+]);
+const VALID_COLOR_TRANSFERS = new Set([
+  'bt709', 'bt470m', 'bt470bg', 'smpte170m', 'smpte240m', 'linear',
+  'log100', 'log316', 'iec61966-2-4', 'bt1361e', 'iec61966-2-1',
+  'bt2020-10', 'bt2020-12', 'smpte2084', 'smpte428', 'arib-std-b67'
+]);
+const VALID_COLOR_MATRICES = new Set([
+  'gbr', 'bt709', 'fcc', 'bt470bg', 'smpte170m', 'smpte240m', 'ycgco',
+  'bt2020nc', 'bt2020c', 'smpte2085', 'chroma-derived-nc',
+  'chroma-derived-c', 'ictcp'
+]);
+
 /**
  * The color a source declares, when the export can carry the same meaning:
  * both primaries and a transfer function, and a curve that is not HDR. An HDR
  * source is flattened to SDR here, so stamping PQ or HLG on the output would
- * be a lie; the warning covers that case instead. Returns null when the source
- * says nothing usable.
+ * be a lie; the warning covers that case instead. The matrix is its own field
+ * and may be missing; null means the source never stated one. Returns null
+ * when the source says nothing usable.
  */
 function sourceColorDescription(mediaInfo) {
   if (!mediaInfo) return null;
@@ -185,9 +207,23 @@ function sourceColorDescription(mediaInfo) {
   return {
     transfer,
     primaries,
-    // bt2020 needs its non-constant-luminance matrix; every other primaries
-    // name FFmpeg reports is also a valid -colorspace value.
-    space: primaries === 'bt2020' ? 'bt2020nc' : primaries
+    matrix: typeof mediaInfo.colorSpace === 'string' ? mediaInfo.colorSpace : null
+  };
+}
+
+/**
+ * The tags that can actually be written for one source: each field kept only
+ * when it is a name its own FFmpeg option accepts. A matrix the source never
+ * declared stays null, so the output carries two tags instead of a third that
+ * would misstate the pixel values.
+ */
+function sourceColorTags(mediaInfo) {
+  const description = sourceColorDescription(mediaInfo);
+  if (!description) return null;
+  return {
+    primaries: VALID_COLOR_PRIMARIES.has(description.primaries) ? description.primaries : null,
+    transfer: VALID_COLOR_TRANSFERS.has(description.transfer) ? description.transfer : null,
+    matrix: VALID_COLOR_MATRICES.has(description.matrix) ? description.matrix : null
   };
 }
 
@@ -196,27 +232,28 @@ function sourceColorDescription(mediaInfo) {
  * honest to say. Deep-color sources only: an 8-bit yuv420p export already
  * means Rec.709 to every player, while a 10-bit source can carry a wide gamut
  * that would otherwise be left for the player to assume. Every source must
- * agree, so a mixed merge is left untagged instead of stamping one clip's
- * tags on all of them.
+ * agree on all three fields, so a mixed merge is left untagged instead of
+ * stamping one clip's tags on all of them.
  */
 function colorOutputArgs(sources) {
   const list = (Array.isArray(sources) ? sources : [sources]).filter(Boolean);
   if (list.length === 0 || !isTenBitSource(list[0])) return [];
-  const description = sourceColorDescription(list[0]);
-  if (!description) return [];
+  const first = sourceColorTags(list[0]);
+  if (!first) return [];
   const agrees = list.every(source => {
     if (!isTenBitSource(source)) return false;
-    const other = sourceColorDescription(source);
+    const other = sourceColorTags(source);
     return !!other &&
-      other.transfer === description.transfer &&
-      other.primaries === description.primaries;
+      other.primaries === first.primaries &&
+      other.transfer === first.transfer &&
+      other.matrix === first.matrix;
   });
   if (!agrees) return [];
-  return [
-    '-color_primaries', description.primaries,
-    '-color_trc', description.transfer,
-    '-colorspace', description.space
-  ];
+  const args = [];
+  if (first.primaries) args.push('-color_primaries', first.primaries);
+  if (first.transfer) args.push('-color_trc', first.transfer);
+  if (first.matrix) args.push('-colorspace', first.matrix);
+  return args;
 }
 
 /**

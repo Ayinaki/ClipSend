@@ -433,6 +433,56 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(mergedInfo.colorPrimaries).toBe('bt709');
   });
 
+  test('a Display P3 source exports and keeps its primaries with the source matrix', async () => {
+    const p3 = makeClip('display-p3.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 300,
+      pixFmt: 'yuv420p10le',
+      outputArgs: [
+        '-color_trc', 'bt709',
+        '-color_primaries', 'smpte432',
+        '-colorspace', 'bt709',
+        '-x264-params', 'colorprim=smpte432:transfer=bt709:colormatrix=bt709'
+      ]
+    });
+    const info = await probeFile(p3);
+    expect(info.colorPrimaries).toBe('smpte432');
+    expect(info.colorSpace).toBe('bt709');
+
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 20 }));
+    const args = plan.pass2Args.join(' ');
+    expect(args).toContain('-color_primaries smpte432');
+    expect(args).toContain('-colorspace bt709');
+    expect(args).not.toContain('-colorspace smpte432');
+
+    // The old derivation passed smpte432 as -colorspace and FFmpeg refused the
+    // whole export, so a real encode is the check that matters.
+    const outputPath = path.join(dir, 'display-p3-out.mp4');
+    const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+    expect(result.success).toBe(true);
+
+    const exported = await probeFile(outputPath);
+    expect(exported.colorPrimaries).toBe('smpte432');
+    expect(exported.colorSpace).toBe('bt709');
+  });
+
+  test('a tagged source with no matrix exports without a colorspace tag', async () => {
+    const noMatrix = makeClip('no-matrix.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 300,
+      pixFmt: 'yuv420p10le',
+      outputArgs: ['-color_trc', 'bt709', '-color_primaries', 'bt709']
+    });
+    const info = await probeFile(noMatrix);
+    expect(info.colorPrimaries).toBe('bt709');
+
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 20 }));
+    expect(plan.pass2Args.join(' ')).not.toContain('-colorspace');
+
+    const outputPath = path.join(dir, 'no-matrix-out.mp4');
+    const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+    expect(result.success).toBe(true);
+    expect(fs.existsSync(outputPath)).toBe(true);
+  });
+
   test('an untagged 10-bit source warns and still exports', async () => {
     const untagged = makeClip('deep-color-untagged.mp4', {
       w: 320, h: 240, seconds: 1, freq: 360, pixFmt: 'yuv420p10le'
