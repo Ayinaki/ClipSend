@@ -1,5 +1,13 @@
 window.changelogData = [
   {
+    "version": "v2.6.3: HDR Warnings & Color Tags",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Merging clips from an HDR source now tells you the export is 8-bit SDR, instead of converting the range without a word. The warning appears when the merge actually re-encodes, since a lossless merge keeps the original streams as they are.",
+      "Feature: 10-bit clips now keep a statement of what their colors mean. When the source declares its color primaries and transfer function, the export tags the output with them, and when it declares none, ClipSend warns that players will have to fall back to their own guess rather than choosing one for you."
+    ]
+  },
+  {
     "version": "v2.6.2: DTS & ProRes Support",
     "date": "December 2026",
     "changes": [
