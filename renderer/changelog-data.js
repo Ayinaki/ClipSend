@@ -1,5 +1,16 @@
 window.changelogData = [
   {
+    "version": "v2.6.1: Merge Integrity & Leftover FFmpeg",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Merging clips that differ in container, time base, rotation or pixel aspect now re-encodes instead of joining them into a file that plays wrong. Two silent clips no longer come out with an empty audio track, and a rotated phone clip is measured by its upright frame when ClipSend picks a canvas and places a watermark.",
+      "Fix: When the export destination cannot be replaced, ClipSend keeps the finished file under a recovered name and tells you where it is, instead of deleting your only complete copy. A junction or subst alias of the source is recognised too, so an export cannot rename over the clip it is still reading.",
+      "Fix: A source whose codec the bundled FFmpeg cannot decode is refused before the encode starts, with the codec named, instead of failing partway through. HDR clips now warn that the export is SDR.",
+      "Fix: Several clips selected in Explorer join into one merge more reliably, and Best Quality GIF no longer chases a size limit you did not set. A cancelled merge stops its probe, and an empty file left by a crash is cleaned up at startup.",
+      "Fix: If ClipSend is closed while FFmpeg is encoding, the next launch ends that leftover FFmpeg instead of leaving it to run to completion."
+    ]
+  },
+  {
     "version": "v2.6.0: Explorer Right-Click",
     "date": "December 2026",
     "changes": [
