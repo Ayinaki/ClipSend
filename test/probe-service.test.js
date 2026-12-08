@@ -132,7 +132,8 @@ describe('probeFile', () => {
           r_frame_rate: '30/1',
           pix_fmt: 'yuv420p10le',
           color_transfer: 'smpte2084',
-          color_primaries: 'bt2020'
+          color_primaries: 'bt2020',
+          color_space: 'bt2020nc'
         }
       ]
     });
@@ -144,6 +145,8 @@ describe('probeFile', () => {
     expect(info.colorTransfer).toBe('smpte2084');
     expect(info.colorPrimaries).toBe('bt2020');
     expect(info.pixFmt).toBe('yuv420p10le');
+    // Primaries and matrix are separate declarations and must stay separate.
+    expect(info.colorSpace).toBe('bt2020nc');
   });
 
   test('leaves the color tags null when the stream never declared them', async () => {

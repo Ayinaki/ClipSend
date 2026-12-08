@@ -326,6 +326,10 @@ async function probeFile(filePath) {
     // mapping, so the planner needs them to warn before the range is lost.
     colorTransfer: normalizeColorTag(videoStream.color_transfer),
     colorPrimaries: normalizeColorTag(videoStream.color_primaries),
+    // The matrix is a separate declaration from the primaries. A Display P3
+    // clip is smpte432 primaries over a bt709 matrix, so the planner must
+    // never read one as the other when it tags the export.
+    colorSpace: normalizeColorTag(videoStream.color_space),
     // The pixel format carries the bit depth. A 10-bit source that declares no
     // primaries or transfer leaves the export nothing to tag, so the planner
     // needs both the depth and the tags to tell that case apart.
