@@ -154,7 +154,7 @@ A graphite-and-teal system: cool near-black neutrals, a single accent hue in two
 - **Graphite Panel** (#141414): sidebar panels, dropdown menus (surface-2).
 - **Graphite Tooltip** (#2a2a2a): tooltips, chips (surface-3).
 - **Graphite Stage** (#050505): the video stage and letterbox, darker than everything, in both themes.
-- **Text**: white (#ffffff) primary, #bbbbbb secondary, #888888 tertiary, #888888 muted (4.9:1 on #1a1a1a). In light: #1c1c1c primary, #555555 secondary, #717171 tertiary and muted (4.88:1 on white, 4.68:1 on the #fafafa sidebar panels — the AA floor for these).
+- **Text**: white (#ffffff) primary, #bbbbbb secondary, #888888 tertiary, #888888 muted (4.9:1 on #1a1a1a). In light: #1c1c1c primary, #555555 secondary, #717171 tertiary and muted (4.88:1 on white, 4.68:1 on the #fafafa sidebar panels, the AA floor for these).
 - **Borders**: #2a2a2a soft (panel-border), #444444 strong (border-strong, focus-adjacent edges, modal outlines).
 - **Hover fills**: solid #333333, soft rgba(255,255,255,0.08).
 

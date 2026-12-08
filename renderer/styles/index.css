@@ -1,6 +1,6 @@
 /* OpenDyslexic (SIL OFL 1.1, see renderer/fonts/OFL.txt): the accessibility
    font option in Settings. Bundled locally because the app is offline and
-   Windows-only — no font CDN. Swapped in via html[data-font] below. */
+   Windows-only, no font CDN. Swapped in via html[data-font] below. */
 @font-face {
   font-family: 'OpenDyslexic';
   src: url('../fonts/OpenDyslexic-Regular.ttf') format('truetype');
@@ -19,7 +19,7 @@
   --panel-bg: #1a1a1a;
   --panel-border: #2a2a2a;
   --text-color: #cccccc;
-  --text-muted: #888888; /* #888 on #1a1a1a = 4.9:1 (AA) — #777 was 3.9:1 once muted text hit the 11px floor */
+  --text-muted: #888888; /* #888 on #1a1a1a = 4.9:1 (AA): #777 was 3.9:1 once muted text hit the 11px floor */
   /* One accent hue, used everywhere (color-consistency lock): a calm teal.
      Two working shades of the same hue: the brighter accent for chrome
      (rings, sliders, overlays, fills) and a deeper success shade for filled
@@ -29,7 +29,7 @@
        white on #00796b = 5.3:1 (AA)   white on #00685c = 6.7:1 (AA)
        #ef5350 error on dark = 5.2:1 (AA)   #999 on #1a1a1a = 6.1:1 (AA)
        light theme: #757575 muted/tertiary on #ffffff = 4.61:1 (AA),
-       #d32f2f error on #ffffff = 4.98:1 (AA) — #888/#999/#ef5350 all failed there
+       #d32f2f error on #ffffff = 4.98:1 (AA). #888/#999/#ef5350 all failed there
   */
   --accent-color: #2ba87e;
   --accent-hover: #23946d;
@@ -63,7 +63,7 @@
   --hover-bg: #333333;
   --hover-bg-soft: rgba(255, 255, 255, 0.08);
   --disabled-bg: #333333;
-  --disabled-text: #9c9c9c; /* 4.6:1 on #333333 — tertiary (#888) was 3.6:1 */
+  --disabled-text: #9c9c9c; /* 4.6:1 on #333333, tertiary (#888) was 3.6:1 */
   --scrollbar-thumb: #444444;
   --inset-bg: rgba(0, 0, 0, 0.35);
   --stage-bg: #050505;
@@ -71,7 +71,7 @@
   --btn-secondary-bg: #333333;
   --btn-secondary-hover: #444444;
   --kbd-bg: #222222;
-  /* Custom dropdown chevron (data-URI — CSS vars can't reach into SVGs, so
+  /* Custom dropdown chevron (data-URI: CSS vars can't reach into SVGs, so
      each theme ships its own stroke color matching --text-secondary). */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23bbbbbb' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   color-scheme: dark;
@@ -115,7 +115,7 @@ html[data-font="opendyslexic"] {
   --hover-bg: #e2e2e2;
   --hover-bg-soft: rgba(0, 0, 0, 0.06);
   --disabled-bg: #e8e8e8;
-  --disabled-text: #646464; /* 4.83:1 on #e8e8e8 — tertiary (#717171) was 4.0:1 */
+  --disabled-text: #646464; /* 4.83:1 on #e8e8e8, tertiary (#717171) was 4.0:1 */
   --scrollbar-thumb: #c0c0c0;
   --inset-bg: rgba(0, 0, 0, 0.05);
   --stage-bg: #e6e6e6;
@@ -332,7 +332,7 @@ body {
 
 /* While the merge clip list shows only its empty drag-drop hint, drop the
    reserved scrollbar gutter so the dashed box stretches edge-to-edge and
-   stays centered in the panel — otherwise the 10px right-side gutter makes
+   stays centered in the panel. Otherwise the 10px right-side gutter makes
    it sit ~5px left of center. Clips appearing re-enable the stable gutter
    (via :has no longer matching), so the list never jumps once it overflows. */
 #merge-clip-list:has(> #merge-empty-list) {
@@ -781,7 +781,7 @@ select option:disabled {
 }
 
 /* Compact transport-bar variant (matches select.speed-select). The 11px mono
-   "1×" read as "1x" — the Consolas × glyph is tiny at that size — so the
+   "1×" read as "1x". The Consolas × glyph is tiny at that size, so the
    speed value gets the same size + tracking as the timecode readouts. */
 .cs-dropdown.speed .cs-dropdown-btn {
   font-family: var(--font-mono);
@@ -803,7 +803,7 @@ select option:disabled {
 .cs-dropdown-menu {
   position: fixed;
   z-index: 2000; /* above .modal-overlay (1000) and everything else */
-  /* border-box so the inline min-width (button width) is the TOTAL width —
+  /* border-box so the inline min-width (button width) is the TOTAL width:
      content-box used to add padding+border on top, making every menu 10px
      wider than its button and lunge to the right of it. */
   box-sizing: border-box;
@@ -830,7 +830,7 @@ select option:disabled {
   cursor: pointer;
 }
 /* The option text itself: centered when it fits, left-aligned (with
-   ellipsis) when it doesn't — mirrors .cs-dropdown-label so short option
+   ellipsis) when it doesn't: mirrors .cs-dropdown-label so short option
    labels sit centered under the button's centered label. */
 .cs-dropdown-option-text {
   display: block;
@@ -1159,7 +1159,7 @@ select option:disabled {
 .merge-clip-meta {
   font-size: 11px;
   color: var(--text-secondary);
-  /* Keep list items a consistent single line — the trim range must not wrap
+  /* Keep list items a consistent single line. The trim range must not wrap
      the item taller (which made the clip list grow a scrollbar and made the
      sidebar look like it was shrinking when trims were edited). */
   white-space: nowrap;
@@ -1237,7 +1237,7 @@ select option:disabled {
   border: 1px solid var(--panel-border);
   border-radius: 4px;
   /* Blocks are video frames: keep a dark backing so the overlay text (index
-     chip, duration label) stays legible in BOTH themes — a light backing with
+     chip, duration label) stays legible in BOTH themes: a light backing with
      no thumbnail loaded would leave white-on-light text. */
   background-color: #1a1a1a;
   background-size: cover;
@@ -1637,7 +1637,7 @@ select option:disabled {
 /* Video & Timeline Area */
 .video-container {
   flex: 1;
-  /* Soft letterbox backdrop instead of flat black — the video floats on a
+  /* Soft letterbox backdrop instead of flat black: the video floats on a
      subtle blue-tinted vignette so the frame edges read clearly. */
   background: radial-gradient(ellipse at center, #11161c 0%, #000 72%);
   display: flex;
@@ -1976,7 +1976,7 @@ select option:disabled {
   border-color: transparent;
 }
 
-/* Loop toggle — teal fill + ring when active so the state is obvious. */
+/* Loop toggle: teal fill + ring when active so the state is obvious. */
 .transport-btn.loop-btn.active {
   background: rgba(43, 168, 126, 0.22);
   color: var(--timecode-color);
@@ -2118,7 +2118,7 @@ select.speed-select:hover {
 /* Tiny count pill over the titlebar warning button (same muted amber family).
    The badge anchors to the warning button's top-right corner, overlapping the
    icon like a classic notification badge. The button is a flex container, so
-   the icon is centered and the badge (absolute) sits ON its corner — never
+   the icon is centered and the badge (absolute) sits ON its corner, never
    detached at the window edge. Clearance: 5px below the window top + 1px ring
    keeps it fully inside the frameless window at any zoom. */
 .titlebar-warning-count {
@@ -2290,12 +2290,12 @@ select.speed-select:hover {
   transform-origin: top center;
   /* Exit fade on mouse-leave only. The entrance is an animation (below)
      because transitions won't re-trigger when the class is removed and
-     re-added within the same frame — which is exactly what happens when
+     re-added within the same frame, which is exactly what happens when
      sliding straight from one button to its neighbour. */
   transition: opacity 90ms ease-out, transform 90ms ease-out;
 }
 
-/* Pointer arrow (rotated square) — offset via --arrow-x so the tip always
+/* Pointer arrow (rotated square): offset via --arrow-x so the tip always
    points at the hovered button even when the bubble is edge-clamped. */
 .tooltip-bubble::before {
   content: '';
@@ -2331,7 +2331,7 @@ select.speed-select:hover {
 /* Modal Overlay */
 .modal-overlay {
   position: absolute;
-  /* Full-window dim/blur — reaching the title bar too, so the backdrop never
+  /* Full-window dim/blur, reaching the title bar too, so the backdrop never
      leaves a crisp strip above the dialog. Trade-off: the title bar (drag
      region + window controls) is inert while a modal is open, which is
      standard modal behavior. */
@@ -2449,7 +2449,7 @@ select.speed-select:hover {
 .settings-grid-full {
   grid-column: 1 / -1;
 }
-/* Section labels give the flat setting list structure — the trailing hairline
+/* Section labels give the flat setting list structure: the trailing hairline
    visually separates each group (General / Video Export / Appearance /
    Filenames) without adding box borders. */
 .settings-section-title {
@@ -2840,7 +2840,7 @@ select.speed-select:hover {
 }
 
 /* --- Keyboard shortcut editor (Settings) --- */
-/* Two-column rows (label left, key button right) — compact enough that the
+/* Two-column rows (label left, key button right), compact enough that the
    full action list fits without scrolling. Clicking a key button arms
    capture; the button then pulses accent and reads "Press a key…". */
 .shortcut-edit-row {
@@ -2902,7 +2902,7 @@ select.speed-select:hover {
 
 
 /* Theme "fade" transition: when the theme flips, a wash of the OLD theme's
-   background color fades out (0.6 -> 0) over the new theme — a quick,
+   background color fades out (0.6 -> 0) over the new theme: a quick,
    unobtrusive crossfade instead of an instant snap. Built by
    renderer/utils/theme-fade.js; the color rides in an inline --fade-color so
    the theme swap doesn't repaint the wash. */

@@ -33,6 +33,7 @@ const { promoteFile } = require('./output-path');
  *   wantsAv1: boolean,
  *   postResolution: string|null,
  *   postTargetSizeMB: number|null,
+ *   colorArgs: string[],
  *   sizeRetryable: boolean,
  *   isWebmRetry: boolean,
  *   needsPostConvert: boolean
@@ -52,6 +53,9 @@ function planMergePostConvert(options = {}) {
   // A muted merge has no audio stream; the size budget must not reserve room
   // for one. Defaults to true for callers that do not know.
   const hasAudio = options.hasAudio !== false;
+  // Explicit color tags for the converted output, worked out once by the
+  // caller from the clips' own probes (see colorOutputArgs).
+  const colorArgs = Array.isArray(options.colorArgs) ? options.colorArgs : [];
 
   // GIF/MP3 conversions are not bitrate-driven, so they never retry.
   const sizeRetryable = !!postTargetSizeMB && (postFormat === 'mp4' || postFormat === 'webm');
@@ -75,6 +79,7 @@ function planMergePostConvert(options = {}) {
     postResolution,
     postTargetSizeMB,
     hasAudio,
+    colorArgs,
     sizeRetryable,
     isWebmRetry,
     needsPostConvert
@@ -154,6 +159,7 @@ function createMergeConverter({
           codec: plan.postCodec,
           encoder,
           hasAudio: plan.hasAudio,
+          colorArgs: plan.colorArgs,
           finalPath: attemptFinal,
           // A later size attempt still needs its input. The final attempt (or
           // the only one) lets the merger drop the intermediate as usual.
@@ -313,6 +319,7 @@ function createMergeConverter({
       codec: plan.postCodec,
       encoder: shrinkEncoder,
       hasAudio: plan.hasAudio,
+      colorArgs: plan.colorArgs,
       finalPath: result.filePath,
       onProgress: onProgress
         ? (pct) => onProgress(Math.round(pct), `Re-encoding to fit ${plan.postTargetSizeMB} MB...`)

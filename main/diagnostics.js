@@ -4,7 +4,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 /**
- * Diagnostics report — the contents of the "Export diagnostics" support file.
+ * Diagnostics report: the contents of the "Export diagnostics" support file.
  *
  * WHY a flat text report: the feedback dialog lets a user describe a problem,
  * but without the version, the FFmpeg build, and the last export's stderr the
@@ -145,7 +145,7 @@ function redactSettings(settings) {
 
 /**
  * Build the report body. Pure: no I/O, no Electron, no clock reads beyond the
- * default timestamp — so tests can pin every value.
+ * default timestamp, so tests can pin every value.
  *
  * @param {Object} [parts]
  * @returns {string}

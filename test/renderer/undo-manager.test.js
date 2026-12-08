@@ -20,7 +20,7 @@ describe('createUndoManager', () => {
     expect(mgr.redo('S1')).toBe('S2');
     expect(mgr.redo('S2')).toBeUndefined();
 
-    // The cycle is repeatable — undo again returns the pre-edit snapshots.
+    // The cycle is repeatable: undo again returns the pre-edit snapshots.
     expect(mgr.undo('S2')).toBe('S1');
     expect(mgr.redo('S1')).toBe('S2');
   });

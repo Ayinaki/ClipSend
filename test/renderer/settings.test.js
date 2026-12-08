@@ -228,7 +228,7 @@ describe('settings controller', () => {
   test('theme change starts the fade; the startup apply does not', async () => {
     const settings = createSettingsController({ api, elements: els, timeline });
     await settings.load();
-    // The very first apply (startup) must not animate — prev is undefined.
+    // The very first apply (startup) must not animate: prev is undefined.
     expect(fadeTheme).not.toHaveBeenCalled();
 
     els.theme.value = 'light';
@@ -523,7 +523,7 @@ describe('settings controller', () => {
       expect(btn.classList.contains('conflict')).toBe(true);
       expect(api.calls.setSetting.length).toBe(setSettingCalls); // nothing persisted
 
-      // Still recording — the next valid key is accepted.
+      // Still recording: the next valid key is accepted.
       pressKey('KeyJ');
       expect(getKeyBtn('setIn').textContent).toBe('J');
       expect(api.calls.setSetting[api.calls.setSetting.length - 1][1].setIn).toBe('KeyJ');

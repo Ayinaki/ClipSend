@@ -165,7 +165,7 @@ function padSegments(segments, paddingSec, scanStartSec, scanEndSec, minSegmentS
  * @param {number} [options.minSilenceSec=0.35] - shortest run worth trimming
  * @returns {{startSec:number,endSec:number,leadingSilenceSec:number,trailingSilenceSec:number,trimmedSec:number,hasSilence:boolean}|null}
  *   null when there is nothing measurable to analyze (no peaks, or a duration
- *   that isn't a positive number) — callers treat that as "nothing to do".
+ *   that isn't a positive number). Callers treat that as "nothing to do".
  */
 function detectSilenceBounds(peaks, clipDurationSec, options = {}) {
   if (!peaks || typeof peaks.length !== 'number' || peaks.length === 0) return null;
@@ -450,8 +450,8 @@ async function detectDeadAir(filePath, audioIndex, clipDurationSec, options = {}
 /**
  * Detect silence for a file by reusing its waveform envelope.
  *
- * Resolves to null when the peaks can't be produced — no audio track, an
- * unreadable file, a missing FFmpeg — because "Tighten" should simply do
+ * Resolves to null when the peaks can't be produced: no audio track, an
+ * unreadable file, a missing FFmpeg. "Tighten" should simply do
  * nothing in those cases rather than raising an error dialog over a
  * convenience action. Throws when track timing was supplied without a usable
  * duration, rather than guessing a span that could cut real audio.

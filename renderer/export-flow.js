@@ -1,5 +1,5 @@
 // Export flow helpers: converting a calculated plan into title-bar display
-// values and assembling the warning list. Pure functions — no DOM, no IPC —
+// values and assembling the warning list. Pure functions, no DOM, no IPC,
 // so they are trivially unit-testable.
 
 /**
@@ -100,7 +100,7 @@ export function buildPlanWarnings(plan, { isVFR, outputFormat, trimDuration, tar
     warnings.push({
       id: 'no_video_frames',
       title: 'Trim has no video frames',
-      body: 'The trim In point is past the end of the video track — this export would contain no video (audio only). Move the In point earlier or pick a shorter range.'
+      body: 'The trim In point is past the end of the video track: this export would contain no video (audio only). Move the In point earlier or pick a shorter range.'
     });
   }
 

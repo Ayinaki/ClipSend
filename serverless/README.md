@@ -72,7 +72,7 @@ Even with the secret tucked into the worker, harden the channel:
 - **Webhook-only permissions:** keep the webhook pointed at a channel that is
   `@everyone` read-only (no `Send Messages` permission for members) so only
   the webhook can post there. Do this in the channel's **Permissions**.
-- **Don't grant the webhook `Manage Webhooks` / admin scopes** — it only
+- **Don't grant the webhook `Manage Webhooks` / admin scopes**: it only
   needs the default "Send Messages" intent (Discord enforces this per-scope
   token; the copied URL only carries what you grant).
 - **Disable link previews / webhook mentions abuse** if spam ever appears.
@@ -104,7 +104,7 @@ will ever need. No payment method is required to deploy.
 
 ## Privacy note
 
-This changes nothing about what data is sent — the app already submits only
+This changes nothing about what data is sent: the app already submits only
 the text you type (type, message, optional contact, app version). It only
 changes *how* that text reaches Discord. `PRIVACY.md` has been updated to
 reflect the proxy.

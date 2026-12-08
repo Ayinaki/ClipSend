@@ -3,7 +3,7 @@
  *
  * The ClipSend desktop app POSTs feedback JSON here instead of calling the
  * Discord webhook directly. The webhook URL is stored ONLY as a Cloudflare
- * Worker secret (env.DISCORD_WEBHOOK_URL) — it never ships inside the
+ * Worker secret (env.DISCORD_WEBHOOK_URL): it never ships inside the
  * installer, never appears in the repo, and can be rotated without shipping
  * a new build.
  *
@@ -202,7 +202,7 @@ export default {
     let { type, message, contact, version } = payload || {};
 
     if (typeof message !== 'string' || message.trim().length < 10) {
-      return json({ success: false, error: 'Message too short — please add more detail.' }, 400);
+      return json({ success: false, error: 'Message too short. Please add more detail.' }, 400);
     }
     if (message.length > MAX_MESSAGE_LENGTH) {
       message = message.substring(0, MAX_MESSAGE_LENGTH) + '...';

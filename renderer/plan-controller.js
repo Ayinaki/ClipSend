@@ -60,7 +60,7 @@ export function createPlanScheduler({
   /**
    * Queue a recompute. Coalesces: a burst of calls inside the debounce window
    * results in exactly one run. Returns false when the request was dropped
-   * because an export is running (it will not be replayed later — the export
+   * because an export is running (it will not be replayed later: the export
    * finishing re-schedules on its own).
    */
   function schedule() {

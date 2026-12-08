@@ -21,7 +21,7 @@ import {
 
 // The transport volume slider now doubles as the EXPORT audio gain (see
 // export-planner's normalizeAudio): what you hear in the preview is what the
-// exported file sounds like. That only stays sane with unity as the default —
+// exported file sounds like. That only stays sane with unity as the default:
 // a 0.6 default would silently attenuate every export by ~4.4 dB.
 const DEFAULT_VOLUME = 1;
 
@@ -154,7 +154,7 @@ export function createSettingsController(context) {
   /**
    * Resolve a theme choice to the concrete light/dark value. 'auto' follows
    * the OS prefers-color-scheme; when matchMedia is unavailable (old
-   * environments, tests) it resolves to dark — the app's historical default.
+   * environments, tests) it resolves to dark: the app's historical default.
    */
   function resolveTheme(value) {
     if (value === 'light') return 'light';
@@ -174,7 +174,7 @@ export function createSettingsController(context) {
   function applyTheme(value) {
     const themeValue = resolveTheme(value);
     const prev = document.documentElement.dataset.theme;
-    // Fade only real changes — prev is undefined on the very first apply
+    // Fade only real changes: prev is undefined on the very first apply
     // (startup), so there's no flash at launch. The outgoing color is
     // captured BEFORE the swap so the wash fades the old theme out over the
     // new one.
@@ -274,7 +274,7 @@ export function createSettingsController(context) {
 
     // The writes above (codec, theme, hwAccel) are plain property assignments
     // that dispatch no 'change', so re-render every custom dropdown label to
-    // match — otherwise the button shows its HTML default until reopened.
+    // match. Otherwise the button shows its HTML default until reopened.
     refreshAllSelects();
   }
 
@@ -401,7 +401,7 @@ export function createSettingsController(context) {
 
   // --- Keyboard shortcut editor (capture-based) ---
   // Each action gets a key button; clicking it arms recording and the next
-  // non-modifier keypress (or combo) becomes the binding. No dropdowns — the
+  // non-modifier keypress (or combo) becomes the binding. No dropdowns: the
   // user presses the key they want instead of hunting through a menu.
   const shortcutKeyBtns = {};  // action id -> its key button
   const shortcutValues = {};   // action id -> binding value ('' = unbound)
@@ -528,7 +528,7 @@ export function createSettingsController(context) {
   }
 
   /** The current {action: value} map from the editor's key buttons. Every
-      action is included so 'None' ('' — explicitly unbound) survives
+      action is included so 'None' ('', explicitly unbound) survives
       persistence; mergeBindings treats a missing action as default and
       '' as unbound. */
   function collectShortcutOverrides() {

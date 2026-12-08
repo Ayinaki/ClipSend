@@ -1,8 +1,8 @@
 /**
  * Unit tests for the live-plan scheduler (renderer/plan-controller.js).
  *
- * The scheduler owns only the policy around a recompute — debounce, coalescing,
- * and suspend-during-export — with timers injected, so these tests drive time by
+ * The scheduler owns only the policy around a recompute: debounce, coalescing,
+ * and suspend-during-export, with timers injected, so these tests drive time by
  * hand instead of waiting on it. That policy is what keeps a trim drag from
  * firing an IPC plan call per pointer event.
  */

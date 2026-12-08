@@ -1,14 +1,14 @@
 /**
- * Timeline — canvas-based timeline with playhead and draggable in/out trim handles.
+ * Timeline: canvas-based timeline with playhead and draggable in/out trim handles.
  *
  * Layout (vertical pixel zones within the canvas):
  *
  *   ┌─────────────────────────────────────────────┐
- *   │  Handle zone (top)  — in/out bracket caps   │  HANDLE_HEIGHT
+ *   │  Handle zone (top)  : in/out bracket caps   │  HANDLE_HEIGHT
  *   ├─────────────────────────────────────────────┤
- *   │  Track zone         — filled bar + trim     │  TRACK_HEIGHT
+ *   │  Track zone         : filled bar + trim     │  TRACK_HEIGHT
  *   ├─────────────────────────────────────────────┤
- *   │  Handle zone (bot)  — in/out bracket caps   │  HANDLE_HEIGHT
+ *   │  Handle zone (bot)  : in/out bracket caps   │  HANDLE_HEIGHT
  *   └─────────────────────────────────────────────┘
  *
  *   A thin playhead line spans the full height of the canvas.
@@ -87,9 +87,9 @@ export class Timeline {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {object} callbacks
-   * @param {function(number)} callbacks.onSeek        — user clicked/dragged playhead
-   * @param {function(segments, activeId)} callbacks.onSegmentChange — trim boundary changed
-   * @param {function()} callbacks.onBeforeEdit — called before a mutating gesture (handle drag / trash)
+   * @param {function(number)} callbacks.onSeek: user clicked/dragged playhead
+   * @param {function(segments, activeId)} callbacks.onSegmentChange: trim boundary changed
+   * @param {function()} callbacks.onBeforeEdit: called before a mutating gesture (handle drag / trash)
    */
   constructor(canvas, callbacks = {}) {
     this.canvas = canvas;
@@ -132,7 +132,7 @@ export class Timeline {
 
     // Overlay state
     this.isPlaying = false;
-    this._hoverHandle = null;   // { type, id } — trim handle currently hovered
+    this._hoverHandle = null;   // { type, id }: trim handle currently hovered
     this._stripePattern = null;
 
     this._setupSize();
@@ -1061,7 +1061,7 @@ export class Timeline {
       this._scheduleRedraw();
     }
 
-    // Ctrl+drag pans the view when zoomed in — but only on plain body/empty
+    // Ctrl+drag pans the view when zoomed in, but only on plain body/empty
     // hits; handles and trash keep their normal behavior even with Ctrl held.
     if (e.ctrlKey && this.zoom > 1 && hit.type !== 'in' && hit.type !== 'out') {
       this._dragging = { type: 'pan', startX: x, startViewStart: this._viewStart };

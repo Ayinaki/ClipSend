@@ -13,7 +13,7 @@ if (ffmpegPath.includes('app.asar')) {
 }
 
 /**
- * GifExporter — orchestrates FFmpeg y4m extraction and Gifski iterative encoding.
+ * GifExporter: orchestrates FFmpeg y4m extraction and Gifski iterative encoding.
  */
 class GifExporter {
   constructor() {

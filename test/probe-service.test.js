@@ -143,6 +143,7 @@ describe('probeFile', () => {
     const info = await probeFile('C:\\hdr.mp4');
     expect(info.colorTransfer).toBe('smpte2084');
     expect(info.colorPrimaries).toBe('bt2020');
+    expect(info.pixFmt).toBe('yuv420p10le');
   });
 
   test('leaves the color tags null when the stream never declared them', async () => {

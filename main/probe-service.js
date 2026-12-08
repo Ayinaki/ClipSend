@@ -296,7 +296,7 @@ async function probeFile(filePath) {
 
   // Video track length, which can be shorter than the container/audio
   // duration (music files with a short cover-art video). A trim that starts
-  // at or past this encodes zero frames — surfaced as an early warning.
+  // at or past this encodes zero frames, surfaced as an early warning.
   // Normalize to undefined when absent/unparseable ('N/A') so downstream
   // checks treat it as unknown rather than NaN.
   let videoDuration;
@@ -326,6 +326,10 @@ async function probeFile(filePath) {
     // mapping, so the planner needs them to warn before the range is lost.
     colorTransfer: normalizeColorTag(videoStream.color_transfer),
     colorPrimaries: normalizeColorTag(videoStream.color_primaries),
+    // The pixel format carries the bit depth. A 10-bit source that declares no
+    // primaries or transfer leaves the export nothing to tag, so the planner
+    // needs both the depth and the tags to tell that case apart.
+    pixFmt: videoStream.pix_fmt || null,
     videoTimeBase: videoStream.time_base || null,
     audioTimeBase: audioStreams.length > 0 ? (audioStreams[0].time_base || null) : null,
     videoCodec: videoStream.codec_name,
@@ -446,5 +450,7 @@ module.exports = {
   normalizeSampleAspectRatio,
   parseDecoderCapabilities,
   detectAvailableDecoders,
-  assertCodecsDecodable
+  assertCodecsDecodable,
+  // Shared with the merger's own probe so both read color tags the same way.
+  normalizeColorTag
 };

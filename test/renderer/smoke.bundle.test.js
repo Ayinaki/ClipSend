@@ -1061,7 +1061,7 @@ describe('built renderer bundle (smoke)', () => {
     await flushAsync();
 
     // The failure must render in the app's own modal, with the raw ffmpeg
-    // tail available under "Technical details" — never a native alert.
+    // tail available under "Technical details", never a native alert.
     expect(modal.style.display).toBe('flex');
     expect(document.getElementById('error-modal-title').textContent).toBe('Merge failed');
     expect(document.getElementById('error-modal-message').textContent).toBe('boom');

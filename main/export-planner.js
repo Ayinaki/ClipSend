@@ -1,5 +1,5 @@
 /**
- * ExportPlanner — Computes a deterministic 2-pass FFmpeg encoding plan.
+ * ExportPlanner: Computes a deterministic 2-pass FFmpeg encoding plan.
  *
  * Encoder selection is delegated to encoder-profiles.js: given the user's
  * hardware-acceleration preference, the chosen video codec (H.264 / AV1),
@@ -19,7 +19,7 @@
  *   4. Builds exact FFmpeg argument arrays for pass 1 and pass 2.
  *   5. Returns warnings for impossible or poor-quality scenarios.
  *
- * IMPORTANT: This module is pure computation — no I/O, no spawning.
+ * IMPORTANT: This module is pure computation: no I/O, no spawning.
  *            It is fully unit-testable with no mocks required.
  */
 
@@ -66,7 +66,7 @@ const SAFETY_MARGIN = 0.95;
 const SVT_SAFETY_FACTOR = 0.92;
 
 /**
- * Muxing overhead reserve — fraction of the safe budget set aside for
+ * Muxing overhead reserve: fraction of the safe budget set aside for
  * MP4 container headers, moov atom, and faststart relocation.
  * 1.5% is a conservative estimate that covers most files.
  */
@@ -96,9 +96,9 @@ const DEFAULT_AUDIO_BITRATE_KBPS = 128;
  * refused with a nonsense error (the message blamed the clip duration, which
  * was fine).
  *
- * Audio is the negotiable side of a tight budget — nobody needs 128 kbps
+ * Audio is the negotiable side of a tight budget: nobody needs 128 kbps
  * stereo to follow speech in a size-capped clip, and a quarter of the budget
- * is plenty for AAC — so the split caps audio here and hands the rest to the
+ * is plenty for AAC, so the split caps audio here and hands the rest to the
  * video, which is what the viewer actually looks at.
  */
 const AUDIO_BUDGET_SHARE = 0.25;
@@ -152,6 +152,107 @@ function hdrTransferName(mediaInfo) {
   if (transfer === 'smpte2084') return 'PQ';
   if (transfer === 'arib-std-b67') return 'HLG';
   return null;
+}
+
+/**
+ * True for a pixel format with ten bits per channel (yuv420p10le, gbrp10le,
+ * p010le, and their big-endian spellings). Eight-bit yuv420p is the only depth
+ * the exporters write, so a deeper source is quantized on the way out.
+ */
+function isTenBitPixelFormat(pixFmt) {
+  if (typeof pixFmt !== 'string') return false;
+  return /10(?:le|be)?$/.test(pixFmt) || /^p(?:0|2|4)10/.test(pixFmt);
+}
+
+/** True when the probe reported a ten-bit pixel format for this source. */
+function isTenBitSource(mediaInfo) {
+  return !!mediaInfo && isTenBitPixelFormat(mediaInfo.pixFmt);
+}
+
+/**
+ * The color a source declares, when the export can carry the same meaning:
+ * both primaries and a transfer function, and a curve that is not HDR. An HDR
+ * source is flattened to SDR here, so stamping PQ or HLG on the output would
+ * be a lie; the warning covers that case instead. Returns null when the source
+ * says nothing usable.
+ */
+function sourceColorDescription(mediaInfo) {
+  if (!mediaInfo) return null;
+  const transfer = mediaInfo.colorTransfer;
+  const primaries = mediaInfo.colorPrimaries;
+  if (typeof transfer !== 'string' || typeof primaries !== 'string') return null;
+  if (hdrTransferName(mediaInfo)) return null;
+  return {
+    transfer,
+    primaries,
+    // bt2020 needs its non-constant-luminance matrix; every other primaries
+    // name FFmpeg reports is also a valid -colorspace value.
+    space: primaries === 'bt2020' ? 'bt2020nc' : primaries
+  };
+}
+
+/**
+ * Explicit color tags for the exported video, or [] when there is nothing
+ * honest to say. Deep-color sources only: an 8-bit yuv420p export already
+ * means Rec.709 to every player, while a 10-bit source can carry a wide gamut
+ * that would otherwise be left for the player to assume. Every source must
+ * agree, so a mixed merge is left untagged instead of stamping one clip's
+ * tags on all of them.
+ */
+function colorOutputArgs(sources) {
+  const list = (Array.isArray(sources) ? sources : [sources]).filter(Boolean);
+  if (list.length === 0 || !isTenBitSource(list[0])) return [];
+  const description = sourceColorDescription(list[0]);
+  if (!description) return [];
+  const agrees = list.every(source => {
+    if (!isTenBitSource(source)) return false;
+    const other = sourceColorDescription(source);
+    return !!other &&
+      other.transfer === description.transfer &&
+      other.primaries === description.primaries;
+  });
+  if (!agrees) return [];
+  return [
+    '-color_primaries', description.primaries,
+    '-color_trc', description.transfer,
+    '-colorspace', description.space
+  ];
+}
+
+/**
+ * Warnings for the color work an export does to its sources: the HDR range an
+ * SDR encode drops, and a deep-color source that never declared what its
+ * values mean. Shared by the trim planner and the merge path, so both say the
+ * same thing about the same source instead of one of them staying silent.
+ */
+function colorRangeWarnings(sources) {
+  const list = (Array.isArray(sources) ? sources : [sources]).filter(Boolean);
+  const warnings = [];
+
+  const hdrFormat = list.map(hdrTransferName).find(Boolean);
+  if (hdrFormat) {
+    warnings.push({
+      id: 'hdr-flattened',
+      title: 'HDR source exported as SDR',
+      body: `This clip is HDR (${hdrFormat}). The export is 8-bit SDR video with no tone mapping, ` +
+        'so HDR highlights lose detail and the colors will look different from the original.'
+    });
+  }
+
+  const untagged = list.find(source =>
+    isTenBitSource(source) && !hdrTransferName(source) && !sourceColorDescription(source)
+  );
+  if (untagged) {
+    warnings.push({
+      id: 'ten-bit-untagged',
+      title: 'Deep-color source has no color tags',
+      body: `A 10-bit source (${untagged.pixFmt}) does not declare its color primaries and ` +
+        'transfer function, so the export cannot say what its colors mean and players will ' +
+        'fall back to their own default. The video is written as 8-bit SDR either way.'
+    });
+  }
+
+  return warnings;
 }
 
 /**
@@ -221,7 +322,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   let videoBitrateKbps = 0;
 
   // Whether the source carries audio at all. A silent source must not pay the
-  // audio bitrate out of a size-limit budget — subtracting it anyway used to
+  // audio bitrate out of a size-limit budget. Subtracting it anyway used to
   // hand such clips 128 kbps less video than the target could afford. The full
   // track validation (ordinal existence) still runs below, after the budget is
   // settled; this only decides how the budget is split.
@@ -239,24 +340,18 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   let warnings = [];
   // Warnings produced before the resolution decision (codec remaps, a
   // squeezed audio bitrate) are collected here and merged into `warnings`
-  // AFTER it — resolveResolution replaces the array wholesale, so pushing
+  // AFTER it: resolveResolution replaces the array wholesale, so pushing
   // early would drop them.
   const deferredWarnings = [];
 
   // Every video and GIF plan below writes `-pix_fmt yuv420p`, and nothing here
-  // tone maps, so an HDR source is flattened to 8-bit SDR: the extra range is
-  // simply gone. That is a legitimate export, not an error, but the user should
-  // hear it from the app rather than notice it in the result. The MP3 branch
-  // returns its own empty warning list, so audio-only exports stay quiet.
-  const hdrFormat = hdrTransferName(mediaInfo);
-  if (hdrFormat) {
-    deferredWarnings.push({
-      id: 'hdr-flattened',
-      title: 'HDR source exported as SDR',
-      body: `This clip is HDR (${hdrFormat}). The export is 8-bit SDR video with no tone mapping, ` +
-        'so HDR highlights lose detail and the colors will look different from the original.'
-    });
-  }
+  // tone maps, so an HDR source is flattened to 8-bit SDR and a 10-bit source
+  // is quantized to 8 bits. Both are legitimate exports, not errors, but the
+  // user should hear it from the app rather than notice it in the result. The
+  // MP3 branch returns its own empty warning list, so audio-only exports stay
+  // quiet.
+  const colorArgs = colorOutputArgs(mediaInfo);
+  deferredWarnings.push(...colorRangeWarnings(mediaInfo));
 
   // Resolve the concrete encoder from the user's HW preference + codec choice
   // + what this machine's FFmpeg actually ships. WebM remaps an H.264 request
@@ -334,7 +429,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       sizeLimitTargetMB = settings.targetSizeMB ?? 10;
       requestedAudioKbps = (sourceHasAudio && !audioMuted) ? audioBitrateKbps : 0;
       // The budget decides the split, so the audio bitrate the plan encodes at
-      // must come back out of it — encoding at the requested rate while
+      // must come back out of it: encoding at the requested rate while
       // budgeting for a smaller one is how a size-capped export overshoots.
       const budget = planSizeLimitBudget(
         sizeLimitTargetMB,
@@ -355,7 +450,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       }
       audioBitrateKbps = budget.audioBitrateKbps;
     } else {
-      // custom mode — user supplies video bitrate directly
+      // custom mode: user supplies video bitrate directly
       videoBitrateKbps = settings.customBitrateKbps;
     }
 
@@ -428,7 +523,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
 
   // SVT-AV1 2-pass runs hot on short high-detail clips (see SVT_SAFETY_FACTOR):
   // discount its bitrate budget so the output stays under the platform cap.
-  // Applied AFTER the resolution decision on purpose — the resolution is
+  // Applied AFTER the resolution decision on purpose: the resolution is
   // chosen from the full budget the user's target size affords (SVT's hot
   // runs actually deliver ~the full budget on the clips it overshoots), and
   // discounting earlier would push plans just above a quality floor into an
@@ -437,7 +532,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   if (settings.mode === 'size-limit' && encoder === 'libsvtav1') {
     videoBitrateKbps *= SVT_SAFETY_FACTOR;
     // The pre-discount budget already passed ABSOLUTE_MIN above, but the
-    // discount can push a 50-54 kbps plan below the declared floor — refuse
+    // discount can push a 50-54 kbps plan below the declared floor. Refuse
     // rather than silently encode below it. Round to match what
     // buildVideoCodecArgs actually encodes (Math.round), so a 49.5 kbps
     // budget that lands on the valid 50 kbps minimum is not rejected.
@@ -480,8 +575,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   }
 
   // Audio actually written to the file. The source may have tracks and still
-  // export silently (the transport was muted), and every downstream consumer
-  // — stream mapping, the audio filters, and the size estimate — must agree.
+  // export silently (the transport was muted). Every downstream consumer
+  // must agree: stream mapping, the audio filters, and the size estimate.
   const encodeAudio = hasAudio && !audioMuted;
   const selectedSourceAudioTrack = hasAudio
     ? mediaInfo.audioTracks.find(t => String(t.audioOrdinal) === String(selectedAudioTrackIndex))
@@ -642,7 +737,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       muted: audioMuted,
       edgeFadeSec,
       edgeFadeInSec,
-      edgeFadeOutSec
+      edgeFadeOutSec,
+      colorArgs
     });
 
     return {
@@ -687,7 +783,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     crop: settings.crop,
     maxQuality: settings.maxQuality,
     // The 2-pass path used to omit outputFormat, which made buildPassArgs
-    // default to the mp4 container — invisible while mp4 was the only 2-pass
+    // default to the mp4 container: invisible while mp4 was the only 2-pass
     // format, but wrong for WebM (opus audio + no faststart).
     outputFormat: settings.outputFormat,
     codec: videoCodec,
@@ -697,7 +793,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     muted: audioMuted,
     edgeFadeSec,
     edgeFadeInSec,
-    edgeFadeOutSec
+    edgeFadeOutSec,
+    colorArgs
   });
 
   const pass2Args = buildPassArgs({
@@ -723,7 +820,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     muted: audioMuted,
     edgeFadeSec,
     edgeFadeInSec,
-    edgeFadeOutSec
+    edgeFadeOutSec,
+    colorArgs
   });
 
   // ------ Estimated output size ------
@@ -885,7 +983,7 @@ const MAX_TARGET_SEARCH_MB = 1000000;
  * Smallest target size (MB) whose budget still clears the video floor.
  * Bisected rather than solved in closed form: the audio split has a min/max
  * kink (and the safety margin steps down by duration), so an algebraic answer
- * is easy to get wrong by a few megabytes — which is exactly the number the
+ * is easy to get wrong by a few megabytes, which is exactly the number the
  * user is being told to pick.
  *
  * @returns {number|null} null when no reasonable target fits
@@ -1309,6 +1407,7 @@ function buildPassArgs(opts) {
     encoder, crop, maxQuality, outputFormat,
     speed = 1,
     watermark = null,
+    colorArgs = [],
     volume = 1,
     muted = false,
     edgeFadeSec = 0,
@@ -1364,6 +1463,12 @@ function buildPassArgs(opts) {
 
   if (outputFormat !== 'gif') {
     args.push('-pix_fmt', 'yuv420p');
+    // Color tags say what those values mean. Only a deep-color source gets
+    // them (see colorOutputArgs); GIF extraction writes raw y4m and pass 1
+    // writes no output, so neither takes them.
+    if (pass !== 1 && colorArgs.length > 0) {
+      args.push(...colorArgs);
+    }
   }
 
   // Force Constant Frame Rate (CFR)
@@ -1410,7 +1515,7 @@ function buildPassArgs(opts) {
       const audioBitrateArg = audioBitrateKbps + 'k';
       args.push('-b:a', audioBitrateArg);
       // The native opus encoder (WebM audio) is marked experimental and
-      // refuses to open without this — the slim build deliberately avoids
+      // refuses to open without this: the slim build deliberately avoids
       // linking libopus, so WebM always goes through the in-tree encoder.
       if (container === 'webm') {
         args.push('-strict', '-2');
@@ -1488,7 +1593,7 @@ function buildDiscountedPlan(plan, factor) {
   // Every PROFILES.bitrateArgs shape puts the video bitrate in its own
   // argument right after the flag (-b:v / -maxrate / -bufsize). Audio
   // (-b:a) is deliberately not touched. libsvtav1 has no -maxrate (it
-  // rejects it in 2-pass), which is fine — the walk simply finds none.
+     // rejects it in 2-pass), which is fine: the walk simply finds none.
   const scaleValueToken = (token) => {
     const m = /^(\d+)k$/.exec(token);
     if (!m) return token;
@@ -1554,7 +1659,7 @@ function sizeRetryTargets(targetMB, maxRetries = MAX_SIZE_RETRIES, factor = SIZE
 module.exports = {
   calculatePlan,
   // Used at runtime by the encoder/merge retry loops (not just tests), so
-  // they live at top level alongside calculatePlan — keep them here when
+  // they live at top level alongside calculatePlan. Keep them here when
   // adding runtime consumers.
   MAX_SIZE_RETRIES,
   SIZE_RETRY_FACTOR,
@@ -1566,6 +1671,11 @@ module.exports = {
   normalizeWatermark,
   watermarkFilterParts,
   estimateRequiredBytes,
+  // Color detection and tagging, shared with the merge path (merger.js) so a
+  // merge warns about and tags a source exactly like a trim export does.
+  hdrTransferName,
+  colorRangeWarnings,
+  colorOutputArgs,
   // Exported for testing internals
   _internals: {
     planSizeLimitBudget,

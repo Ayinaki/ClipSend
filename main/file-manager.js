@@ -8,7 +8,7 @@ const fs = require('fs');
  * The dialog used to offer only "MP4 Video", whatever format was being
  * exported. The default name carries the real extension (.webm/.gif/.mp3), but
  * a user who clears it and types a bare name got the filtered extension
- * appended — .mp4 — so a WebM or GIF export could be saved under a name that
+ * appended: .mp4. So a WebM or GIF export could be saved under a name that
  * lied about the file, and the format picker could not be reached from the
  * dialog at all.
  */

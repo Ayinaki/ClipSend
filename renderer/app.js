@@ -45,7 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Replace native <select> controls with custom dropdowns before anything
   // reads them: the native Windows popup can't be themed, so every dropdown
   // would otherwise open as a stock OS menu. The native selects stay in the
-  // DOM as the value/options source — all existing getElementById reads,
+  // DOM as the value/options source: all existing getElementById reads,
   // option population, and change listeners keep working untouched.
   enhanceAllSelects();
 
@@ -211,7 +211,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Each mode has its own history (see undoHistory above), so no mode guard
-  // is needed — undo/redo only ever touch the active mode's snapshots.
+  // is needed: undo/redo only ever touch the active mode's snapshots.
   function undo() {
     const mgr = activeUndo();
     const peek = mgr.peekUndo();
@@ -219,7 +219,7 @@ document.addEventListener('DOMContentLoaded', () => {
       toast('Nothing to undo');
       return;
     }
-    // Pass the current state so undo can store it for redo — redo must
+    // Pass the current state so undo can store it for redo: redo must
     // restore the edited state, not re-apply the pre-edit one.
     const snap = mgr.undo(captureCurrentState());
     applySnapshot(snap);
@@ -862,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
    * Fill the Resolution dropdown for a source with these dimensions.
    *
    * Tiers key off the SHORT edge so portrait and landscape sources get the
-   * same list, and a tier equal to the source's own short edge is skipped —
+   * same list, and a tier equal to the source's own short edge is skipped:
    * it would only restate Native. The long edge follows the source's aspect
    * ratio, rounded to the nearest even pixel.
    *
@@ -924,8 +924,8 @@ document.addEventListener('DOMContentLoaded', () => {
    *
    * The dropdown is shared by both modes, so it has to follow the mode you are
    * in. Merge mode used to leave it on whatever Trim mode last loaded, which
-   * offered resolutions unrelated to the clips being merged — a 1080p file's
-   * list is only 720p/480p (tiers are capped below the source's short edge) —
+   * offered resolutions unrelated to the clips being merged. A 1080p file's
+   * list is only 720p/480p (tiers are capped below the source's short edge),
    * and could even offer a size above the clips.
    *
    * Merge mode uses the FIRST clip, because that is what the merge natively
@@ -1334,7 +1334,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isMerged) {
           const tempDir = await window.clipSend.getTempPath();
           // Segments are pre-encoded in the picked container (WebM segments
-          // must not be named .mp4 — ffmpeg picks the output muxer from the
+          // must not be named .mp4: ffmpeg picks the output muxer from the
           // extension, and VP9/Opus can't mux into MP4).
           segOutputPath = segmentOutputPath({ tempDir, index: i, outputFormat: segPlan.outputFormat });
           generatedTempFiles.push(segOutputPath);
@@ -1705,7 +1705,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const warningsEl = document.getElementById('export-warnings');
     if (warningsEl) {
       if (warnings && warnings.length > 0) {
-        // Warnings are one-line strings, plain text (never HTML) — e.g. a
+        // Warnings are one-line strings, plain text (never HTML), e.g. a
         // size-cap miss from the retry loop or the GIF best-effort export.
         warningsEl.textContent = '';
         for (const w of warnings) {
@@ -1878,7 +1878,7 @@ document.addEventListener('DOMContentLoaded', () => {
       restoredResumeState = false;
       fps = result.mediaInfo.frameRate || 30;
 
-      // A new source file starts a fresh edit session — no history to undo
+      // A new source file starts a fresh edit session. No history to undo
       // into. Both modes reset so neither carries stale snapshots across.
       undoHistory.trim.clear();
       undoHistory.merge.clear();
@@ -2301,7 +2301,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (files.length > 1) {
-      console.log('Only the first file was loaded — Trim Mode supports one file at a time');
+      console.log('Only the first file was loaded. Trim Mode supports one file at a time');
     }
 
     openFileBtn.disabled = true;
@@ -2396,7 +2396,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (skippedCount > 0) {
-      console.log(`${skippedCount} file(s) skipped — unsupported format or unresolvable path`);
+      console.log(`${skippedCount} file(s) skipped: unsupported format or unresolvable path`);
     }
 
     if (validPaths.length === 0) {
@@ -2866,7 +2866,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- Block gestures: click = seek, drag = reorder ---
   // Native HTML5 drag made the whole block draggable, so a plain click (or a
-  // tiny mouse jiggle while aiming) hijacked into a reorder — and a click only
+  // tiny mouse jiggle while aiming) hijacked into a reorder, and a click only
   // ever jumped to the clip's trim start, never the position clicked. Blocks
   // now use pointer events: a click (no movement past a small threshold)
   // seeks to the exact position clicked, and a drag reorders with the same
@@ -2990,7 +2990,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // (OS file drops are handled by the merge stage/sidebar overlay handlers
-  // via bubbling — the strip no longer registers its own internal-reorder
+  // via bubbling: the strip no longer registers its own internal-reorder
   // dragover/drop, which the pointer-based block gestures replaced.)
 
   // Instantiate MergePlayer
@@ -3239,11 +3239,11 @@ document.addEventListener('DOMContentLoaded', () => {
           recordUndo('Remove clip');
           mergePlayer.removeClipAtIndex(index);
           mergeClips.splice(index, 1);
-          // Note: the thumbnail temp file is intentionally left in place —
+          // Note: the thumbnail temp file is intentionally left in place:
           // undo may restore this clip, and its thumbnail must still exist.
           // The main process cleans thumbnails on quit and sweeps stale ones
           // at startup, so removed clips don't linger forever.
-          // The compatibility warning described a different clip set — clear it.
+          // The compatibility warning described a different clip set. Clear it.
           showMergeWarnings([]);
           updateMergeUI();
           toast('Clip removed');
@@ -3288,7 +3288,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         
         // Blocks are sized by the clip's FULL source duration so the timeline
-        // stays fixed in place — trims are shown as dimmed regions inside the
+        // stays fixed in place: trims are shown as dimmed regions inside the
         // block instead of resizing it (which would shift every later clip).
         const flexRatio = Math.max(full, 0.01);
         block.style.flexGrow = flexRatio;
@@ -3761,7 +3761,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function applyWatermarkState(wm) {
     watermarkState = wm ? { ...wm } : null;
     if (watermarkState) {
-      // The sliders are the UI's view of the state, so put them back in step —
+      // The sliders are the UI's view of the state, so put them back in step:
       // the next drag then starts from the restored value, not the pre-undo one.
       if (wmSizeInput) wmSizeInput.value = String(watermarkState.sizePct);
       if (wmOpacityInput) wmOpacityInput.value = String(Math.round(watermarkState.opacity * 100));
@@ -3825,7 +3825,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   /**
    * Position one preview overlay. Mirrors watermarkFilterParts in
-   * export-planner.js — 2% edge margin, width as a share of the frame width —
+   * export-planner.js: 2% edge margin, width as a share of the frame width,
    * so what the preview shows is what gets burned into the file.
    */
   function positionWatermarkOverlay(imgEl, videoEl) {
@@ -4384,12 +4384,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('merge-empty-open-btn')?.addEventListener('click', () => addClipsBtn?.click());
 
   // Merge mode export logic
-  // True while a merge export runs — the titlebar cancel button routes to
+  // True while a merge export runs: the titlebar cancel button routes to
   // cancelMerge() instead of cancelExport() during that window.
   let mergeExportActive = false;
 
   // Merge warnings live in the same title-bar warnings badge/modal as the
-  // trim-mode plan warnings — one canonical place to look. Kept separate from
+  // trim-mode plan warnings: one canonical place to look. Kept separate from
   // lastWarnings so a mode switch restores the right set.
   function showMergeWarnings(warnings) {
     lastMergeWarnings = warnings || [];
@@ -4505,7 +4505,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (noVideoClips.length > 0) {
         noVideoClips.forEach(c => {
           const name = (c.filePath || '').split('\\').pop().split('/').pop();
-          mergeWarns.push({ id: 'merge-no-video', title: 'Clip has no video frames', body: `Clip "${name}" is trimmed to start after its video track ends — it has no video frames to merge. Move its trim In earlier.` });
+          mergeWarns.push({ id: 'merge-no-video', title: 'Clip has no video frames', body: `Clip "${name}" is trimmed to start after its video track ends: it has no video frames to merge. Move its trim In earlier.` });
         });
         showMergeWarnings(mergeWarns);
         showErrorDialog('One or more clips are trimmed to start after their video track ends, so the merge would contain no video. Move each clip\'s trim In earlier and try again.', { title: 'Merge has no video frames' });
@@ -4516,7 +4516,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (mergeWarns.length > 0) showMergeWarnings(mergeWarns);
 
-      // 2. Start Export — pass per-clip trims so each clip is trimmed before
+      // 2. Start Export: pass per-clip trims so each clip is trimmed before
       // merging. Progress uses the same titlebar cluster as trim exports.
       mergeExportActive = true;
       progressUI.show();
@@ -4572,10 +4572,16 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       if (result.success) {
-        // The shared export modal hides its Copy button unless asked — merged
+        // The shared export modal hides its Copy button unless asked. Merged
         // files paste into Discord/Slack/Explorer just like trim exports, so
         // offer the same copy affordance here. A best-effort size-cap miss
         // (merge retry loop) surfaces as a modal warning.
+        // Color warnings are known only now: the merge picks its path late, and
+        // a compatible lossless copy keeps the source color untouched.
+        if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+          mergeWarns.push(...result.warnings);
+          showMergeWarnings(mergeWarns);
+        }
         showExportModal(result.filePath, result.finalSizeMB, result.strategy, true, result.warning ? [result.warning] : []);
       } else if (result.cancelled) {
         // Suppress
@@ -4784,7 +4790,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Changelog links (mentions, PR numbers, compare URLs) must open in the
-  // default browser — navigating the app window to GitHub would strand the
+  // default browser: navigating the app window to GitHub would strand the
   // user on a webpage with no way back into the app.
   updateNotesContainer?.addEventListener('click', (e) => {
     const anchor = e.target.closest ? e.target.closest('a') : null;
@@ -4936,7 +4942,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const tag = target.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
-    // While the shortcut editor is open, its dropdowns own the keyboard —
+    // While the shortcut editor is open, its dropdowns own the keyboard:
     // remapping I to something else must not set a trim point underneath.
     const editorModal = document.getElementById('shortcut-editor-modal');
     if (editorModal && editorModal.style.display === 'flex') return;

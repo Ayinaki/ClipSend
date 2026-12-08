@@ -399,6 +399,88 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(plan.warnings.map(w => w.id)).toContain('hdr-flattened');
   });
 
+  test('a tagged 10-bit source keeps its color tags on the export', async () => {
+    const tagged = makeClip('deep-color-tagged.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 300,
+      pixFmt: 'yuv420p10le',
+      outputArgs: [
+        '-color_trc', 'bt709',
+        '-color_primaries', 'bt709',
+        '-colorspace', 'bt709',
+        '-x264-params', 'colorprim=bt709:transfer=bt709:colormatrix=bt709'
+      ]
+    });
+    const info = await probeFile(tagged);
+    expect(info.pixFmt).toBe('yuv420p10le');
+    expect(info.colorTransfer).toBe('bt709');
+
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 20 }));
+    expect(plan.pass2Args.join(' ')).toContain('-color_primaries bt709');
+
+    const outputPath = path.join(dir, 'deep-color-tagged-out.mp4');
+    const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+    expect(result.success).toBe(true);
+
+    const exported = await probeFile(outputPath);
+    expect(exported.colorPrimaries).toBe('bt709');
+    expect(exported.colorTransfer).toBe('bt709');
+
+    // The merge re-encode writes new pixels too, so it tags them the same way.
+    const mergedPath = path.join(dir, 'deep-color-tagged-merge.mp4');
+    const merged = await new Merger().runMerge([tagged, tagged], mergedPath, null, { speed: 2 });
+    expect(merged.success).toBe(true);
+    const mergedInfo = await probeFile(mergedPath);
+    expect(mergedInfo.colorPrimaries).toBe('bt709');
+  });
+
+  test('an untagged 10-bit source warns and still exports', async () => {
+    const untagged = makeClip('deep-color-untagged.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 360, pixFmt: 'yuv420p10le'
+    });
+    const info = await probeFile(untagged);
+    expect(info.pixFmt).toBe('yuv420p10le');
+    expect(info.colorTransfer).toBeNull();
+
+    const plan = calculatePlan(info, 0, 1, baseSettings({ targetSizeMB: 20 }));
+    expect(plan.warnings.map(w => w.id)).toContain('ten-bit-untagged');
+
+    const outputPath = path.join(dir, 'deep-color-untagged-out.mp4');
+    const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+    expect(result.success).toBe(true);
+    expect(fs.existsSync(outputPath)).toBe(true);
+  });
+
+  test('two HDR clips entering a re-encoding merge report the SDR warning', async () => {
+    const hdrArgs = [
+      '-color_trc', 'smpte2084',
+      '-color_primaries', 'bt2020',
+      '-colorspace', 'bt2020nc',
+      '-x264-params', 'colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc'
+    ];
+    const hdrA = makeClip('merge-hdr-a.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 300, pixFmt: 'yuv420p10le', outputArgs: hdrArgs
+    });
+    const hdrB = makeClip('merge-hdr-b.mp4', {
+      w: 320, h: 240, seconds: 1, freq: 660, pixFmt: 'yuv420p10le', outputArgs: hdrArgs
+    });
+    const outputPath = path.join(dir, 'merge-hdr.mp4');
+    // Playback speed forces the concat filter, which is the merge path that
+    // writes new 8-bit pixels and therefore flattens the range.
+    const result = await new Merger().runMerge([hdrA, hdrB], outputPath, null, { speed: 2 });
+
+    expect(result.success).toBe(true);
+    expect(result.strategy).toMatch(/^concat_filter/);
+    expect(result.warnings.map(w => w.id)).toContain('hdr-flattened');
+  });
+
+  test('an SDR merge reports no color warning', async () => {
+    const outputPath = path.join(dir, 'merge-sdr-color.mp4');
+    const result = await new Merger().runMerge([clipA, clipB], outputPath, null, { speed: 2 });
+
+    expect(result.success).toBe(true);
+    expect(result.warnings).toEqual([]);
+  });
+
   test('an MP4 + MKV pair re-encodes and keeps the full duration', async () => {
     const outputPath = path.join(dir, 'mixed-container.mp4');
     const result = await new Merger().runMerge([shortMp4, mkvA], outputPath);

@@ -5,6 +5,7 @@ const { probeFile, extractThumbnail, getCreatedThumbnails } = require('./probe-s
 const {
   calculatePlan,
   estimateRequiredBytes,
+  colorOutputArgs,
   _internals: { normalizeSpeed }
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
@@ -1083,7 +1084,7 @@ async function registerIpcHandlers() {
       });
 
       // Intermediate temp segments (multi-segment merged exports) must not
-      // fire completion toasts — the final merged file is what matters.
+      // fire completion toasts: the final merged file is what matters.
       const isTempSegment = !!outputPath && path.basename(outputPath).startsWith('clipsend-seg-');
 
       // The actual encode is about to start. Keep the machine awake until the
@@ -1209,7 +1210,7 @@ async function registerIpcHandlers() {
     // resolution, and an explicit target size. The fast lossless merge path
     // is preserved unless one of these asks for a post-conversion. AV1 still
     // forces a post-conversion, but the container always follows the format
-    // picker — AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
+    // picker: AV1 muxes into MP4 (AAC) or WebM (Opus) as chosen.
     const requestedFormat = options.format === 'gif' || options.format === 'mp3' || options.format === 'webm'
       ? options.format
       : 'mp4';
@@ -1261,7 +1262,16 @@ async function registerIpcHandlers() {
       muted: options.muted,
       volume: options.volume
     });
-    const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
+    // Same color tags the trim path writes, from the clips probed above: a
+    // deep-color source that declares its color keeps that meaning through the
+    // merge re-encode.
+    const mergeColorArgs = colorOutputArgs(mergeClips);
+    const plan = planMergePostConvert({
+      ...options,
+      codec: videoCodec,
+      hasAudio: mergeHasAudio,
+      colorArgs: mergeColorArgs
+    });
     const {
       postFormat,
       postCodec,
@@ -1398,7 +1408,7 @@ async function registerIpcHandlers() {
 
     // On success postConvertMerged renames the intermediate into place; on
     // failure it may still exist, so drop it. One exception: a CANCEL mid-
-    // conversion surfaces the merge as done — the merged content is complete
+    // conversion surfaces the merge as done. The merged content is complete
     // and deleting it would leave the modal pointing at nothing. Keep it, but
     // as an honest MP4 next to the destination: the intermediate is always
     // H.264/AAC, and renaming it to the picked .webm/.gif/.mp3 name would
@@ -1791,7 +1801,7 @@ async function registerIpcHandlers() {
 
   // --- Feedback ---
   // Feedback is POSTed to a Cloudflare Worker proxy (serverless/feedback-
-  // worker.js). The Discord webhook URL is a secret on the worker only — it
+  // worker.js). The Discord webhook URL is a secret on the worker only. It
   // must never be baked into the installer. Replace the placeholder below
   // with the deployed worker URL (see serverless/README.md).
   const FEEDBACK_PROXY_URL = 'https://clipsend-feedback.ayinakidev.workers.dev';
@@ -1805,7 +1815,7 @@ async function registerIpcHandlers() {
       let { type, message, contact } = payload || {};
 
       if (!message || message.trim().length < 10) {
-        throw new Error('Message too short — please add more detail.');
+        throw new Error('Message too short: please add more detail.');
       }
 
       const response = await fetch(FEEDBACK_PROXY_URL, {

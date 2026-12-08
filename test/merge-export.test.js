@@ -277,6 +277,26 @@ describe('applyPostConvert', () => {
     expect(result.warning).toBeUndefined();
   });
 
+  test('the plan carries the caller\'s color tags to the conversion', async () => {
+    const { converter, merger } = makeConverter({ sizes: 9 });
+    const plan = planMergePostConvert({
+      format: 'mp4',
+      targetSizeMB: 10,
+      colorArgs: ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
+    });
+    await converter.applyPostConvert({
+      result: makeResult(),
+      plan,
+      encoder: 'libx264',
+      convertLabel: 'MP4',
+      ...convertArgs()
+    });
+
+    expect(merger.calls[0].options.colorArgs).toEqual([
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'
+    ]);
+  });
+
   test('warns when every retry is still over the target', async () => {
     const { converter } = makeConverter({ sizes: 12 });
     const plan = planMergePostConvert({ format: 'mp4', targetSizeMB: 10 });

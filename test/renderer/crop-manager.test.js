@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  *
- * Unit tests for CropManager's crop-box math (renderer/crop-manager.js) — the
+ * Unit tests for CropManager's crop-box math (renderer/crop-manager.js): the
  * one feature module that had no test file. These cover the parts that decide
  * what pixels the export crops: aspect-ratio presets, the even-dimension
  * guarantee, centering, and the undo snapshot round trip.

@@ -97,7 +97,7 @@ function translateFfmpegError(code, stderr) {
     || /Could not open encoder before EOF/.test(text);
   if (zeroFrames && noVideoWritten) {
     return {
-      message: 'The export range has no video frames to encode — the video track is shorter than the trim window (common for music files, where the audio outlasts the video). Move the trim In point earlier or pick a shorter range, then try again.',
+      message: 'The export range has no video frames to encode: the video track is shorter than the trim window (common for music files, where the audio outlasts the video). Move the trim In point earlier or pick a shorter range, then try again.',
       details
     };
   }
@@ -115,7 +115,7 @@ function translateFfmpegError(code, stderr) {
 }
 
 /**
- * Encoder service — orchestrates the 2-pass FFmpeg execution.
+ * Encoder service: orchestrates the 2-pass FFmpeg execution.
  */
 class Encoder {
   constructor() {

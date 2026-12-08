@@ -267,7 +267,7 @@ describe('Merger.runMerge with trims', () => {
   // The concat-filter fallback derives its container from the output
   // extension so the re-encode lands in the muxer the output will use
   // (multi-segment trim exports pre-encode VP9/Opus segments into .webm and
-  // merge with skipConvert — H.264 into a .webm destination would be
+     // merge with skipConvert: H.264 into a .webm destination would be
   // rejected by the muxer).
   test('concat-filter fallback to a .webm output uses vp9/opus and no faststart', async () => {
     const clips = [
@@ -480,7 +480,7 @@ describe('Merger.runMerge with trims', () => {
 
     await flush();
 
-    // Only the concat spawn happens — no trim pass
+    // Only the concat spawn happens: no trim pass
     expect(processes.length).toBe(1);
     const concatArgs = mockSpawn.mock.calls[0][1];
     expect(concatArgs).toContain('-f');

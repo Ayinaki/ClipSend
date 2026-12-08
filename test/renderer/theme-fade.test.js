@@ -26,7 +26,7 @@ describe('theme fade', () => {
     const layer = document.querySelector('.cs-theme-fade');
     expect(layer.classList.contains('fading')).toBe(false);
     // The class lands after two rAF ticks (or the setTimeout fallback). Don't
-    // bet on wall-clock timing — CI runners can stretch a fixed wait past the
+    // bet on wall-clock timing: CI runners can stretch a fixed wait past the
     // frame, so poll until it appears (normally resolves in ~2 frames).
     const deadline = Date.now() + 2000;
     while (!layer.classList.contains('fading') && Date.now() < deadline) {

@@ -5,8 +5,8 @@
  * glyphs (play/skip), raw text brackets ([ ]) and text chevrons (< >), which
  * never read as a coherent set. Everything here is drawn in the same feather
  * style the loop button already used: 24px viewBox, 2px rounded strokes.
- * Media-transport shapes (play/skip) are filled — that's the universal
- * convention — while editing controls (brackets, chevrons, volume) stay
+ * Media-transport shapes (play/skip) are filled, that's the universal
+ * convention, while editing controls (brackets, chevrons, volume) stay
  * stroked. All colors come from currentColor, so the teal play button
  * renders white and the rest follow --text-secondary.
  */
@@ -22,7 +22,7 @@ export const ICON_SKIP_FORWARD = svg('<polygon points="6 5 15 12 6 19 6 5" fill=
 // Frame stepping: chevrons (distinct from the skip triangles above)
 export const ICON_CHEVRON_LEFT = svg('<polyline points="15 18 9 12 15 6"/>');
 export const ICON_CHEVRON_RIGHT = svg('<polyline points="9 18 15 12 9 6"/>');
-// Trim-range brackets drawn as rounded strokes — same shape as the text [ ]
+// Trim-range brackets drawn as rounded strokes: same shape as the text [ ]
 // but in the same stroke language as everything else on the row.
 export const ICON_BRACKET_IN = svg('<path d="M9.5 4.5 H7 A2.5 2.5 0 0 0 4.5 7 V17 A2.5 2.5 0 0 0 7 19.5 H9.5"/>');
 export const ICON_BRACKET_OUT = svg('<path d="M14.5 4.5 H17 A2.5 2.5 0 0 1 19.5 7 V17 A2.5 2.5 0 0 1 17 19.5 H14.5"/>');

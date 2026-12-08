@@ -6,10 +6,10 @@
  * Settings → Keyboard Shortcuts; overrides persist as a `shortcuts` object
  * in electron-store ({ action: 'ctrl+KeyZ' }). This module is the single
  * source of truth for the action list, the defaults, serialization, and
- * event matching — kept pure (no DOM) so it unit-tests in plain jsdom.
+ * event matching: kept pure (no DOM) so it unit-tests in plain jsdom.
  *
  * Binding model: { code: 'KeyI', ctrl: false, shift: false, alt: false }.
- * Matching is EXACT on modifiers — a plain 'KeyI' binding does not fire when
+ * Matching is EXACT on modifiers: a plain 'KeyI' binding does not fire when
  * Ctrl is held, so remapping can't collide with browser/app chords.
  */
 
@@ -64,7 +64,7 @@ export function valueToBinding(value) {
     if (part === 'ctrl') binding.ctrl = true;
     else if (part === 'shift') binding.shift = true;
     else if (part === 'alt') binding.alt = true;
-    else return null; // unknown modifier — treat as malformed
+    else return null; // unknown modifier, treat as malformed
   }
   return binding;
 }

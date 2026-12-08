@@ -7,13 +7,13 @@
  * theme. This module swaps each <select> for a styled button plus a
  * positioned option list rendered in the app DOM, so the open menu uses the
  * same surface tokens as the rest of the UI and flips with the light/dark
- * theme (the closed control was already styled — this fixes the popup).
+ * theme (the closed control was already styled: this fixes the popup).
  *
  * The original <select> stays in the DOM (hidden) as the single source of
  * truth: all app code keeps reading/writing its .value, picking an option
  * dispatches a bubbling 'change' on it (existing listeners work untouched),
  * and a MutationObserver mirrors dynamic option changes back into the custom
- * UI — audio-track repopulation, resolution presets, and encoder detection
+ * UI: audio-track repopulation, resolution presets, and encoder detection
  * toggling vendor options are all handled without touching app code.
  *
  * Accessibility: the button is a combobox (role, aria-haspopup,
@@ -30,7 +30,7 @@ let uidCounter = 0;
  * Narrow menus sit flush under the button; menus wider than the button are
  * centered on it (the old left-alignment made wide menus lunge off to the
  * right, which read as "not aligned"). Clamped so a menu near a window edge
- * never gets clipped. Exported (via _internals) for unit tests — pure math.
+ * never gets clipped. Exported (via _internals) for unit tests: pure math.
  */
 export function _computeMenuLeft(btnLeft, btnWidth, menuWidth, viewportWidth) {
   let left = btnLeft;
@@ -123,7 +123,7 @@ export function enhanceSelect(select) {
       el.setAttribute('role', 'option');
       // Text lives in a wrapper span so the option row keeps a full-width
       // hover/selected highlight while the span centers short labels and
-      // clamps long ones — the same center-if-fits rule as the button label.
+      // clamps long ones, the same center-if-fits rule as the button label.
       const textEl = document.createElement('span');
       textEl.className = 'cs-dropdown-option-text';
       textEl.textContent = opt.textContent; // textContent only: option labels are data, not markup
@@ -271,7 +271,7 @@ export function enhanceSelect(select) {
   // .value = is a property write (no mutation event); re-render on change so
   // the label follows programmatic selection changes too. App code that sets
   // a value without dispatching 'change' (settings load, default presets)
-  // must call refreshSelect() afterwards — property writes can't be observed
+  // must call refreshSelect() afterwards, property writes can't be observed
   // here, and dispatching 'change' would fire app change listeners (which
   // invalidate plans and persist settings) during startup.
   ctl.select.addEventListener('change', renderMenu);
@@ -285,7 +285,7 @@ export function enhanceSelect(select) {
 const controllers = new WeakMap();
 
 /**
- * Enhance every <select> under root (default: the document). Idempotent —
+ * Enhance every <select> under root (default: the document). Idempotent:
  * re-enhancing an already-enhanced select returns its existing controller.
  */
 export function enhanceAllSelects(root = document) {
@@ -294,7 +294,7 @@ export function enhanceAllSelects(root = document) {
 
 /**
  * Re-render one enhanced select's label/menu from its current value. Needed
- * after a programmatic .value write that doesn't dispatch 'change' — e.g.
+ * after a programmatic .value write that doesn't dispatch 'change': e.g.
  * settings load applies the persisted codec/theme and then calls
  * refreshAllSelects() so the button label matches immediately instead of
  * waiting for the menu to open. No-op for selects that aren't enhanced.

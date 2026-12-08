@@ -34,7 +34,7 @@ function createWindowStateManager(store, screen, defaultSize = { width: 1500, he
   // a fake. The lazy require keeps this module loadable in plain Node.
   const stateStore = store || require('./store').getWindowStateStore();
 
-  // Resolved lazily inside load() — never at construction, which runs at
+  // Resolved lazily inside load(), never at construction, which runs at
   // module load before the app is ready (the electron screen module is only
   // usable after the ready event; accessing it too early could throw).
   function getScreen() {
