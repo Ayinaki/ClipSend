@@ -833,8 +833,8 @@ describe('Merger.postConvertMerged size targeting', () => {
     // Pass 1 spawns first; pass 2 only starts after pass 1 completes.
     expect(processes.length).toBe(1);
     const pass1Args = mockSpawn.mock.calls[0][1];
-    expect(pass1Args).toContain('-pass');
-    expect(pass1Args[pass1Args.indexOf('-pass') + 1]).toBe('1');
+    expect(pass1Args).toContain('-pass:v');
+    expect(pass1Args[pass1Args.indexOf('-pass:v') + 1]).toBe('1');
     expect(pass1Args).toContain('-an');
     expect(pass1Args[pass1Args.indexOf('-f') + 1]).toBe('null');
     expect(pass1Args).not.toContain('-map_metadata');
@@ -843,8 +843,8 @@ describe('Merger.postConvertMerged size targeting', () => {
     await flush();
     expect(processes.length).toBe(2);
     const pass2Args = mockSpawn.mock.calls[1][1];
-    expect(pass2Args).toContain('-pass');
-    expect(pass2Args[pass2Args.indexOf('-pass') + 1]).toBe('2');
+    expect(pass2Args).toContain('-pass:v');
+    expect(pass2Args[pass2Args.indexOf('-pass:v') + 1]).toBe('2');
     expect(pass2Args).toContain('-b:v');
     expect(pass2Args[pass2Args.indexOf('-b:v') + 1]).toBe(MARGIN_BITRATE);
     expect(pass2Args).toContain('-c:a');
@@ -943,8 +943,8 @@ describe('Merger.postConvertMerged size targeting', () => {
     const pass2Args = mockSpawn.mock.calls[1][1];
     expect(pass2Args).toContain('-c:v');
     expect(pass2Args[pass2Args.indexOf('-c:v') + 1]).toBe('libaom-av1');
-    expect(pass2Args).toContain('-pass');
-    expect(pass2Args[pass2Args.indexOf('-pass') + 1]).toBe('2');
+    expect(pass2Args).toContain('-pass:v');
+    expect(pass2Args[pass2Args.indexOf('-pass:v') + 1]).toBe('2');
     expect(pass2Args[pass2Args.indexOf('-b:v') + 1]).toBe(MARGIN_BITRATE);
     expect(pass2Args[pass2Args.indexOf('-c:a') + 1]).toBe('aac');
 
@@ -965,7 +965,7 @@ describe('Merger.postConvertMerged size targeting', () => {
     expect(processes.length).toBe(1); // single pass only
 
     const args = mockSpawn.mock.calls[0][1];
-    expect(args).not.toContain('-pass');
+    expect(args).not.toContain('-pass:v');
     expect(args[args.indexOf('-b:v') + 1]).toBe(MARGIN_BITRATE);
     expect(args).toContain('-c:v');
     expect(args[args.indexOf('-c:v') + 1]).toBe('h264_nvenc');

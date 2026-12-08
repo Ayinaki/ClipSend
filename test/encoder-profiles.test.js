@@ -83,8 +83,8 @@ describe('buildVideoCodecArgs', () => {
     expect(args).toContain('-b:v');
     expect(args).toContain('1000k');
     expect(args).toContain('-maxrate');
-    expect(args).toContain('-pass');
-    expect(args[args.indexOf('-pass') + 1]).toBe('1');
+    expect(args).toContain('-pass:v');
+    expect(args[args.indexOf('-pass:v') + 1]).toBe('1');
   });
 
   test('h264_nvenc size mode reproduces the historical constrained VBR args', () => {
@@ -115,8 +115,8 @@ describe('buildVideoCodecArgs', () => {
     expect(args).toContain('-b:v');
     expect(args).toContain('-bufsize');
     expect(args).not.toContain('-maxrate');
-    expect(args).toContain('-pass');
-    expect(args[args.indexOf('-pass') + 1]).toBe('2');
+    expect(args).toContain('-pass:v');
+    expect(args[args.indexOf('-pass:v') + 1]).toBe('2');
   });
 
   test('libaom-av1 quality mode uses -cpu-used and -crf with -b:v 0', () => {
@@ -129,8 +129,8 @@ describe('buildVideoCodecArgs', () => {
 
   test('libaom-av1 size mode appends -pass for two-pass encodes', () => {
     const args = buildVideoCodecArgs({ encoder: 'libaom-av1', videoBitrateKbps: 1000, pass: 2 });
-    expect(args).toContain('-pass');
-    expect(args[args.indexOf('-pass') + 1]).toBe('2');
+    expect(args).toContain('-pass:v');
+    expect(args[args.indexOf('-pass:v') + 1]).toBe('2');
   });
 
   test('libvpx-vp9 quality mode uses -crf with -b:v 0 and row-mt', () => {
@@ -146,8 +146,8 @@ describe('buildVideoCodecArgs', () => {
     const args = buildVideoCodecArgs({ encoder: 'libvpx-vp9', videoBitrateKbps: 1000, pass: 1 });
     expect(args).toContain('-b:v');
     expect(args).toContain('-maxrate');
-    expect(args).toContain('-pass');
-    expect(args[args.indexOf('-pass') + 1]).toBe('1');
+    expect(args).toContain('-pass:v');
+    expect(args[args.indexOf('-pass:v') + 1]).toBe('1');
   });
 
   test('h264_qsv uses -global_quality and AMF uses -rc cqp + -qp_i', () => {
