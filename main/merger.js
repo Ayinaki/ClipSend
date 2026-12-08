@@ -14,6 +14,7 @@ const {
   rotationFromVideoStream,
   displayDimensions,
   normalizeSampleAspectRatio,
+  normalizeColorTag,
   detectAvailableDecoders,
   assertCodecsDecodable,
   FFPROBE_TIMEOUT_MS,
@@ -34,6 +35,8 @@ const {
     maximumClipDurationSec,
     formatClipDuration
   },
+  colorOutputArgs,
+  colorRangeWarnings,
   normalizeWatermark,
   watermarkFilterParts
 } = require('./export-planner');
@@ -428,6 +431,10 @@ class Merger {
     const requestedOrdinals = filePaths.map((_, i) =>
       normalizeAudioOrdinal(trims[i] && trims[i].audioOrdinal));
     const compat = await this.checkCompatibility(filePaths, requestedOrdinals);
+    // What the sources declare about their color. A lossless copy below keeps
+    // the source streams untouched, so these warnings only apply to a run that
+    // actually writes new pixels (see the return at the end).
+    const colorWarnings = colorRangeWarnings(compat.clips);
     if (this.shuttingDown) return { success: false, cancelled: true };
     // Same shape as the shutdown check above: this runs before the try block
     // that turns a throw into a cancelled result, so a cancel that landed
@@ -553,7 +560,10 @@ class Merger {
           await this._trimClipToTempFile({
             filePath: run.task.filePath,
             trimIn: run.trimIn,
-            trimDuration: run.trimDuration
+            trimDuration: run.trimDuration,
+            // A temp trim is written as 8-bit yuv420p, so it inherits the
+            // source's tags to keep saying what those 8-bit values mean.
+            colorArgs: colorOutputArgs(compat.clips[run.planIndex])
           }, tempPath, encoder, (pct) => {
             if (onProgress) {
               const done = accumulated + (pct / 100) * run.trimDuration;
@@ -643,6 +653,10 @@ class Merger {
         finalSizeMB: parseFloat(sizeMB.toFixed(2)),
         strategy,
         reason: effCompat.reason || null,
+        // A lossless copy changed nothing about the sources' color. The
+        // concat filter and a trimmed temp both write 8-bit yuv420p, so only
+        // they can flatten an HDR source or quantize a 10-bit one.
+        warnings: trimRuns.length > 0 || strategy !== 'concat_demuxer' ? colorWarnings : [],
         trimmedClips: trimmedPlanIndices.size
       };
 
@@ -845,6 +859,10 @@ class Merger {
             sampleAspectRatio: normalizeSampleAspectRatio(videoStream.sample_aspect_ratio),
             fps,
             pixFmt: videoStream.pix_fmt || 'yuv420p',
+            // Same tags the trim probe records, so a merge warns about an HDR
+            // or untagged deep-color source with the planner's own wording.
+            colorTransfer: normalizeColorTag(videoStream.color_transfer),
+            colorPrimaries: normalizeColorTag(videoStream.color_primaries),
             audioCodec: audioStream ? audioStream.codec_name : null,
             audioSampleRate: audioStream ? parseInt(audioStream.sample_rate, 10) : null,
             audioChannels: audioStream ? audioStream.channels : null,
@@ -911,6 +929,7 @@ class Merger {
         ? ['-af', audioFadeFilter(task.trimDuration, audioEdgeFadeInSec, audioEdgeFadeOutSec)]
         : []),
       '-pix_fmt', 'yuv420p',
+      ...(task.colorArgs || []),
       // Keep source GPS/device metadata and chapter names out of the
       // intermediate too; the final concat also strips them, but a temp file
       // can outlive a crash.
@@ -1082,6 +1101,9 @@ class Merger {
     const targetH = evenDimension((target || clips[0]).height);
     const targetFps = (target || clips[0]).fps;
     const n = filePaths.length;
+    // Every input is converted to yuv420p in the graph below, so a deep-color
+    // source keeps an explicit statement of what its colors mean.
+    const colorArgs = colorOutputArgs(clips);
     const ordinals = filePaths.map((_, i) => normalizeAudioOrdinal(audioOrdinals[i]));
 
     const inputArgs = [];
@@ -1196,6 +1218,7 @@ class Merger {
       ...(!audioMuted && container === 'webm' ? ['-strict', '-2'] : []),
       ...(container === 'mp4' ? ['-movflags', '+faststart'] : []),
       ...STRIP_METADATA_ARGS,
+      ...colorArgs,
       outputPath
     ];
 
@@ -1292,7 +1315,7 @@ class Merger {
    * than the default MP4 + native + no-size-cap output. Returns the final path
    * and size; the intermediate MP4 is removed.
    */
-  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, keepInput = false, onProgress } = {}) {
+  async postConvertMerged(inputPath, { format = 'mp4', resolution = null, targetSizeMB = null, totalDurationSec = 0, codec = 'h264', encoder = null, finalPath = null, hasAudio = true, keepInput = false, colorArgs = [], onProgress } = {}) {
     if (this.shuttingDown) throw new Error('Merge cancelled by user.');
     const isAv1 = codec === 'av1';
     const isVp9 = codec === 'vp9';
@@ -1457,6 +1480,7 @@ class Merger {
             pass2Args.push(
               ...buildVideoCodecArgs({ encoder: enc, videoBitrateKbps, maxQuality: false, pass: 2 }),
               '-pix_fmt', 'yuv420p',
+              ...colorArgs,
               ...(hasAudio
                 ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
                 : ['-an']),
@@ -1476,6 +1500,7 @@ class Merger {
           args.push(...buildVideoCodecArgs({ encoder: enc, videoBitrateKbps, maxQuality: false, pass: 0 }));
           args.push(
             '-pix_fmt', 'yuv420p',
+            ...colorArgs,
             ...(hasAudio
               ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
               : ['-an']),
@@ -1499,6 +1524,7 @@ class Merger {
         }));
         args.push(
           '-pix_fmt', 'yuv420p',
+          ...colorArgs,
           ...(hasAudio
             ? ['-c:a', audioCodecFor(ext), '-b:a', `${audioBitrateKbps}k`]
             : ['-an']),

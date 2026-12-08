@@ -5,6 +5,7 @@ const { probeFile, extractThumbnail, getCreatedThumbnails } = require('./probe-s
 const {
   calculatePlan,
   estimateRequiredBytes,
+  colorOutputArgs,
   _internals: { normalizeSpeed }
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
@@ -1261,7 +1262,16 @@ async function registerIpcHandlers() {
       muted: options.muted,
       volume: options.volume
     });
-    const plan = planMergePostConvert({ ...options, codec: videoCodec, hasAudio: mergeHasAudio });
+    // Same color tags the trim path writes, from the clips probed above: a
+    // deep-color source that declares its color keeps that meaning through the
+    // merge re-encode.
+    const mergeColorArgs = colorOutputArgs(mergeClips);
+    const plan = planMergePostConvert({
+      ...options,
+      codec: videoCodec,
+      hasAudio: mergeHasAudio,
+      colorArgs: mergeColorArgs
+    });
     const {
       postFormat,
       postCodec,

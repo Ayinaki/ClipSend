@@ -4576,6 +4576,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // files paste into Discord/Slack/Explorer just like trim exports, so
         // offer the same copy affordance here. A best-effort size-cap miss
         // (merge retry loop) surfaces as a modal warning.
+        // Color warnings are known only now: the merge picks its path late, and
+        // a compatible lossless copy keeps the source color untouched.
+        if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+          mergeWarns.push(...result.warnings);
+          showMergeWarnings(mergeWarns);
+        }
         showExportModal(result.filePath, result.finalSizeMB, result.strategy, true, result.warning ? [result.warning] : []);
       } else if (result.cancelled) {
         // Suppress

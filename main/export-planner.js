@@ -155,6 +155,107 @@ function hdrTransferName(mediaInfo) {
 }
 
 /**
+ * True for a pixel format with ten bits per channel (yuv420p10le, gbrp10le,
+ * p010le, and their big-endian spellings). Eight-bit yuv420p is the only depth
+ * the exporters write, so a deeper source is quantized on the way out.
+ */
+function isTenBitPixelFormat(pixFmt) {
+  if (typeof pixFmt !== 'string') return false;
+  return /10(?:le|be)?$/.test(pixFmt) || /^p(?:0|2|4)10/.test(pixFmt);
+}
+
+/** True when the probe reported a ten-bit pixel format for this source. */
+function isTenBitSource(mediaInfo) {
+  return !!mediaInfo && isTenBitPixelFormat(mediaInfo.pixFmt);
+}
+
+/**
+ * The color a source declares, when the export can carry the same meaning:
+ * both primaries and a transfer function, and a curve that is not HDR. An HDR
+ * source is flattened to SDR here, so stamping PQ or HLG on the output would
+ * be a lie; the warning covers that case instead. Returns null when the source
+ * says nothing usable.
+ */
+function sourceColorDescription(mediaInfo) {
+  if (!mediaInfo) return null;
+  const transfer = mediaInfo.colorTransfer;
+  const primaries = mediaInfo.colorPrimaries;
+  if (typeof transfer !== 'string' || typeof primaries !== 'string') return null;
+  if (hdrTransferName(mediaInfo)) return null;
+  return {
+    transfer,
+    primaries,
+    // bt2020 needs its non-constant-luminance matrix; every other primaries
+    // name FFmpeg reports is also a valid -colorspace value.
+    space: primaries === 'bt2020' ? 'bt2020nc' : primaries
+  };
+}
+
+/**
+ * Explicit color tags for the exported video, or [] when there is nothing
+ * honest to say. Deep-color sources only: an 8-bit yuv420p export already
+ * means Rec.709 to every player, while a 10-bit source can carry a wide gamut
+ * that would otherwise be left for the player to assume. Every source must
+ * agree, so a mixed merge is left untagged instead of stamping one clip's
+ * tags on all of them.
+ */
+function colorOutputArgs(sources) {
+  const list = (Array.isArray(sources) ? sources : [sources]).filter(Boolean);
+  if (list.length === 0 || !isTenBitSource(list[0])) return [];
+  const description = sourceColorDescription(list[0]);
+  if (!description) return [];
+  const agrees = list.every(source => {
+    if (!isTenBitSource(source)) return false;
+    const other = sourceColorDescription(source);
+    return !!other &&
+      other.transfer === description.transfer &&
+      other.primaries === description.primaries;
+  });
+  if (!agrees) return [];
+  return [
+    '-color_primaries', description.primaries,
+    '-color_trc', description.transfer,
+    '-colorspace', description.space
+  ];
+}
+
+/**
+ * Warnings for the color work an export does to its sources: the HDR range an
+ * SDR encode drops, and a deep-color source that never declared what its
+ * values mean. Shared by the trim planner and the merge path, so both say the
+ * same thing about the same source instead of one of them staying silent.
+ */
+function colorRangeWarnings(sources) {
+  const list = (Array.isArray(sources) ? sources : [sources]).filter(Boolean);
+  const warnings = [];
+
+  const hdrFormat = list.map(hdrTransferName).find(Boolean);
+  if (hdrFormat) {
+    warnings.push({
+      id: 'hdr-flattened',
+      title: 'HDR source exported as SDR',
+      body: `This clip is HDR (${hdrFormat}). The export is 8-bit SDR video with no tone mapping, ` +
+        'so HDR highlights lose detail and the colors will look different from the original.'
+    });
+  }
+
+  const untagged = list.find(source =>
+    isTenBitSource(source) && !hdrTransferName(source) && !sourceColorDescription(source)
+  );
+  if (untagged) {
+    warnings.push({
+      id: 'ten-bit-untagged',
+      title: 'Deep-color source has no color tags',
+      body: `A 10-bit source (${untagged.pixFmt}) does not declare its color primaries and ` +
+        'transfer function, so the export cannot say what its colors mean and players will ' +
+        'fall back to their own default. The video is written as 8-bit SDR either way.'
+    });
+  }
+
+  return warnings;
+}
+
+/**
  * Calculate a complete export plan.
  *
  * @param {Object} mediaInfo         - Probed media information.
@@ -244,19 +345,13 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   const deferredWarnings = [];
 
   // Every video and GIF plan below writes `-pix_fmt yuv420p`, and nothing here
-  // tone maps, so an HDR source is flattened to 8-bit SDR: the extra range is
-  // simply gone. That is a legitimate export, not an error, but the user should
-  // hear it from the app rather than notice it in the result. The MP3 branch
-  // returns its own empty warning list, so audio-only exports stay quiet.
-  const hdrFormat = hdrTransferName(mediaInfo);
-  if (hdrFormat) {
-    deferredWarnings.push({
-      id: 'hdr-flattened',
-      title: 'HDR source exported as SDR',
-      body: `This clip is HDR (${hdrFormat}). The export is 8-bit SDR video with no tone mapping, ` +
-        'so HDR highlights lose detail and the colors will look different from the original.'
-    });
-  }
+  // tone maps, so an HDR source is flattened to 8-bit SDR and a 10-bit source
+  // is quantized to 8 bits. Both are legitimate exports, not errors, but the
+  // user should hear it from the app rather than notice it in the result. The
+  // MP3 branch returns its own empty warning list, so audio-only exports stay
+  // quiet.
+  const colorArgs = colorOutputArgs(mediaInfo);
+  deferredWarnings.push(...colorRangeWarnings(mediaInfo));
 
   // Resolve the concrete encoder from the user's HW preference + codec choice
   // + what this machine's FFmpeg actually ships. WebM remaps an H.264 request
@@ -642,7 +737,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       muted: audioMuted,
       edgeFadeSec,
       edgeFadeInSec,
-      edgeFadeOutSec
+      edgeFadeOutSec,
+      colorArgs
     });
 
     return {
@@ -697,7 +793,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     muted: audioMuted,
     edgeFadeSec,
     edgeFadeInSec,
-    edgeFadeOutSec
+    edgeFadeOutSec,
+    colorArgs
   });
 
   const pass2Args = buildPassArgs({
@@ -723,7 +820,8 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     muted: audioMuted,
     edgeFadeSec,
     edgeFadeInSec,
-    edgeFadeOutSec
+    edgeFadeOutSec,
+    colorArgs
   });
 
   // ------ Estimated output size ------
@@ -1309,6 +1407,7 @@ function buildPassArgs(opts) {
     encoder, crop, maxQuality, outputFormat,
     speed = 1,
     watermark = null,
+    colorArgs = [],
     volume = 1,
     muted = false,
     edgeFadeSec = 0,
@@ -1364,6 +1463,12 @@ function buildPassArgs(opts) {
 
   if (outputFormat !== 'gif') {
     args.push('-pix_fmt', 'yuv420p');
+    // Color tags say what those values mean. Only a deep-color source gets
+    // them (see colorOutputArgs); GIF extraction writes raw y4m and pass 1
+    // writes no output, so neither takes them.
+    if (pass !== 1 && colorArgs.length > 0) {
+      args.push(...colorArgs);
+    }
   }
 
   // Force Constant Frame Rate (CFR)
@@ -1566,6 +1671,11 @@ module.exports = {
   normalizeWatermark,
   watermarkFilterParts,
   estimateRequiredBytes,
+  // Color detection and tagging, shared with the merge path (merger.js) so a
+  // merge warns about and tags a source exactly like a trim export does.
+  hdrTransferName,
+  colorRangeWarnings,
+  colorOutputArgs,
   // Exported for testing internals
   _internals: {
     planSizeLimitBudget,

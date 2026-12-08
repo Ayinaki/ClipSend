@@ -1,4 +1,4 @@
-const { calculatePlan, _internals } = require('../main/export-planner');
+const { calculatePlan, colorRangeWarnings, colorOutputArgs, _internals } = require('../main/export-planner');
 const { SIZE_PRESETS, getPresetById, getDefaultPreset } = require('../main/presets');
 
 const {
@@ -1818,5 +1818,63 @@ describe('HDR source warning', () => {
       0, 5, { mode: 'auto', outputFormat: 'mp3', hwAccel: 'cpu' }
     );
     expect(plan.warnings).toEqual([]);
+  });
+});
+
+describe('deep-color sources', () => {
+  const settings = () => sizeLimitSettings(20, { hwAccel: 'cpu', encoders: { libx264: true } });
+
+  test('a tagged 10-bit source tags the output with its own color', () => {
+    const plan = calculatePlan(
+      { ...media1080p, pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt709' },
+      0, 5, settings()
+    );
+    const args = plan.pass2Args.join(' ');
+
+    expect(args).toContain('-color_primaries bt709');
+    expect(args).toContain('-color_trc bt709');
+    expect(args).toContain('-colorspace bt709');
+    expect(plan.warnings.map(w => w.id)).not.toContain('ten-bit-untagged');
+  });
+
+  test('an untagged 10-bit source warns and still plans an export', () => {
+    const plan = calculatePlan({ ...media1080p, pixFmt: 'yuv420p10le' }, 0, 5, settings());
+
+    expect(plan.warnings.map(w => w.id)).toContain('ten-bit-untagged');
+    expect(plan.pass2Args.join(' ')).not.toContain('-color_primaries');
+  });
+
+  test('an HDR 10-bit source keeps the HDR warning and gets no SDR-inaccurate tags', () => {
+    const plan = calculatePlan(
+      { ...media1080p, pixFmt: 'yuv420p10le', colorTransfer: 'smpte2084', colorPrimaries: 'bt2020' },
+      0, 5, settings()
+    );
+    const ids = plan.warnings.map(w => w.id);
+
+    expect(ids).toContain('hdr-flattened');
+    expect(ids).not.toContain('ten-bit-untagged');
+    // Stamping PQ on an 8-bit SDR output would misstate its colors.
+    expect(plan.pass2Args.join(' ')).not.toContain('-color_trc');
+  });
+
+  test('the merge path gets the same warnings for its sources', () => {
+    const hdr = [
+      { pixFmt: 'yuv420p10le', colorTransfer: 'smpte2084', colorPrimaries: 'bt2020' },
+      { pixFmt: 'yuv420p10le', colorTransfer: 'smpte2084', colorPrimaries: 'bt2020' }
+    ];
+    expect(colorRangeWarnings(hdr).map(w => w.id)).toEqual(['hdr-flattened']);
+
+    const sdr = [
+      { pixFmt: 'yuv420p', colorTransfer: 'bt709', colorPrimaries: 'bt709' },
+      { pixFmt: 'yuv420p', colorTransfer: 'bt709', colorPrimaries: 'bt709' }
+    ];
+    expect(colorRangeWarnings(sdr)).toEqual([]);
+  });
+
+  test('a mixed merge takes no color tags instead of one clip\'s', () => {
+    expect(colorOutputArgs([
+      { pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt709' },
+      { pixFmt: 'yuv420p10le', colorTransfer: 'bt709', colorPrimaries: 'bt2020' }
+    ])).toEqual([]);
   });
 });
