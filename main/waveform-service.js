@@ -99,11 +99,12 @@ function diskEntryPath(key) {
 
 /** Delete one entry, ignoring every failure (it may already be gone). */
 function deleteDiskEntry(entryPath) {
-  try {
-    fs.promises.unlink(entryPath).catch(() => {});
-  } catch (e) {
-    /* ignore */
-  }
+  // Returned, not fired and forgotten: readDiskCache is async, and both the
+  // caller and its test treat the entry as gone once it returns. An unawaited
+  // unlink left the file on disk for a moment longer, which under load and a
+  // Windows virus scan widened into a window where the stale entry was still
+  // there.
+  return fs.promises.unlink(entryPath).catch(() => {});
 }
 
 /**
@@ -133,7 +134,7 @@ async function readDiskCache(key, filePath, numPoints) {
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    deleteDiskEntry(entryPath); // corrupt: drop it and recompute
+    await deleteDiskEntry(entryPath); // corrupt: drop it and recompute
     return null;
   }
 
@@ -146,7 +147,7 @@ async function readDiskCache(key, filePath, numPoints) {
     && parsed.peaks.length === numPoints;
 
   if (!valid) {
-    deleteDiskEntry(entryPath); // stale (source changed) or wrong shape
+    await deleteDiskEntry(entryPath); // stale (source changed) or wrong shape
     return null;
   }
 

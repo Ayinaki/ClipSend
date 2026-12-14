@@ -19,6 +19,11 @@ const { detectSilence, detectDeadAir } = require('./silence-service');
 const { collectDiagnostics } = require('./diagnostics');
 const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
+const {
+  buildTimelapsePlan,
+  buildTimelapseOutputName,
+  normalizeSpeed: normalizeTimelapseSpeed
+} = require('./timelapse');
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
 const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
@@ -540,7 +545,9 @@ const SETTING_RULES = {
   shortcuts: (v) => v && typeof v === 'object' && !Array.isArray(v) &&
     Object.keys(v).length <= 100 &&
     Object.values(v).every((value) => typeof value === 'string' && value.length <= 80),
-  hasSeenOnboarding: (v) => typeof v === 'boolean'
+  hasSeenOnboarding: (v) => typeof v === 'boolean',
+  timelapseSpeed: (v) => Number.isInteger(v) && v >= 2 && v <= 1000,
+  timelapseKeepAudio: (v) => typeof v === 'boolean'
 };
 
 function isValidSetting(key, value) {
@@ -1131,6 +1138,115 @@ async function registerIpcHandlers() {
   }
 
   ipcMain.handle('export:start', (event, args) => trackExport(withExportJob('trim', () => runExportStart(event, args || {}))));
+
+  /**
+   * Timelapse: probe one source, resolve the destination, run one streaming
+   * encode through the shared Encoder. The renderer sends a path and a speed,
+   * never FFmpeg arguments, and main reads the quality setting itself.
+   */
+  async function runTimelapseStart(event, { filePath, speed, keepAudio } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
+
+    const rate = normalizeTimelapseSpeed(speed);
+    if (!rate) return { success: false, error: 'Pick a timelapse speed between 2x and 1000x.' };
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { success: false, error: 'Choose a video to timelapse.' };
+    }
+
+    let mediaInfo;
+    try {
+      mediaInfo = await probeFile(filePath);
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+
+    const defaultName = `${buildTimelapseOutputName(filePath, rate)}.mp4`;
+    const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
+    let outputPath;
+    if (defaultExportDir && fs.existsSync(defaultExportDir)) {
+      outputPath = await getUniqueFilePath(path.join(defaultExportDir, defaultName));
+    } else {
+      outputPath = await showSaveDialog(defaultName);
+      if (!outputPath) return null; // Cancelled
+    }
+    rememberIssuedOutputPath(outputPath);
+
+    if (await isSameFile(outputPath, filePath)) {
+      await settleReservation(outputPath);
+      return {
+        success: false,
+        error: 'Choose a different file name. A timelapse cannot replace the video it is reading.'
+      };
+    }
+    rememberLastExportDirectory(outputPath);
+
+    let plan;
+    try {
+      plan = buildTimelapsePlan({
+        mediaInfo,
+        speed: rate,
+        keepAudio: keepAudio === true,
+        // CPU H.264 on purpose: the job decodes every source frame, so the
+        // encoder is never the bottleneck, and a hardware encoder would add
+        // an init-failure path to a run that can last half an hour.
+        encoder: 'libx264',
+        maxQuality: getSettingsStore().get('maxQuality') !== false,
+        colorArgs: colorOutputArgs([mediaInfo])
+      });
+    } catch (error) {
+      await settleReservation(outputPath);
+      return { success: false, error: error.message };
+    }
+
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const sendProgress = createProgressThrottler((percent, status) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('timelapse:progress', { percent, status });
+      }
+      updateTaskbarProgress(win, percent);
+    });
+
+    let sleepBlockerStarted = false;
+    try {
+      // A ten hour decode is exactly the job Windows must not suspend for.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
+
+      const result = await encoder.runEncode(plan, outputPath, sendProgress);
+
+      // The real output length, not the pre-run estimate: the probe and the
+      // encode can disagree by a frame.
+      if (result && result.success) {
+        try {
+          const produced = await probeFile(outputPath);
+          result.outputDurationSec = produced.duration;
+        } catch (error) {
+          result.outputDurationSec = null;
+        }
+      }
+
+      finishExport(win, result, 'Timelapse');
+      return result;
+    } catch (error) {
+      if (/cancell/i.test(String(error && error.message))) {
+        clearTaskbarProgress(win);
+        return { success: false, cancelled: true };
+      }
+      setTaskbarError(win);
+      rememberExportStderr(error);
+      return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
+      await settleReservation(outputPath);
+    }
+  }
+
+  ipcMain.handle('timelapse:start', (event, args) => trackExport(withExportJob('timelapse', () => runTimelapseStart(event, args || {}))));
+
+  ipcMain.handle('timelapse:cancel', (event) => {
+    cancelActiveJob();
+    clearTaskbarProgress(BrowserWindow.fromWebContents(event.sender));
+  });
 
   ipcMain.handle('settings:get', (event, key) => getSettingsStore().get(key));
 

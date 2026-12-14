@@ -22,6 +22,7 @@ import {
   separateExportNote
 } from './export-runner.js';
 import { createPlanScheduler } from './plan-controller.js';
+import { createTimelapseMode } from './timelapse.js';
 import {
   keptDurationForClip,
   matchesCleanedRangeBounds,
@@ -88,6 +89,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // Which mode is active. Declared with the other state so format-control
   // syncing can read it during init, before the merge section runs.
   let currentMergeMode = false;
+  // Timelapse is a third mode with its own sidebar and stage; it shares the
+  // window but no trim/merge state.
+  let currentTimelapseMode = false;
   let cropManager = new CropManager();
   // Crop edits: snapshot for undo before each mutation, invalidate the plan
   // after it (the plan embeds crop coordinates, so it must be recalculated).
@@ -2800,15 +2804,36 @@ document.addEventListener('DOMContentLoaded', () => {
     el.style.animation = 'stage-in 0.18s ease-out';
   }
 
+  const modeTimelapseBtn = document.getElementById('mode-timelapse-btn');
+  const timelapseSidebar = document.getElementById('timelapse-sidebar');
+  const timelapseStage = document.getElementById('timelapse-stage');
+
+  /**
+   * The watermark, silence and export-settings panels belong to Trim and
+   * Merge. Timelapse has its own speed controls, so those panels are hidden
+   * while it is open instead of showing trim options that do nothing there.
+   */
+  function updateSharedSidebarPanels() {
+    ['watermark-panel', 'silence-settings-panel', 'export-settings-panel'].forEach((id) => {
+      const panel = document.getElementById(id);
+      if (panel) panel.style.display = currentTimelapseMode ? 'none' : '';
+    });
+  }
+
   modeTrimBtn?.addEventListener('click', () => {
     closeDeadAirReview();
     currentMergeMode = false;
+    currentTimelapseMode = false;
     modeTrimBtn.classList.add('active');
     modeMergeBtn.classList.remove('active');
+    modeTimelapseBtn?.classList.remove('active');
     trimSidebar.style.display = 'block';
     mergeSidebar.style.display = 'none';
+    if (timelapseSidebar) timelapseSidebar.style.display = 'none';
     trimStage.style.display = 'flex';
     mergeStage.style.display = 'none';
+    if (timelapseStage) timelapseStage.style.display = 'none';
+    updateSharedSidebarPanels();
     animateStage(trimStage);
     clearToasts(); // stale toasts from the other mode shouldn't linger
     updateExportPanelForMode();
@@ -2819,17 +2844,44 @@ document.addEventListener('DOMContentLoaded', () => {
   modeMergeBtn?.addEventListener('click', () => {
     closeDeadAirReview();
     currentMergeMode = true;
+    currentTimelapseMode = false;
     modeMergeBtn.classList.add('active');
     modeTrimBtn.classList.remove('active');
+    modeTimelapseBtn?.classList.remove('active');
+    updateSharedSidebarPanels();
     updateExportPanelForMode();
     mergeSidebar.style.display = 'flex';
     mergeSidebar.style.flexDirection = 'column';
     trimSidebar.style.display = 'none';
+    if (timelapseSidebar) timelapseSidebar.style.display = 'none';
     mergeStage.style.display = 'flex';
     trimStage.style.display = 'none';
+    if (timelapseStage) timelapseStage.style.display = 'none';
     animateStage(mergeStage);
     clearToasts();
     // Force resize to ensure scrubber canvas renders correctly now that it's visible
+    window.dispatchEvent(new Event('resize'));
+  });
+
+  modeTimelapseBtn?.addEventListener('click', () => {
+    closeDeadAirReview();
+    currentMergeMode = false;
+    currentTimelapseMode = true;
+    modeTimelapseBtn.classList.add('active');
+    modeTrimBtn.classList.remove('active');
+    modeMergeBtn.classList.remove('active');
+    updateSharedSidebarPanels();
+    updateExportPanelForMode();
+    if (timelapseSidebar) timelapseSidebar.style.display = 'block';
+    trimSidebar.style.display = 'none';
+    mergeSidebar.style.display = 'none';
+    if (timelapseStage) {
+      timelapseStage.style.display = 'flex';
+      animateStage(timelapseStage);
+    }
+    trimStage.style.display = 'none';
+    mergeStage.style.display = 'none';
+    clearToasts();
     window.dispatchEvent(new Event('resize'));
   });
 
@@ -3106,11 +3158,15 @@ document.addEventListener('DOMContentLoaded', () => {
   // show a stale trim plan or an irrelevant "Output Mode" dropdown.
   function updateExportPanelForMode() {
     const isMerge = currentMergeMode;
-    if (calculateBtn) calculateBtn.style.display = isMerge ? 'none' : '';
+    const isTimelapse = currentTimelapseMode;
+    if (calculateBtn) calculateBtn.style.display = (isMerge || isTimelapse) ? 'none' : '';
     // The title-bar plan (and its warnings) belongs to Trim mode. Hiding it on
-    // a switch to Merge stops a stale trim plan from lingering above the merge
-    // stage; switching back restores it if a plan still exists.
-    if (isMerge) {
+    // a switch to Merge or Timelapse stops a stale trim plan from lingering
+    // above the stage; switching back restores it if a plan still exists.
+    if (isTimelapse) {
+      estimateBar.hide();
+      warningsUI.show([]);
+    } else if (isMerge) {
       estimateBar.hide();
       warningsUI.show(lastMergeWarnings);
     } else if (currentPlan && lastPlanOptions) {
@@ -3127,6 +3183,47 @@ document.addEventListener('DOMContentLoaded', () => {
     // first merge clip in Merge mode, the loaded file in Trim mode.
     syncResolutionOptions();
   }
+
+  // --- Timelapse mode ---
+  // Its own controller owns the speed, the estimate and the progress bar; the
+  // app only hands it the elements and the shared result modal.
+  createTimelapseMode({
+    api: window.clipSend,
+    elements: {
+      openBtn: document.getElementById('timelapse-open-btn'),
+      emptyOpenBtn: document.getElementById('timelapse-empty-open-btn'),
+      startBtn: document.getElementById('timelapse-start-btn'),
+      cancelBtn: document.getElementById('timelapse-cancel-btn'),
+      speedInput: document.getElementById('timelapse-speed-input'),
+      speedPills: document.getElementById('timelapse-speed-pills'),
+      keepAudio: document.getElementById('timelapse-keep-audio'),
+      sourceLength: document.getElementById('timelapse-source-length'),
+      outputLength: document.getElementById('timelapse-output-length'),
+      stageSource: document.getElementById('timelapse-stage-source'),
+      stageSpeed: document.getElementById('timelapse-stage-speed'),
+      stageOutput: document.getElementById('timelapse-stage-output'),
+      stageNote: document.getElementById('timelapse-stage-note'),
+      fileName: document.getElementById('timelapse-file-name'),
+      emptyState: document.getElementById('timelapse-empty'),
+      loadedState: document.getElementById('timelapse-loaded'),
+      progress: document.getElementById('timelapse-progress'),
+      progressFill: document.getElementById('timelapse-progress-fill'),
+      progressText: document.getElementById('timelapse-progress-text'),
+      dropZone: document.getElementById('timelapse-stage'),
+      dropOverlay: document.getElementById('timelapse-drop-overlay')
+    },
+    onError: (message, details) => showErrorDialog(message, {
+      title: 'Timelapse failed',
+      details: details || ''
+    }),
+    onNotice: (message) => toast(message),
+    onDone: (result) => {
+      // The same completion panel every other export uses: copy, drag out,
+      // open folder, delete.
+      showExportModal(result.filePath, result.finalSizeMB, null, true);
+      toast('Timelapse finished', 'success');
+    }
+  });
 
   function updateMergeUI() {
     // Normalize per-clip trims (defaults to the full clip) and make sure the

@@ -1,0 +1,330 @@
+// Timelapse mode: one long recording in, one short file out.
+//
+// The mode owns its own small UI (speed presets, free speed field, keep-audio
+// toggle, length estimate and progress) and calls one IPC channel. Main probes
+// the file, resolves the destination and runs the shared Encoder, so nothing
+// here builds FFmpeg arguments or writes files.
+//
+// `formatClock` and `estimateOutputSeconds` are pure and unit-tested; the
+// controller only touches the DOM through the elements it is given.
+
+export const TIMELAPSE_SPEEDS = [10, 30, 60, 120];
+export const DEFAULT_TIMELAPSE_SPEED = 60;
+export const MIN_TIMELAPSE_SPEED = 2;
+export const MAX_TIMELAPSE_SPEED = 1000;
+
+/**
+ * Whole seconds as "m:ss" or "h:mm:ss". Used for both the source length and
+ * the estimated output length, so one formatter keeps the two comparable.
+ *
+ * @param {number} totalSeconds
+ * @returns {string}
+ */
+export function formatClock(totalSeconds) {
+  const total = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+}
+
+/**
+ * The length the timelapse will have: source duration divided by the speed.
+ * Mirrors main/timelapse.js on purpose: the estimate shown before the run and
+ * the value main measures progress against must be the same arithmetic.
+ *
+ * @param {number} sourceDurationSec
+ * @param {number} speed
+ * @returns {number|null}
+ */
+export function estimateOutputSeconds(sourceDurationSec, speed) {
+  const duration = Number(sourceDurationSec);
+  const rate = Number(speed);
+  if (!(duration > 0) || !(rate >= MIN_TIMELAPSE_SPEED)) return null;
+  return duration / rate;
+}
+
+/**
+ * A usable whole speed, or null when the number field holds nothing legal.
+ *
+ * @param {*} value
+ * @returns {number|null}
+ */
+export function parseSpeed(value) {
+  const speed = Number(value);
+  if (!Number.isFinite(speed)) return null;
+  const rounded = Math.round(speed);
+  if (rounded < MIN_TIMELAPSE_SPEED || rounded > MAX_TIMELAPSE_SPEED) return null;
+  return rounded;
+}
+
+/**
+ * Build the timelapse controller. All element lookups happen once here, so a
+ * missing id in the page fails at startup instead of mid-export.
+ *
+ * @param {object} opts
+ * @param {object} opts.api - window.clipSend
+ * @param {object} opts.elements - DOM nodes (see the keys used below)
+ * @param {(message: string, details?: string) => void} [opts.onError]
+ * @param {(result: object) => void} [opts.onDone]
+ * @param {(message: string) => void} [opts.onNotice]
+ * @returns {{ reset: () => void, isRunning: () => boolean }}
+ */
+export function createTimelapseMode({ api, elements, onError, onDone, onNotice } = {}) {
+  const els = elements || {};
+  let source = null; // { filePath, mediaInfo }
+  let speed = DEFAULT_TIMELAPSE_SPEED;
+  let running = false;
+
+  const fail = (message, details) => {
+    if (onError) onError(message, details);
+  };
+  const notice = (message) => {
+    if (onNotice) onNotice(message);
+  };
+
+  /** Reflect the current speed in the pills and the number field. */
+  function paintSpeed() {
+    if (els.speedInput) els.speedInput.value = String(speed);
+    const pills = els.speedPills ? els.speedPills.querySelectorAll('[data-speed]') : [];
+    Array.from(pills).forEach((pill) => {
+      const active = Number(pill.dataset.speed) === speed;
+      pill.classList.toggle('active', active);
+      pill.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  /** Fill every place the lengths are shown. */
+  function paintLengths(realOutputSec) {
+    const sourceDuration = source && source.mediaInfo ? Number(source.mediaInfo.duration) : 0;
+    const estimated = estimateOutputSeconds(sourceDuration, speed);
+    const sourceText = sourceDuration > 0 ? formatClock(sourceDuration) : '--';
+    const outputText = estimated != null ? formatClock(estimated) : '--';
+
+    if (els.sourceLength) els.sourceLength.textContent = sourceText;
+    if (els.outputLength) els.outputLength.textContent = outputText;
+    if (els.stageSource) els.stageSource.textContent = sourceText;
+    if (els.stageSpeed) els.stageSpeed.textContent = `${speed}x`;
+    if (els.stageOutput) els.stageOutput.textContent = outputText;
+
+    if (els.stageNote) {
+      if (realOutputSec != null) {
+        els.stageNote.textContent = `Finished at ${formatClock(realOutputSec)}.`;
+      } else if (source) {
+        els.stageNote.textContent = els.keepAudio && els.keepAudio.checked
+          ? 'Audio is kept and sped up to match.'
+          : 'Audio is dropped. Untick that only if you want the sped-up track.';
+      } else {
+        els.stageNote.textContent = 'Pick a video and a speed to see how long the result will be.';
+      }
+    }
+
+    if (els.startBtn) {
+      els.startBtn.disabled = running || !source || estimated == null;
+      els.startBtn.textContent = running ? 'Timelapsing...' : 'Start Timelapse';
+    }
+  }
+
+  async function rememberPrefs() {
+    try {
+      await api.setSetting('timelapseSpeed', speed);
+      await api.setSetting('timelapseKeepAudio', !!(els.keepAudio && els.keepAudio.checked));
+    } catch (error) {
+      // A failed preference write must never block the export.
+    }
+  }
+
+  /** Show a loaded source in the stage and enable Start. */
+  function showSource(filePath, mediaInfo) {
+    source = { filePath, mediaInfo };
+    if (els.fileName) {
+      els.fileName.textContent = String(filePath).split(/[\\/]/).pop();
+    }
+    if (els.emptyState) els.emptyState.style.display = 'none';
+    if (els.loadedState) els.loadedState.style.display = 'flex';
+    if (els.stageNote) els.stageNote.textContent = '';
+    paintLengths(null);
+  }
+
+  /** Probe one path through the shared open-file channel. */
+  async function loadPath(filePath) {
+    if (!filePath) return;
+    try {
+      const result = await api.openSpecificFile(filePath);
+      if (result && result.success && result.mediaInfo) {
+        showSource(result.filePath || filePath, result.mediaInfo);
+      } else {
+        fail((result && result.error) || 'ClipSend could not read that file.',
+          null);
+      }
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+
+  async function pickFile() {
+    try {
+      const result = await api.openFile();
+      if (result && result.success && result.mediaInfo) {
+        showSource(result.filePath, result.mediaInfo);
+      } else if (result && result.error) {
+        fail(result.error);
+      }
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+
+  function setSpeed(next) {
+    const parsed = parseSpeed(next);
+    if (parsed == null) {
+      paintSpeed(); // put the field back on the last good value
+      notice(`Speed must be a whole number from ${MIN_TIMELAPSE_SPEED}x to ${MAX_TIMELAPSE_SPEED}x.`);
+      return;
+    }
+    speed = parsed;
+    paintSpeed();
+    paintLengths(null);
+    rememberPrefs();
+  }
+
+  async function start() {
+    if (running || !source) return;
+    running = true;
+    if (els.progress) els.progress.style.display = 'flex';
+    paintProgress(0, 'Starting...');
+    paintLengths(null);
+
+    try {
+      const result = await api.startTimelapse({
+        filePath: source.filePath,
+        speed,
+        keepAudio: !!(els.keepAudio && els.keepAudio.checked)
+      });
+
+      if (!result) return; // The save dialog was dismissed.
+      if (result.cancelled) {
+        notice('Timelapse cancelled.');
+        return;
+      }
+      if (!result.success) {
+        fail(result.error || 'The timelapse failed.', result.details);
+        return;
+      }
+      paintLengths(Number(result.outputDurationSec));
+      if (onDone) onDone(result);
+    } catch (error) {
+      fail(error.message);
+    } finally {
+      running = false;
+      if (els.progress) els.progress.style.display = 'none';
+      paintLengths(undefined);
+    }
+  }
+
+  function paintProgress(percent, status) {
+    const value = Math.max(0, Math.min(100, Number(percent) || 0));
+    if (els.progressFill) els.progressFill.style.transform = `scaleX(${value / 100})`;
+    if (els.progressText) {
+      els.progressText.textContent = status ? `${status} (${Math.round(value)}%)` : `${Math.round(value)}%`;
+    }
+  }
+
+  // --- Wiring ---
+
+  els.openBtn && els.openBtn.addEventListener('click', pickFile);
+  els.emptyOpenBtn && els.emptyOpenBtn.addEventListener('click', pickFile);
+  els.startBtn && els.startBtn.addEventListener('click', start);
+  els.cancelBtn && els.cancelBtn.addEventListener('click', async () => {
+    els.cancelBtn.disabled = true;
+    try {
+      await api.cancelTimelapse();
+    } finally {
+      els.cancelBtn.disabled = false;
+    }
+  });
+
+  if (els.speedInput) {
+    els.speedInput.addEventListener('change', () => setSpeed(els.speedInput.value));
+    // Enter commits without waiting for blur.
+    els.speedInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') els.speedInput.blur();
+    });
+  }
+  if (els.speedPills) {
+    els.speedPills.addEventListener('click', (e) => {
+      const pill = e.target.closest('[data-speed]');
+      if (pill) setSpeed(pill.dataset.speed);
+    });
+  }
+  els.keepAudio && els.keepAudio.addEventListener('change', () => {
+    paintLengths(null);
+    rememberPrefs();
+  });
+
+  // Drag and drop straight onto the stage, gated on the mode being visible so
+  // a drop while Trim is open still loads into Trim.
+  if (els.dropZone && els.dropOverlay) {
+    let depth = 0;
+    const hasFiles = (e) => !!(e.dataTransfer && e.dataTransfer.types
+      && Array.from(e.dataTransfer.types).includes('Files'));
+
+    els.dropZone.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      els.dropOverlay.style.display = 'flex';
+    });
+    els.dropZone.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    });
+    els.dropZone.addEventListener('dragleave', () => {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) els.dropOverlay.style.display = 'none';
+    });
+    els.dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      depth = 0;
+      els.dropOverlay.style.display = 'none';
+      const file = e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files[0] : null;
+      if (!file) return;
+      const path = api.getPathForFile(file);
+      if (path) loadPath(path);
+    });
+  }
+
+  // Progress arrives on its own channel; the controller only paints it.
+  if (api.onTimelapseProgress) {
+    api.onTimelapseProgress((data) => {
+      if (!running || !data) return;
+      paintProgress(data.percent, data.status);
+    });
+  }
+
+  // Restore the remembered speed and audio choice.
+  Promise.all([
+    api.getSetting ? api.getSetting('timelapseSpeed') : null,
+    api.getSetting ? api.getSetting('timelapseKeepAudio') : null
+  ]).then(([savedSpeed, savedKeepAudio]) => {
+    const restored = parseSpeed(savedSpeed);
+    if (restored != null) speed = restored;
+    if (els.keepAudio && typeof savedKeepAudio === 'boolean') els.keepAudio.checked = savedKeepAudio;
+    paintSpeed();
+    paintLengths(null);
+  }).catch(() => {
+    paintSpeed();
+    paintLengths(null);
+  });
+
+  return {
+    reset() {
+      source = null;
+      if (els.emptyState) els.emptyState.style.display = 'flex';
+      if (els.loadedState) els.loadedState.style.display = 'none';
+      paintLengths(null);
+    },
+    isRunning: () => running
+  };
+}
