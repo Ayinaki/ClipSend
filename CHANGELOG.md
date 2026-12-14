@@ -2,9 +2,9 @@
 
 ## 2.6.7 - 2026-12-14
 
-- A long recording now loads in Trim straight away instead of showing a blank stage.
 - Timelapse cropping works on videos the preview cannot play directly, like AVI files.
 - Loading another video in Timelapse no longer keeps the previous file's crop.
+- Also included from 2.6.6: a long recording loads in Trim straight away instead of showing a blank stage.
 
 ## 2.6.6 - 2026-12-14
 
