@@ -1,5 +1,14 @@
 window.changelogData = [
   {
+    "version": "v2.6.5: Timelapse Mode",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Timelapse turns one long recording into one short file. Pick a speed from 10x to 120x or type your own, see how long the result will be before it starts, and get a single MP4 next to your other exports named after the source with the speed in it.",
+      "Feature: The audio track is dropped by default, because sped-up speech is noise. Tick Keep audio to get the sped-up track instead.",
+      "Feature: Timelapse streams the source, so a ten hour VOD does not fill memory. Progress shows in the Timelapse panel and Cancel stops the encode immediately."
+    ]
+  },
+  {
     "version": "v2.6.4: Display P3 Export Fix",
     "date": "December 2026",
     "changes": [

@@ -36,6 +36,14 @@ contextBridge.exposeInMainWorld('clipSend', {
     ipcRenderer.on('export:progress', (event, data) => callback(data));
   },
 
+  // Timelapse: one long recording in, one short file out. Main probes the
+  // path itself, resolves the destination and runs the encode.
+  startTimelapse: (args) => ipcRenderer.invoke('timelapse:start', args),
+  cancelTimelapse: () => ipcRenderer.invoke('timelapse:cancel'),
+  onTimelapseProgress: (callback) => {
+    ipcRenderer.on('timelapse:progress', (event, data) => callback(data));
+  },
+
   // Merge Export
   checkMergeCompat: (filePaths, audioOrdinals) => ipcRenderer.invoke('merge:checkCompat', { filePaths, audioOrdinals }),
   // Forwards the renderer's vars ({name}, {codec}, {res}, {sizeMB}, {format}) so

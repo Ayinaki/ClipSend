@@ -6,6 +6,7 @@ const {
   calculatePlan,
   estimateRequiredBytes,
   colorOutputArgs,
+  colorRangeWarnings,
   _internals: { normalizeSpeed }
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
@@ -19,6 +20,11 @@ const { detectSilence, detectDeadAir } = require('./silence-service');
 const { collectDiagnostics } = require('./diagnostics');
 const gifExporter = require('./gif-exporter');
 const { renderFilenameTemplate, buildTemplateVars } = require('./filename-template');
+const {
+  buildTimelapsePlan,
+  buildTimelapseOutputName,
+  normalizeSpeed: normalizeTimelapseSpeed
+} = require('./timelapse');
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
 const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
@@ -485,6 +491,10 @@ function trackExport(promise) {
 // with one currentProcess each, so a second job would SIGKILL the first child
 // or adopt its progress.
 let activeExportJob = null;
+// A cancel that lands while a timelapse is still probing or resolving its
+// destination. Encoder.runEncode clears its own flag on entry, so this one has
+// to survive until the job is handed over.
+let timelapseCancelRequested = false;
 const BUSY_EXPORT_MESSAGE = 'Wait for the current export to finish before starting another.';
 
 /**
@@ -540,7 +550,9 @@ const SETTING_RULES = {
   shortcuts: (v) => v && typeof v === 'object' && !Array.isArray(v) &&
     Object.keys(v).length <= 100 &&
     Object.values(v).every((value) => typeof value === 'string' && value.length <= 80),
-  hasSeenOnboarding: (v) => typeof v === 'boolean'
+  hasSeenOnboarding: (v) => typeof v === 'boolean',
+  timelapseSpeed: (v) => Number.isInteger(v) && v >= 2 && v <= 1000,
+  timelapseKeepAudio: (v) => typeof v === 'boolean'
 };
 
 function isValidSetting(key, value) {
@@ -1131,6 +1143,151 @@ async function registerIpcHandlers() {
   }
 
   ipcMain.handle('export:start', (event, args) => trackExport(withExportJob('trim', () => runExportStart(event, args || {}))));
+
+  /**
+   * Timelapse: probe one source, resolve the destination, run one streaming
+   * encode through the shared Encoder. The renderer sends a path and a speed,
+   * never FFmpeg arguments, and main reads the quality setting itself.
+   */
+  async function runTimelapseStart(event, { filePath, speed, keepAudio } = {}) {
+    if (handlersShuttingDown) return { success: false, cancelled: true };
+    timelapseCancelRequested = false;
+
+    const rate = normalizeTimelapseSpeed(speed);
+    if (!rate) return { success: false, error: 'Pick a timelapse speed between 2x and 1000x.' };
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { success: false, error: 'Choose a video to timelapse.' };
+    }
+
+    let mediaInfo;
+    try {
+      mediaInfo = await probeFile(filePath);
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+    // The probe can take a moment on a network drive, and Cancel is clickable
+    // the whole time.
+    if (timelapseCancelRequested) return { success: false, cancelled: true };
+
+    const defaultName = `${buildTimelapseOutputName(filePath, rate)}.mp4`;
+    const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
+    let outputPath;
+    if (defaultExportDir && fs.existsSync(defaultExportDir)) {
+      outputPath = await getUniqueFilePath(path.join(defaultExportDir, defaultName));
+    } else {
+      outputPath = await showSaveDialog(defaultName);
+      if (!outputPath) return null; // Cancelled
+    }
+    rememberIssuedOutputPath(outputPath);
+
+    if (await isSameFile(outputPath, filePath)) {
+      await settleReservation(outputPath);
+      return {
+        success: false,
+        error: 'Choose a different file name. A timelapse cannot replace the video it is reading.'
+      };
+    }
+    rememberLastExportDirectory(outputPath);
+
+    let plan;
+    try {
+      plan = buildTimelapsePlan({
+        mediaInfo,
+        speed: rate,
+        keepAudio: keepAudio === true,
+        // CPU H.264 on purpose: the job decodes every source frame, so the
+        // encoder is never the bottleneck, and a hardware encoder would add
+        // an init-failure path to a run that can last half an hour.
+        encoder: 'libx264',
+        maxQuality: getSettingsStore().get('maxQuality') !== false,
+        colorArgs: colorOutputArgs([mediaInfo])
+      });
+    } catch (error) {
+      await settleReservation(outputPath);
+      return { success: false, error: error.message };
+    }
+
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const sendProgress = createProgressThrottler((percent, status) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('timelapse:progress', { percent, status });
+      }
+      updateTaskbarProgress(win, percent);
+    });
+
+    // A recording at a low speed still writes a full-resolution MP4, and the
+    // encoder writes its temp sibling beside it. The source size divided by
+    // the speed, doubled for headroom, is the honest upper bound.
+    try {
+      const sourceMB = Number(mediaInfo.fileSize) > 0 ? mediaInfo.fileSize / (1024 * 1024) : 0;
+      await assertDiskSpaceFor(path.dirname(outputPath), estimateRequiredBytes({
+        estimatedSizeMB: Math.max(50, (sourceMB / rate) * 2),
+        twoPass: false,
+        outputFormat: 'mp4',
+        width: mediaInfo.width,
+        height: mediaInfo.height,
+        clipDuration: plan.clipDuration
+      }));
+    } catch (error) {
+      await settleReservation(outputPath);
+      return { success: false, error: error.message };
+    }
+
+    // A cancel can land between the probe and this point (the save dialog, the
+    // free-space check). runEncode would clear the encoder's own flag.
+    if (timelapseCancelRequested) {
+      await settleReservation(outputPath);
+      return { success: false, cancelled: true };
+    }
+
+    let sleepBlockerStarted = false;
+    try {
+      // A ten hour decode is exactly the job Windows must not suspend for.
+      startExportSleepBlocker();
+      sleepBlockerStarted = true;
+
+      const result = await encoder.runEncode(plan, outputPath, sendProgress);
+
+      if (result && result.success) {
+        // The real output length, not the pre-run estimate: the probe and the
+        // encode can disagree by a frame. A failed probe leaves it unknown
+        // rather than reporting a zero-length file.
+        try {
+          const produced = await probeFile(outputPath);
+          result.outputDurationSec = produced.duration;
+        } catch (error) {
+          result.outputDurationSec = null;
+        }
+        // Same color honesty as trim and merge: an HDR source is flattened to
+        // 8-bit SDR here, and the completion panel says so.
+        const colorWarnings = colorRangeWarnings([mediaInfo])
+          .map((w) => `${w.title}. ${w.body}`);
+        if (colorWarnings.length > 0) result.warnings = colorWarnings;
+      }
+
+      finishExport(win, result, 'Timelapse');
+      return result;
+    } catch (error) {
+      if (/cancell/i.test(String(error && error.message))) {
+        clearTaskbarProgress(win);
+        return { success: false, cancelled: true };
+      }
+      setTaskbarError(win);
+      rememberExportStderr(error);
+      return { success: false, error: error.message, details: error.details };
+    } finally {
+      if (sleepBlockerStarted) stopExportSleepBlocker();
+      await settleReservation(outputPath);
+    }
+  }
+
+  ipcMain.handle('timelapse:start', (event, args) => trackExport(withExportJob('timelapse', () => runTimelapseStart(event, args || {}))));
+
+  ipcMain.handle('timelapse:cancel', (event) => {
+    timelapseCancelRequested = true;
+    cancelActiveJob();
+    clearTaskbarProgress(BrowserWindow.fromWebContents(event.sender));
+  });
 
   ipcMain.handle('settings:get', (event, key) => getSettingsStore().get(key));
 

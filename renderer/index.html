@@ -200,6 +200,55 @@
             </div>
           </div>
 
+        <!-- TIMELAPSE SIDEBAR -->
+        <div id="timelapse-sidebar" style="display: none;">
+          <div class="panel">
+            <div class="panel-header">Choose File</div>
+            <div class="panel-content">
+              <button id="timelapse-open-btn" class="toolbar-btn primary-btn full-width">Browse...</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">Speed</div>
+            <div class="panel-content">
+              <div class="crop-preset-pills" id="timelapse-speed-pills" role="group" aria-label="Timelapse speed">
+                <button type="button" class="crop-preset-pill" data-speed="10" aria-pressed="false">10x</button>
+                <button type="button" class="crop-preset-pill active" data-speed="30" aria-pressed="true">30x</button>
+                <button type="button" class="crop-preset-pill" data-speed="60" aria-pressed="false">60x</button>
+                <button type="button" class="crop-preset-pill" data-speed="120" aria-pressed="false">120x</button>
+              </div>
+              <div class="input-group" style="margin-top: 10px;">
+                <label for="timelapse-speed-input">Or type a speed</label>
+                <input type="number" id="timelapse-speed-input" class="form-input full-width" min="2" max="1000" step="1" value="60" title="Whole number from 2x to 1000x">
+              </div>
+              <div class="input-group" style="margin-top: 10px;">
+                <label class="custom-checkbox-label">
+                  <input type="checkbox" id="timelapse-keep-audio" class="custom-checkbox-input">
+                  <span class="custom-checkbox-box"></span>
+                  Keep audio (sped up)
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">Timelapse</div>
+            <div class="panel-content">
+              <div class="timelapse-estimate-row"><span>Source</span><span id="timelapse-source-length">--</span></div>
+              <div class="timelapse-estimate-row"><span>Output</span><span id="timelapse-output-length">--</span></div>
+              <button id="timelapse-start-btn" class="primary-btn full-width" style="margin-top: 12px;" disabled>Start Timelapse</button>
+              <div id="timelapse-progress" class="timelapse-progress" style="display: none;">
+                <div class="timelapse-progress-head">
+                  <span id="timelapse-progress-text">0%</span>
+                  <button id="timelapse-cancel-btn" class="secondary-btn timelapse-cancel-btn">Cancel</button>
+                </div>
+                <div class="timelapse-progress-track"><div id="timelapse-progress-fill" class="timelapse-progress-fill"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Shared Watermark settings (visible in both Trim and Merge modes) -->
         <div class="panel collapsed collapsible" id="watermark-panel">
           <div class="panel-header collapsible-header" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
@@ -295,6 +344,10 @@
             <button id="mode-merge-btn" class="toggle-btn">
               <svg class="toggle-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
               Merge
+            </button>
+            <button id="mode-timelapse-btn" class="toggle-btn">
+              <svg class="toggle-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 16 14"></polyline></svg>
+              Timelapse
             </button>
           </div>
         </div>
@@ -628,6 +681,33 @@
               <div id="merge-empty-timeline" style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; border: 2px dashed var(--panel-border); border-radius: 6px;">
                 <span style="color: var(--text-secondary);">Timeline will appear here</span>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TIMELAPSE STAGE -->
+        <div id="timelapse-stage" style="height: 100%; display: none; flex-direction: column; position: relative;">
+          <div id="timelapse-drop-overlay" class="drop-overlay" style="display: none;">
+            <div class="drop-message">
+              <span class="icon">&#xE8E5;</span>
+              <p>Drop video to timelapse</p>
+            </div>
+          </div>
+          <div class="timelapse-stage-inner">
+            <div id="timelapse-empty" class="timelapse-card">
+              <h2>Timelapse a long recording</h2>
+              <p>Pick a VOD and a speed. You get one short file back, with no audio unless you ask for it.</p>
+              <button id="timelapse-empty-open-btn" class="secondary-btn">Browse for a file...</button>
+              <span class="timelapse-hint">Or drag &amp; drop a video anywhere in this window</span>
+            </div>
+            <div id="timelapse-loaded" class="timelapse-card" style="display: none;">
+              <div class="timelapse-file-name" id="timelapse-file-name"></div>
+              <div class="timelapse-summary-rows">
+                <div><span>Source</span><span id="timelapse-stage-source">--</span></div>
+                <div><span>Speed</span><span id="timelapse-stage-speed">--</span></div>
+                <div><span>Output</span><span id="timelapse-stage-output">--</span></div>
+              </div>
+              <span class="timelapse-hint" id="timelapse-stage-note">Pick a video and a speed to see how long the result will be.</span>
             </div>
           </div>
         </div>
