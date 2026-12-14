@@ -1,4 +1,5 @@
 import { VideoPreview } from './video-preview.js';
+import { needsPreviewRemux } from './utils/preview-source.js';
 import { ControlBar } from './control-bar.js';
 import { Timeline } from './timeline.js';
 import { MergePlayer } from './merge-player.js';
@@ -275,6 +276,27 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   
   let currentPreviewPath = null;
+
+  /** Remove the preview temp file, if one is in use, and hide its spinner. */
+  function clearPreviewRemux() {
+    if (currentPreviewPath) {
+      window.clipSend.cleanupPreviewRemux(currentPreviewPath);
+      currentPreviewPath = null;
+    }
+    const overlay = document.getElementById('preview-loading-overlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+
+  /**
+   * Play the source file itself. A file Chromium can decode needs no copy, so
+   * its first frame is one load away. The remux below writes a second copy of
+   * the whole source into %TEMP% first, which for a long VOD is tens of GB and
+   * leaves the stage empty until it finishes (or forever, if it fails).
+   */
+  function showSourcePreview(filePath) {
+    clearPreviewRemux();
+    if (videoPreview) videoPreview.load(filePath);
+  }
 
   async function loadPreviewRemux(inputPath, audioOrdinal) {
     if (!inputPath || audioOrdinal == null) return;
@@ -1996,7 +2018,12 @@ document.addEventListener('DOMContentLoaded', () => {
         trimTimelineTitle.title = name;
       }
 
-      loadPreviewRemux(result.mediaInfo.filePath, exportState.selectedAudioTrackIndex);
+      // Always show the source itself first: it is one frame away. The remux
+      // is only needed to honour an audio-track choice or to open an MKV.
+      showSourcePreview(result.mediaInfo.filePath);
+      if (needsPreviewRemux(result.mediaInfo)) {
+        loadPreviewRemux(result.mediaInfo.filePath, exportState.selectedAudioTrackIndex);
+      }
       loadWaveform(result.mediaInfo.filePath, exportState.selectedAudioTrackIndex);
 
       videoElement.addEventListener('loadedmetadata', () => {
@@ -2869,6 +2896,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   modeTimelapseBtn?.addEventListener('click', () => {
     closeDeadAirReview();
+    // Trim's transport would otherwise keep playing (and sounding) under a
+    // hidden stage while Timelapse is open.
+    if (videoPreview) videoPreview.pause();
     currentMergeMode = false;
     currentTimelapseMode = true;
     modeTimelapseBtn.classList.add('active');
@@ -3189,6 +3219,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // --- Timelapse mode ---
+  // Timelapse crops with Trim's own crop UI, drag handles and maths: a second
+  // CropManager bound to the timelapse stage, so the two modes keep separate
+  // rectangles and neither sees the other's.
+  const timelapseCropManager = new CropManager({
+    video: 'timelapse-video',
+    container: 'tl-crop-overlay-container',
+    box: 'tl-crop-box',
+    enable: 'tl-crop-enable',
+    controls: 'tl-crop-controls',
+    recenter: 'tl-crop-recenter-btn',
+    pills: 'tl-crop-preset-pills'
+  });
+
   // Its own controller owns the speed, the estimate and the progress bar; the
   // app only hands it the elements and the shared result modal.
   createTimelapseMode({
@@ -3214,7 +3257,9 @@ document.addEventListener('DOMContentLoaded', () => {
       progressFill: document.getElementById('timelapse-progress-fill'),
       progressText: document.getElementById('timelapse-progress-text'),
       dropZone: document.getElementById('timelapse-stage'),
-      dropOverlay: document.getElementById('timelapse-drop-overlay')
+      dropOverlay: document.getElementById('timelapse-drop-overlay'),
+      video: document.getElementById('timelapse-video'),
+      cropManager: timelapseCropManager
     },
     onError: (message, details) => showErrorDialog(message, {
       title: 'Timelapse failed',

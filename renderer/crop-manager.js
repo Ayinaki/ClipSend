@@ -1,19 +1,25 @@
 class CropManager {
-  constructor() {
-    this.video = document.getElementById('main-video');
-    this.container = document.getElementById('crop-overlay-container');
-    this.box = document.getElementById('crop-box');
+  /**
+   * @param {object} [ids] element ids to drive, defaulting to Trim's crop UI.
+   *   Timelapse reuses this class, its drag handles and its maths with its own
+   *   ids, so the two modes keep separate rectangles.
+   */
+  constructor(ids = {}) {
+    const byId = (key, fallback) => document.getElementById(ids[key] || fallback);
+    this.video = byId('video', 'main-video');
+    this.container = byId('container', 'crop-overlay-container');
+    this.box = byId('box', 'crop-box');
     
-    this.enableCheckbox = document.getElementById('crop-enable');
-    this.controlsDiv = document.getElementById('crop-controls');
+    this.enableCheckbox = byId('enable', 'crop-enable');
+    this.controlsDiv = byId('controls', 'crop-controls');
     
-    this.recenterBtn = document.getElementById('crop-recenter-btn');
+    this.recenterBtn = byId('recenter', 'crop-recenter-btn');
     
     // Aspect-ratio preset pills (Free / 16:9 / 9:16 / 1:1 / 4:3). Scoped to
     // the crop pill group on purpose: the watermark panel reuses the
     // .crop-preset-pill class for identical styling, and a document-wide query
     // would make these handlers adopt (and reset) those pills too.
-    this.pills = Array.from(document.querySelectorAll('#crop-preset-pills .crop-preset-pill'));
+    this.pills = Array.from(document.querySelectorAll(`#${ids.pills || 'crop-preset-pills'} .crop-preset-pill`));
     this.activePreset = 'none';
     this.lockedAspectRatio = null;
     this.cropNative = { x: 0, y: 0, w: 0, h: 0 };

@@ -232,6 +232,36 @@
             </div>
           </div>
 
+          <div class="panel collapsed collapsible" id="tl-crop-panel">
+            <div class="panel-header collapsible-header" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
+              Cropping
+              <span class="chevron" style="font-family: 'Segoe MDL2 Assets'; font-size: 10px;">&#xE70E;</span>
+            </div>
+            <div class="panel-content" id="tl-crop-panel-content" style="display: none;">
+              <div class="input-group">
+                <label class="custom-checkbox-label">
+                  <input type="checkbox" id="tl-crop-enable" class="custom-checkbox-input" disabled>
+                  <span class="custom-checkbox-box"></span>
+                  Enable Cropping
+                </label>
+              </div>
+
+              <div id="tl-crop-controls" style="opacity: 0.5; pointer-events: none; margin-top: 10px;">
+                <div class="input-group">
+                  <label>Presets:</label>
+                  <div class="crop-preset-pills" id="tl-crop-preset-pills" role="group" aria-label="Crop aspect ratio presets">
+                    <button type="button" class="crop-preset-pill active" data-preset="none" aria-pressed="true">Free</button>
+                    <button type="button" class="crop-preset-pill" data-preset="16:9" aria-pressed="false">16:9</button>
+                    <button type="button" class="crop-preset-pill" data-preset="9:16" aria-pressed="false">9:16</button>
+                    <button type="button" class="crop-preset-pill" data-preset="1:1" aria-pressed="false">1:1</button>
+                    <button type="button" class="crop-preset-pill" data-preset="4:3" aria-pressed="false">4:3</button>
+                  </div>
+                </div>
+                <button id="tl-crop-recenter-btn" class="secondary-btn full-width" style="margin-top: 8px;">Re-center (center crop)</button>
+              </div>
+            </div>
+          </div>
+
           <div class="panel">
             <div class="panel-header">Timelapse</div>
             <div class="panel-content">
@@ -700,14 +730,33 @@
               <button id="timelapse-empty-open-btn" class="secondary-btn">Browse for a file...</button>
               <span class="timelapse-hint">Or drag &amp; drop a video anywhere in this window</span>
             </div>
-            <div id="timelapse-loaded" class="timelapse-card" style="display: none;">
-              <div class="timelapse-file-name" id="timelapse-file-name"></div>
-              <div class="timelapse-summary-rows">
-                <div><span>Source</span><span id="timelapse-stage-source">--</span></div>
-                <div><span>Speed</span><span id="timelapse-stage-speed">--</span></div>
-                <div><span>Output</span><span id="timelapse-stage-output">--</span></div>
+            <div id="timelapse-loaded" class="timelapse-loaded" style="display: none;">
+              <!-- The frame the crop box sits on. CropManager positions the
+                   overlay against this element, exactly as it does for Trim. -->
+              <div class="video-container timelapse-preview">
+                <video id="timelapse-video" class="preview-video" muted></video>
+                <div id="tl-crop-overlay-container" style="position: absolute; display: none; overflow: hidden;">
+                  <div id="tl-crop-box" style="position: absolute; border: 2px dashed rgba(255,255,255,0.8); box-shadow: 0 0 0 9999px rgba(0,0,0,0.6); pointer-events: auto; cursor: move; box-sizing: border-box;">
+                <div class="crop-handle nw" style="position: absolute; width: 10px; height: 10px; background: white; top: -5px; left: -5px; cursor: nwse-resize;"></div>
+                <div class="crop-handle ne" style="position: absolute; width: 10px; height: 10px; background: white; top: -5px; right: -5px; cursor: nesw-resize;"></div>
+                <div class="crop-handle sw" style="position: absolute; width: 10px; height: 10px; background: white; bottom: -5px; left: -5px; cursor: nesw-resize;"></div>
+                <div class="crop-handle se" style="position: absolute; width: 10px; height: 10px; background: white; bottom: -5px; right: -5px; cursor: nwse-resize;"></div>
+                <div class="crop-handle n" style="position: absolute; width: 10px; height: 10px; background: white; top: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize;"></div>
+                <div class="crop-handle s" style="position: absolute; width: 10px; height: 10px; background: white; bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize;"></div>
+                <div class="crop-handle w" style="position: absolute; width: 10px; height: 10px; background: white; top: 50%; left: -5px; transform: translateY(-50%); cursor: ew-resize;"></div>
+                <div class="crop-handle e" style="position: absolute; width: 10px; height: 10px; background: white; top: 50%; right: -5px; transform: translateY(-50%); cursor: ew-resize;"></div>
+                  </div>
+                </div>
               </div>
-              <span class="timelapse-hint" id="timelapse-stage-note">Pick a video and a speed to see how long the result will be.</span>
+              <div class="timelapse-summary">
+                <div class="timelapse-file-name" id="timelapse-file-name"></div>
+                <div class="timelapse-summary-rows">
+                  <div><span>Source</span><span id="timelapse-stage-source">--</span></div>
+                  <div><span>Speed</span><span id="timelapse-stage-speed">--</span></div>
+                  <div><span>Output</span><span id="timelapse-stage-output">--</span></div>
+                </div>
+                <span class="timelapse-hint" id="timelapse-stage-note">Pick a video and a speed to see how long the result will be.</span>
+              </div>
             </div>
           </div>
         </div>
