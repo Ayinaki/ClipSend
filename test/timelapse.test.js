@@ -121,7 +121,7 @@ describe('buildTimelapseArgs', () => {
   const base = { inputPath: 'D:\\vods\\vod.mp4', speed: 60 };
 
   test('retimes the video with setpts and a constant fps', () => {
-    expect(valueAfter(buildTimelapseArgs(base), '-vf')).toBe(`setpts=PTS/60,fps=${OUTPUT_FPS}`);
+    expect(valueAfter(buildTimelapseArgs(base), '-vf')).toBe(`setpts=PTS/60,fps=${OUTPUT_FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2`);
   });
 
   test('drops the audio by default', () => {
@@ -177,7 +177,7 @@ describe('buildTimelapsePlan', () => {
     expect(plan.outputFormat).toBe('mp4');
     expect(plan.clipDuration).toBe(600);
     expect(plan.sourceVideoCodec).toBe('h264');
-    expect(plan.singlePassArgs).toEqual(expect.arrayContaining(['-vf', 'setpts=PTS/60,fps=30']));
+    expect(plan.singlePassArgs).toEqual(expect.arrayContaining(['-vf', 'setpts=PTS/60,fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2']));
   });
 
   test('reserves no audio bitrate unless audio is kept', () => {

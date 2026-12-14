@@ -76,6 +76,9 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   let source = null; // { filePath, mediaInfo }
   let speed = DEFAULT_TIMELAPSE_SPEED;
   let running = false;
+  // Length the finished file really came out at. It wins over the estimate
+  // until the source or the speed changes.
+  let finishedOutputSec = null;
 
   const fail = (message, details) => {
     if (onError) onError(message, details);
@@ -96,11 +99,13 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   }
 
   /** Fill every place the lengths are shown. */
-  function paintLengths(realOutputSec) {
+  function paintLengths() {
     const sourceDuration = source && source.mediaInfo ? Number(source.mediaInfo.duration) : 0;
     const estimated = estimateOutputSeconds(sourceDuration, speed);
     const sourceText = sourceDuration > 0 ? formatClock(sourceDuration) : '--';
-    const outputText = estimated != null ? formatClock(estimated) : '--';
+    const outputText = finishedOutputSec != null
+      ? formatClock(finishedOutputSec)
+      : estimated != null ? formatClock(estimated) : '--';
 
     if (els.sourceLength) els.sourceLength.textContent = sourceText;
     if (els.outputLength) els.outputLength.textContent = outputText;
@@ -109,8 +114,8 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     if (els.stageOutput) els.stageOutput.textContent = outputText;
 
     if (els.stageNote) {
-      if (realOutputSec != null) {
-        els.stageNote.textContent = `Finished at ${formatClock(realOutputSec)}.`;
+      if (finishedOutputSec != null) {
+        els.stageNote.textContent = `Finished at ${formatClock(finishedOutputSec)}.`;
       } else if (source) {
         els.stageNote.textContent = els.keepAudio && els.keepAudio.checked
           ? 'Audio is kept and sped up to match.'
@@ -144,7 +149,8 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     if (els.emptyState) els.emptyState.style.display = 'none';
     if (els.loadedState) els.loadedState.style.display = 'flex';
     if (els.stageNote) els.stageNote.textContent = '';
-    paintLengths(null);
+    finishedOutputSec = null;
+    paintLengths();
   }
 
   /** Probe one path through the shared open-file channel. */
@@ -184,17 +190,19 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
       return;
     }
     speed = parsed;
+    finishedOutputSec = null;
     paintSpeed();
-    paintLengths(null);
+    paintLengths();
     rememberPrefs();
   }
 
   async function start() {
     if (running || !source) return;
     running = true;
+    finishedOutputSec = null;
     if (els.progress) els.progress.style.display = 'flex';
     paintProgress(0, 'Starting...');
-    paintLengths(null);
+    paintLengths();
 
     try {
       const result = await api.startTimelapse({
@@ -212,14 +220,18 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
         fail(result.error || 'The timelapse failed.', result.details);
         return;
       }
-      paintLengths(Number(result.outputDurationSec));
+      // A failed output probe arrives as null, which must stay unknown rather
+      // than read as a zero-length file.
+      const realLength = Number(result.outputDurationSec);
+      if (Number.isFinite(realLength) && realLength > 0) finishedOutputSec = realLength;
+      paintLengths();
       if (onDone) onDone(result);
     } catch (error) {
       fail(error.message);
     } finally {
       running = false;
       if (els.progress) els.progress.style.display = 'none';
-      paintLengths(undefined);
+      paintLengths();
     }
   }
 
@@ -259,7 +271,7 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     });
   }
   els.keepAudio && els.keepAudio.addEventListener('change', () => {
-    paintLengths(null);
+    paintLengths();
     rememberPrefs();
   });
 
@@ -312,18 +324,19 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     if (restored != null) speed = restored;
     if (els.keepAudio && typeof savedKeepAudio === 'boolean') els.keepAudio.checked = savedKeepAudio;
     paintSpeed();
-    paintLengths(null);
+    paintLengths();
   }).catch(() => {
     paintSpeed();
-    paintLengths(null);
+    paintLengths();
   });
 
   return {
     reset() {
       source = null;
+      finishedOutputSec = null;
       if (els.emptyState) els.emptyState.style.display = 'flex';
       if (els.loadedState) els.loadedState.style.display = 'none';
-      paintLengths(null);
+      paintLengths();
     },
     isRunning: () => running
   };

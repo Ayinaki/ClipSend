@@ -6,6 +6,7 @@ const {
   calculatePlan,
   estimateRequiredBytes,
   colorOutputArgs,
+  colorRangeWarnings,
   _internals: { normalizeSpeed }
 } = require('./export-planner');
 const { planMergePostConvert, createMergeConverter } = require('./merge-export');
@@ -490,6 +491,10 @@ function trackExport(promise) {
 // with one currentProcess each, so a second job would SIGKILL the first child
 // or adopt its progress.
 let activeExportJob = null;
+// A cancel that lands while a timelapse is still probing or resolving its
+// destination. Encoder.runEncode clears its own flag on entry, so this one has
+// to survive until the job is handed over.
+let timelapseCancelRequested = false;
 const BUSY_EXPORT_MESSAGE = 'Wait for the current export to finish before starting another.';
 
 /**
@@ -1146,6 +1151,7 @@ async function registerIpcHandlers() {
    */
   async function runTimelapseStart(event, { filePath, speed, keepAudio } = {}) {
     if (handlersShuttingDown) return { success: false, cancelled: true };
+    timelapseCancelRequested = false;
 
     const rate = normalizeTimelapseSpeed(speed);
     if (!rate) return { success: false, error: 'Pick a timelapse speed between 2x and 1000x.' };
@@ -1159,6 +1165,9 @@ async function registerIpcHandlers() {
     } catch (error) {
       return { success: false, error: error.message };
     }
+    // The probe can take a moment on a network drive, and Cancel is clickable
+    // the whole time.
+    if (timelapseCancelRequested) return { success: false, cancelled: true };
 
     const defaultName = `${buildTimelapseOutputName(filePath, rate)}.mp4`;
     const defaultExportDir = getSettingsStore().get('defaultExportDirectory');
@@ -1206,6 +1215,31 @@ async function registerIpcHandlers() {
       updateTaskbarProgress(win, percent);
     });
 
+    // A recording at a low speed still writes a full-resolution MP4, and the
+    // encoder writes its temp sibling beside it. The source size divided by
+    // the speed, doubled for headroom, is the honest upper bound.
+    try {
+      const sourceMB = Number(mediaInfo.fileSize) > 0 ? mediaInfo.fileSize / (1024 * 1024) : 0;
+      await assertDiskSpaceFor(path.dirname(outputPath), estimateRequiredBytes({
+        estimatedSizeMB: Math.max(50, (sourceMB / rate) * 2),
+        twoPass: false,
+        outputFormat: 'mp4',
+        width: mediaInfo.width,
+        height: mediaInfo.height,
+        clipDuration: plan.clipDuration
+      }));
+    } catch (error) {
+      await settleReservation(outputPath);
+      return { success: false, error: error.message };
+    }
+
+    // A cancel can land between the probe and this point (the save dialog, the
+    // free-space check). runEncode would clear the encoder's own flag.
+    if (timelapseCancelRequested) {
+      await settleReservation(outputPath);
+      return { success: false, cancelled: true };
+    }
+
     let sleepBlockerStarted = false;
     try {
       // A ten hour decode is exactly the job Windows must not suspend for.
@@ -1214,15 +1248,21 @@ async function registerIpcHandlers() {
 
       const result = await encoder.runEncode(plan, outputPath, sendProgress);
 
-      // The real output length, not the pre-run estimate: the probe and the
-      // encode can disagree by a frame.
       if (result && result.success) {
+        // The real output length, not the pre-run estimate: the probe and the
+        // encode can disagree by a frame. A failed probe leaves it unknown
+        // rather than reporting a zero-length file.
         try {
           const produced = await probeFile(outputPath);
           result.outputDurationSec = produced.duration;
         } catch (error) {
           result.outputDurationSec = null;
         }
+        // Same color honesty as trim and merge: an HDR source is flattened to
+        // 8-bit SDR here, and the completion panel says so.
+        const colorWarnings = colorRangeWarnings([mediaInfo])
+          .map((w) => `${w.title}. ${w.body}`);
+        if (colorWarnings.length > 0) result.warnings = colorWarnings;
       }
 
       finishExport(win, result, 'Timelapse');
@@ -1244,6 +1284,7 @@ async function registerIpcHandlers() {
   ipcMain.handle('timelapse:start', (event, args) => trackExport(withExportJob('timelapse', () => runTimelapseStart(event, args || {}))));
 
   ipcMain.handle('timelapse:cancel', (event) => {
+    timelapseCancelRequested = true;
     cancelActiveJob();
     clearTaskbarProgress(BrowserWindow.fromWebContents(event.sender));
   });

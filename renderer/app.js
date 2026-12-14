@@ -1164,6 +1164,10 @@ document.addEventListener('DOMContentLoaded', () => {
         currentPlan = result.plan;
         currentPlanSettings = settings;
         lastPlanOptions = { isMp3, outputFormat: settings.outputFormat, mode: settings.mode };
+        // A plan that lands while Timelapse is open stays cached without
+        // painting: the Trim estimate bar and its Start Export button belong to
+        // Trim only and are restored on the switch back.
+        if (currentTimelapseMode) return;
         estimateBar.show(currentPlan, lastPlanOptions);
         const allWarnings = buildPlanWarnings(currentPlan, {
           isVFR: currentMediaInfo.isVFR,
@@ -1175,7 +1179,7 @@ document.addEventListener('DOMContentLoaded', () => {
           duration: currentMediaInfo.duration
         });
         showWarnings(allWarnings);
-      } else {
+      } else if (!currentTimelapseMode) {
         showWarnings([planFailureWarning(result)]);
       }
     } catch (err) {
@@ -3219,8 +3223,8 @@ document.addEventListener('DOMContentLoaded', () => {
     onNotice: (message) => toast(message),
     onDone: (result) => {
       // The same completion panel every other export uses: copy, drag out,
-      // open folder, delete.
-      showExportModal(result.filePath, result.finalSizeMB, null, true);
+      // open folder, delete, plus any color warning the export produced.
+      showExportModal(result.filePath, result.finalSizeMB, null, true, result.warnings || []);
       toast('Timelapse finished', 'success');
     }
   });
@@ -5046,6 +5050,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const action = matchAction(e, activeBindings);
     if (!action) return;
+
+    // Timelapse has no transport of its own, so a shortcut must not reach the
+    // hidden Trim or Merge stage: no playing a hidden preview, no moving a
+    // trim nobody can see, no undo of an edit in another mode. Opening the
+    // shortcut list stays available.
+    if (currentTimelapseMode && action !== 'showShortcuts') return;
 
     // Global actions work in both modes, before any mode guard.
     switch (action) {

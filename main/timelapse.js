@@ -124,8 +124,11 @@ function buildTimelapseArgs({
   const args = [
     '-i', String(inputPath),
     // setpts squeezes the timeline; fps then holds a constant output rate by
-    // dropping frames. One decode pass, one encode pass, no intermediate file.
-    '-vf', `setpts=PTS/${rate},fps=${OUTPUT_FPS}`
+    // dropping frames. The trailing scale rounds an odd width or height down
+    // to an even one: the output is yuv420p, which cannot hold odd dimensions,
+    // and libx264 refuses them. It is a no-op for normal even-sized sources.
+    // One decode pass, one encode pass, no intermediate file.
+    '-vf', `setpts=PTS/${rate},fps=${OUTPUT_FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2`
   ];
 
   if (keepAudio) {
