@@ -859,11 +859,15 @@ async function registerIpcHandlers() {
         const args = [
           '-y',
           '-i', inputPath,
-          '-map', '0:v:0',
-          '-map', `0:a:${audioOrdinal}`,
-          '-c', 'copy',
-          tempPath
+          '-map', '0:v:0'
         ];
+        // The timelapse fallback asks for a playable copy without picking a
+        // track, and a silent source has none to pick. Mapping `0:a:null`
+        // failed those files instead of giving them a preview.
+        if (audioOrdinal !== null && audioOrdinal !== undefined && Number.isInteger(Number(audioOrdinal))) {
+          args.push('-map', `0:a:${audioOrdinal}`);
+        }
+        args.push('-c', 'copy', tempPath);
 
         const ffmpeg = spawn(ffmpegPath, args, { windowsHide: true });
 
