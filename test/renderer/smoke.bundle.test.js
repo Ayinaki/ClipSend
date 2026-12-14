@@ -1749,4 +1749,114 @@ describe('built renderer bundle (smoke)', () => {
 
     expect(window.clipSend.openSpecificFile).toHaveBeenCalledWith('C:\\clips\\game clip.mp4');
   });
+
+  test('all three modes switch, one at a time, and trim comes back clean', () => {
+    const stage = (id) => document.getElementById(id);
+    const shown = (id) => stage(id).style.display;
+
+    const pairs = [
+      ['mode-merge-btn', 'merge-stage', 'merge-sidebar'],
+      ['mode-timelapse-btn', 'timelapse-stage', 'timelapse-sidebar'],
+      ['mode-trim-btn', 'trim-stage', 'trim-sidebar'],
+      ['mode-timelapse-btn', 'timelapse-stage', 'timelapse-sidebar'],
+      ['mode-merge-btn', 'merge-stage', 'merge-sidebar'],
+      ['mode-trim-btn', 'trim-stage', 'trim-sidebar']
+    ];
+
+    for (const [buttonId, stageId, sidebarId] of pairs) {
+      document.getElementById(buttonId).click();
+
+      // Exactly one button is active, and it is the one clicked.
+      for (const id of ['mode-trim-btn', 'mode-merge-btn', 'mode-timelapse-btn']) {
+        expect(document.getElementById(id).classList.contains('active')).toBe(id === buttonId);
+      }
+      // Exactly one stage and one sidebar are visible.
+      for (const id of ['trim-stage', 'merge-stage', 'timelapse-stage']) {
+        expect(shown(id) !== 'none').toBe(id === stageId);
+      }
+      for (const id of ['trim-sidebar', 'merge-sidebar', 'timelapse-sidebar']) {
+        expect(shown(id) !== 'none').toBe(id === sidebarId);
+      }
+      // The shared Trim/Merge panels are hidden only in Timelapse.
+      const shared = ['watermark-panel', 'silence-settings-panel', 'export-settings-panel'];
+      for (const id of shared) {
+        expect(shown(id) !== 'none').toBe(buttonId !== 'mode-timelapse-btn');
+      }
+    }
+  });
+
+  test('a single-audio MP4 previews the source itself, with no temp remux', async () => {
+    await loadTrimForDeadAir();
+
+    expect(window.clipSend.generatePreviewRemux).not.toHaveBeenCalled();
+    expect(document.getElementById('main-video').src).toContain('dead-air-source.mp4');
+  });
+
+  test('a second audio track still remuxes, so the picker means something', async () => {
+    window.clipSend.openFile = jest.fn(async () => ({
+      success: true,
+      mediaInfo: {
+        filePath: 'two-tracks.mp4',
+        width: 1280,
+        height: 720,
+        duration: 10,
+        frameRate: 30,
+        audioTracks: [
+          { audioOrdinal: 0, codec: 'aac' },
+          { audioOrdinal: 1, codec: 'aac' }
+        ]
+      }
+    }));
+    document.getElementById('open-file-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.generatePreviewRemux).toHaveBeenCalledWith('two-tracks.mp4', 0);
+  });
+
+  test('timelapse crops with its own instance of the crop UI and sends the rectangle', async () => {
+    document.getElementById('mode-timelapse-btn').click();
+    window.clipSend.openFile = jest.fn(async () => ({
+      success: true,
+      filePath: 'timelapse-source.mp4',
+      mediaInfo: {
+        filePath: 'timelapse-source.mp4',
+        width: 1920,
+        height: 1080,
+        duration: 3600,
+        frameRate: 30,
+        audioTracks: [{ audioOrdinal: 0, codec: 'aac' }]
+      }
+    }));
+    document.getElementById('timelapse-open-btn').click();
+    await flushAsync();
+
+    const video = document.getElementById('timelapse-video');
+    Object.defineProperty(video, 'videoWidth', { value: 1920, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 1080, configurable: true });
+    Object.defineProperty(video, 'clientWidth', { value: 960, configurable: true });
+    Object.defineProperty(video, 'clientHeight', { value: 540, configurable: true });
+    video.dispatchEvent(new window.Event('loadedmetadata'));
+
+    const enable = document.getElementById('tl-crop-enable');
+    expect(enable.disabled).toBe(false);
+    enable.checked = true;
+    enable.dispatchEvent(new window.Event('change', { bubbles: true }));
+    document.querySelector('#tl-crop-preset-pills [data-preset="1:1"]').click();
+
+    // The overlay is positioned from the timelapse video (0.5 scale here).
+    expect(document.getElementById('tl-crop-overlay-container').style.display).toBe('block');
+    expect(document.getElementById('tl-crop-box').style.width).toBe('540px');
+    // Trim's own crop is untouched: the two modes hold separate rectangles.
+    expect(document.getElementById('crop-overlay-container').style.display).toBe('none');
+
+    window.clipSend.startTimelapse = jest.fn(async () => null);
+    document.getElementById('timelapse-start-btn').click();
+    await flushAsync();
+
+    expect(window.clipSend.startTimelapse).toHaveBeenCalledWith(expect.objectContaining({
+      filePath: 'timelapse-source.mp4',
+      crop: expect.objectContaining({ enable: true, x: 420, y: 0, w: 1080, h: 1080 })
+    }));
+  });
 });
+

@@ -1005,11 +1005,15 @@ select option:disabled {
 }
 .mode-toggle .toggle-btn {
   flex: 1;
+  /* Three labels share 220px. At 12px "Timelapse" filled its whole third and
+     left no slack, so the row overflowed and the last label clipped on a font
+     with slightly wider metrics. */
+  min-width: 0;
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  padding: 6px 0;
-  font-size: 12px;
+  padding: 6px 2px;
+  font-size: 11px;
   font-weight: 500;
   border-radius: 4px;
   cursor: pointer;
@@ -1017,7 +1021,8 @@ select option:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
+  white-space: nowrap;
 }
 .mode-toggle .toggle-btn .toggle-icon {
   opacity: 0.75;
@@ -2996,6 +3001,38 @@ select.speed-select:hover {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+/* Loaded state: the frame fills the stage and the numbers sit under it, so
+   the crop box has real pixels to sit on. */
+.timelapse-loaded {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 18px 16px;
+  box-sizing: border-box;
+}
+.timelapse-preview {
+  flex: 1;
+  min-height: 0;
+}
+/* The frame must not contribute its intrinsic height to the column: a
+   percentage height on a flex child of an auto-height parent falls back to
+   the video's aspect ratio, which pushed the summary rows past the stage. */
+.timelapse-preview .preview-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.timelapse-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .timelapse-card {
   display: flex;

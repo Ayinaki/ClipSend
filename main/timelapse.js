@@ -85,6 +85,38 @@ function atempoChain(speed) {
 }
 
 /**
+ * The rectangle to cut before retiming, in source pixels, or null.
+ *
+ * Trim's crop box is the only producer of these numbers, so the same settings
+ * shape arrives here. Main is still the trust boundary: the values are clamped
+ * to the frame and forced even, because a rectangle outside the frame makes
+ * FFmpeg fail after the decode has already run, and yuv420p cannot hold an odd
+ * width or height.
+ *
+ * @param {{enable?: boolean, x?: number, y?: number, w?: number, h?: number}} [crop]
+ * @param {number} width source width in pixels
+ * @param {number} height source height in pixels
+ * @returns {{x: number, y: number, w: number, h: number}|null}
+ */
+function normalizeCrop(crop, width, height) {
+  if (!crop || crop.enable !== true) return null;
+  const sourceWidth = Math.floor(Number(width));
+  const sourceHeight = Math.floor(Number(height));
+  if (!(sourceWidth >= 2) || !(sourceHeight >= 2)) return null;
+
+  let w = Math.floor(Number(crop.w) / 2) * 2;
+  let h = Math.floor(Number(crop.h) / 2) * 2;
+  if (!(w >= 2) || !(h >= 2)) return null;
+  // The even-size ceiling of the frame: an odd source edge cannot be kept.
+  w = Math.min(w, sourceWidth - (sourceWidth % 2));
+  h = Math.min(h, sourceHeight - (sourceHeight % 2));
+
+  const x = Math.max(0, Math.min(Math.round(Number(crop.x) || 0), sourceWidth - w));
+  const y = Math.max(0, Math.min(Math.round(Number(crop.y) || 0), sourceHeight - h));
+  return { x, y, w, h };
+}
+
+/**
  * Output name: the source base name with the speed appended, then sanitized
  * through the same template renderer every other export uses (illegal Windows
  * characters, trailing dots, MAX_PATH headroom).
@@ -110,6 +142,9 @@ function buildTimelapseOutputName(sourcePath, speed) {
  * @param {string} [opts.encoder='libx264']
  * @param {boolean} [opts.maxQuality] - the app's Max Quality setting
  * @param {string[]} [opts.colorArgs] - color tags from the planner
+ * @param {object} [opts.crop] - Trim-style crop settings (enable/x/y/w/h)
+ * @param {number} [opts.sourceWidth] - source width, for the crop clamp
+ * @param {number} [opts.sourceHeight] - source height, for the crop clamp
  * @returns {string[]}
  */
 function buildTimelapseArgs({
@@ -118,17 +153,26 @@ function buildTimelapseArgs({
   keepAudio = false,
   encoder = 'libx264',
   maxQuality = false,
-  colorArgs = []
+  colorArgs = [],
+  crop = null,
+  sourceWidth = 0,
+  sourceHeight = 0
 } = {}) {
   const rate = normalizeSpeed(speed) || DEFAULT_SPEED;
+  // Crop first: it is the only filter that changes the frame size, so setpts
+  // and fps then work on the frames that are actually kept, and the output
+  // file is the cropped size. The trailing scale rounds an odd width or height
+  // down to an even one (yuv420p cannot hold odd dimensions and libx264
+  // refuses them); after a crop it covers an odd crop rectangle.
+  const filters = [];
+  const cut = normalizeCrop(crop, sourceWidth, sourceHeight);
+  if (cut) filters.push(`crop=${cut.w}:${cut.h}:${cut.x}:${cut.y}`);
+  filters.push(`setpts=PTS/${rate}`, `fps=${OUTPUT_FPS}`, 'scale=trunc(iw/2)*2:trunc(ih/2)*2');
+
   const args = [
     '-i', String(inputPath),
-    // setpts squeezes the timeline; fps then holds a constant output rate by
-    // dropping frames. The trailing scale rounds an odd width or height down
-    // to an even one: the output is yuv420p, which cannot hold odd dimensions,
-    // and libx264 refuses them. It is a no-op for normal even-sized sources.
     // One decode pass, one encode pass, no intermediate file.
-    '-vf', `setpts=PTS/${rate},fps=${OUTPUT_FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2`
+    '-vf', filters.join(',')
   ];
 
   if (keepAudio) {
@@ -175,10 +219,11 @@ function buildTimelapseArgs({
  * @param {string} [opts.encoder]
  * @param {boolean} [opts.maxQuality]
  * @param {string[]} [opts.colorArgs]
+ * @param {object} [opts.crop]
  * @returns {object}
- * @throws {Error} when the speed or the duration cannot be used
+ * @throws {Error} when the speed, the duration or the crop cannot be used
  */
-function buildTimelapsePlan({ mediaInfo, speed, keepAudio, encoder, maxQuality, colorArgs } = {}) {
+function buildTimelapsePlan({ mediaInfo, speed, keepAudio, encoder, maxQuality, colorArgs, crop = null } = {}) {
   const rate = normalizeSpeed(speed);
   if (!rate) throw new Error('Pick a timelapse speed between 2x and 1000x.');
 
@@ -192,6 +237,12 @@ function buildTimelapsePlan({ mediaInfo, speed, keepAudio, encoder, maxQuality, 
     throw new Error('Pick a lower speed: at this one the whole clip becomes less than a frame.');
   }
 
+  // A requested crop that cannot be clamped is a broken request, not a
+  // reason to quietly export the full frame.
+  if (crop && crop.enable === true && !normalizeCrop(crop, mediaInfo.width, mediaInfo.height)) {
+    throw new Error('The crop area does not fit this video. Turn cropping off or pick a preset again.');
+  }
+
   const firstAudio = Array.isArray(mediaInfo.audioTracks) ? mediaInfo.audioTracks[0] : null;
 
   return {
@@ -202,7 +253,10 @@ function buildTimelapsePlan({ mediaInfo, speed, keepAudio, encoder, maxQuality, 
       keepAudio,
       encoder,
       maxQuality,
-      colorArgs
+      colorArgs,
+      crop,
+      sourceWidth: mediaInfo.width,
+      sourceHeight: mediaInfo.height
     }),
     // FFmpeg prints time= on the output clock, so progress is measured against
     // the shortened length, not the source.
@@ -221,6 +275,7 @@ module.exports = {
   DEFAULT_SPEED,
   OUTPUT_FPS,
   normalizeSpeed,
+  normalizeCrop,
   outputDurationSec,
   atempoChain,
   buildTimelapseOutputName,

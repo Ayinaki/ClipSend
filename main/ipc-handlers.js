@@ -1149,7 +1149,7 @@ async function registerIpcHandlers() {
    * encode through the shared Encoder. The renderer sends a path and a speed,
    * never FFmpeg arguments, and main reads the quality setting itself.
    */
-  async function runTimelapseStart(event, { filePath, speed, keepAudio } = {}) {
+  async function runTimelapseStart(event, { filePath, speed, keepAudio, crop } = {}) {
     if (handlersShuttingDown) return { success: false, cancelled: true };
     timelapseCancelRequested = false;
 
@@ -1200,7 +1200,9 @@ async function registerIpcHandlers() {
         // an init-failure path to a run that can last half an hour.
         encoder: 'libx264',
         maxQuality: getSettingsStore().get('maxQuality') !== false,
-        colorArgs: colorOutputArgs([mediaInfo])
+        colorArgs: colorOutputArgs([mediaInfo]),
+        // Trim's crop settings, clamped to the probed frame in the planner.
+        crop
       });
     } catch (error) {
       await settleReservation(outputPath);

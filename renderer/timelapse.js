@@ -6,7 +6,11 @@
 // here builds FFmpeg arguments or writes files.
 //
 // `formatClock` and `estimateOutputSeconds` are pure and unit-tested; the
-// controller only touches the DOM through the elements it is given.
+// controller only touches the DOM through the elements it is given. Cropping
+// is Trim's crop UI and CropManager instance, handed in as an element: the
+// rectangle it reports travels to main with the start request.
+
+import { toFileUrl } from './utils/file-url.js';
 
 export const TIMELAPSE_SPEEDS = [10, 30, 60, 120];
 export const DEFAULT_TIMELAPSE_SPEED = 60;
@@ -146,6 +150,13 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     if (els.fileName) {
       els.fileName.textContent = String(filePath).split(/[\\/]/).pop();
     }
+    // The crop box needs the frame behind it. The source is played as it is:
+    // same reasoning as Trim's preview, and the stage only needs one frame.
+    if (els.video) {
+      if (els.cropManager) els.cropManager.reset(els.video);
+      els.video.src = toFileUrl(filePath);
+      els.video.load();
+    }
     if (els.emptyState) els.emptyState.style.display = 'none';
     if (els.loadedState) els.loadedState.style.display = 'flex';
     if (els.stageNote) els.stageNote.textContent = '';
@@ -208,7 +219,8 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
       const result = await api.startTimelapse({
         filePath: source.filePath,
         speed,
-        keepAudio: !!(els.keepAudio && els.keepAudio.checked)
+        keepAudio: !!(els.keepAudio && els.keepAudio.checked),
+        crop: els.cropManager ? els.cropManager.getCropSettings() : { enable: false }
       });
 
       if (!result) return; // The save dialog was dismissed.
@@ -244,6 +256,15 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   }
 
   // --- Wiring ---
+
+  // A new file means a new frame size: enable the crop box and, if cropping
+  // was left on, start it from a centred half-size rectangle.
+  if (els.video && els.cropManager) {
+    els.video.addEventListener('loadedmetadata', () => {
+      els.cropManager.reset(els.video);
+      els.cropManager.onVideoLoaded();
+    });
+  }
 
   els.openBtn && els.openBtn.addEventListener('click', pickFile);
   els.emptyOpenBtn && els.emptyOpenBtn.addEventListener('click', pickFile);
@@ -336,6 +357,10 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
       finishedOutputSec = null;
       if (els.emptyState) els.emptyState.style.display = 'flex';
       if (els.loadedState) els.loadedState.style.display = 'none';
+      if (els.video) {
+        els.video.removeAttribute('src');
+        els.video.load();
+      }
       paintLengths();
     },
     isRunning: () => running

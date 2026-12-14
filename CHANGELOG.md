@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.6 - 2026-12-14
+
+- Timelapse can crop: the same crop box, drag handles and presets as Trim, cut before the speed change, with the output at the cropped size.
+- A long recording opens in Trim straight away instead of showing a blank preview while the whole file is copied into the temp folder. A single-audio MP4 or WebM is played as it is.
+- The mode switcher fits its three labels again, and switching to Timelapse stops Trim playback.
+
 ## 2.6.5 - 2026-12-14
 
 - Timelapse turns one long recording into one short file: pick 10x, 30x, 60x or 120x, or type your own speed, and see how long the result will be before it starts.

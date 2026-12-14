@@ -1,5 +1,14 @@
 window.changelogData = [
   {
+    "version": "v2.6.6: Crop for Timelapse & Long File Preview",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Timelapse can crop. It uses the same crop box, drag handles and presets as Trim, the crop is cut before the speed change, and the output file is the cropped size.",
+      "Fix: A long recording no longer opens to a blank Trim preview. An MP4 or WebM with one audio track is played as it is, instead of being copied into the temp folder first: that copy took minutes on a ten hour file and left the stage empty until it finished.",
+      "Fix: The mode switcher fits three labels again, and switching to Timelapse stops Trim playback instead of leaving it running out of sight."
+    ]
+  },
+  {
     "version": "v2.6.5: Timelapse Mode",
     "date": "December 2026",
     "changes": [
