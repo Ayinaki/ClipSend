@@ -207,4 +207,54 @@ describe('timelapse source changes', () => {
     expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('cropping stays off'));
     expect(document.getElementById('tl-start').disabled).toBe(false);
   });
+
+  test('a copy that does not play says why the box is empty, without a second remux', async () => {
+    const { api, elements, onNotice } = build();
+    await flush();
+
+    api.openFile.mockResolvedValueOnce({
+      success: true,
+      filePath: 'C:/clips/capture.avi',
+      mediaInfo: { width: 640, height: 480, duration: 60, audioTracks: [] }
+    });
+    elements.openBtn.click();
+    await flush();
+
+    const video = document.getElementById('timelapse-video');
+    video.dispatchEvent(new window.Event('error'));
+    await flush();
+    expect(api.generatePreviewRemux).toHaveBeenCalledTimes(1);
+
+    // The copy itself cannot play either: a one-shot remux must not loop, but
+    // the user needs to know why the box stays empty.
+    video.dispatchEvent(new window.Event('error'));
+    await flush();
+    expect(api.generatePreviewRemux).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('cropping stays off'));
+  });
+
+  test('an error that lands mid-export is retried when the run ends', async () => {
+    const { api, elements } = build();
+    await flush();
+
+    let finishStart;
+    api.startTimelapse = jest.fn(() => new Promise((resolve) => { finishStart = resolve; }));
+    api.openFile.mockResolvedValueOnce({
+      success: true,
+      filePath: 'C:/clips/capture.avi',
+      mediaInfo: { width: 640, height: 480, duration: 60, audioTracks: [{ audioOrdinal: 0 }] }
+    });
+    elements.openBtn.click();
+    await flush();
+
+    elements.startBtn.click();
+    await flush();
+    document.getElementById('timelapse-video').dispatchEvent(new window.Event('error'));
+    await flush();
+    expect(api.generatePreviewRemux).not.toHaveBeenCalled();
+
+    finishStart(null);
+    await flush();
+    expect(api.generatePreviewRemux).toHaveBeenCalledWith('C:/clips/capture.avi', 0);
+  });
 });

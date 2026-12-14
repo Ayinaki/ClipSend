@@ -88,6 +88,9 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   let previewTempPath = null;
   let previewToken = 0;
   let previewFallbackTried = false;
+  // A source error that arrived mid-export; retried when the run ends so the
+  // preview does not stay blank until the file is opened again.
+  let pendingPreviewRetry = false;
 
   const fail = (message, details) => {
     if (onError) onError(message, details);
@@ -197,6 +200,7 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     source = { filePath, mediaInfo };
     previewToken += 1;
     previewFallbackTried = false;
+    pendingPreviewRetry = false;
     releasePreviewCopy();
     if (els.fileName) {
       els.fileName.textContent = String(filePath).split(/[\\/]/).pop();
@@ -300,6 +304,10 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
       running = false;
       if (els.progress) els.progress.style.display = 'none';
       paintLengths();
+      if (pendingPreviewRetry && source) {
+        pendingPreviewRetry = false;
+        loadPreviewCopy(source.filePath, source.mediaInfo);
+      }
     }
   }
 
@@ -326,7 +334,21 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   // one-shot per source, so a copy that fails too cannot loop.
   if (els.video) {
     els.video.addEventListener('error', () => {
-      if (!source || running) return;
+      if (!source) return;
+      // An export owns the machine: remember the failure and retry when it
+      // ends instead of dropping the preview for good.
+      if (running) {
+        pendingPreviewRetry = true;
+        return;
+      }
+      if (previewFallbackTried) {
+        // The copy did not play either. preview:remux copies the streams, so
+        // a codec the element cannot decode survives the remux unchanged.
+        if (previewTempPath) {
+          notice('This file cannot be shown here, so cropping stays off for it. The timelapse itself still works.');
+        }
+        return;
+      }
       loadPreviewCopy(source.filePath, source.mediaInfo);
     });
   }
