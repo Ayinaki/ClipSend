@@ -83,6 +83,14 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
   // Length the finished file really came out at. It wins over the estimate
   // until the source or the speed changes.
   let finishedOutputSec = null;
+  // Playable copy of a source the video element could not open, and its
+  // cleanup handle. Trim's preview:remux makes it; nothing here builds one.
+  let previewTempPath = null;
+  let previewToken = 0;
+  let previewFallbackTried = false;
+  // A source error that arrived mid-export; retried when the run ends so the
+  // preview does not stay blank until the file is opened again.
+  let pendingPreviewRetry = false;
 
   const fail = (message, details) => {
     if (onError) onError(message, details);
@@ -144,16 +152,68 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     }
   }
 
+  /** Drop the preview copy made for a source the video element could not open. */
+  function releasePreviewCopy() {
+    if (previewTempPath && api.cleanupPreviewRemux) {
+      api.cleanupPreviewRemux(previewTempPath);
+    }
+    previewTempPath = null;
+  }
+
+  /**
+   * Give the crop box a frame for a container the video element cannot decode
+   * (AVI, some MKVs). Trim's preview:remux already turns those into a playable
+   * copy, so this reuses it; without it the box could never be enabled on a
+   * file the picker accepts.
+   */
+  async function loadPreviewCopy(filePath, mediaInfo) {
+    if (previewFallbackTried || !api.generatePreviewRemux) return;
+    previewFallbackTried = true;
+    const token = previewToken;
+    const tracks = mediaInfo && Array.isArray(mediaInfo.audioTracks) ? mediaInfo.audioTracks : [];
+    const audioOrdinal = tracks.length > 0 ? tracks[0].audioOrdinal : null;
+
+    try {
+      const result = await api.generatePreviewRemux(filePath, audioOrdinal);
+      if (token !== previewToken) {
+        // A newer source arrived while the copy was being made.
+        if (result && result.success && api.cleanupPreviewRemux) {
+          api.cleanupPreviewRemux(result.tempPath);
+        }
+        return;
+      }
+      if (!result || !result.success) {
+        notice('This file cannot be shown here, so cropping stays off for it. The timelapse itself still works.');
+        return;
+      }
+      releasePreviewCopy();
+      previewTempPath = result.tempPath;
+      els.video.src = toFileUrl(result.tempPath);
+      els.video.load();
+    } catch (error) {
+      notice('This file cannot be shown here, so cropping stays off for it. The timelapse itself still works.');
+    }
+  }
+
   /** Show a loaded source in the stage and enable Start. */
   function showSource(filePath, mediaInfo) {
     source = { filePath, mediaInfo };
+    previewToken += 1;
+    previewFallbackTried = false;
+    pendingPreviewRetry = false;
+    releasePreviewCopy();
     if (els.fileName) {
       els.fileName.textContent = String(filePath).split(/[\\/]/).pop();
     }
     // The crop box needs the frame behind it. The source is played as it is:
     // same reasoning as Trim's preview, and the stage only needs one frame.
     if (els.video) {
-      if (els.cropManager) els.cropManager.reset(els.video);
+      if (els.cropManager) {
+        els.cropManager.reset(els.video);
+        // A rectangle measured on the previous file must not survive into
+        // this one: Start could send it before loadedmetadata replaces it.
+        els.cropManager.applyCropState({ enable: false, preset: 'none', x: 0, y: 0, w: 0, h: 0 });
+      }
       els.video.src = toFileUrl(filePath);
       els.video.load();
     }
@@ -244,6 +304,10 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
       running = false;
       if (els.progress) els.progress.style.display = 'none';
       paintLengths();
+      if (pendingPreviewRetry && source) {
+        pendingPreviewRetry = false;
+        loadPreviewCopy(source.filePath, source.mediaInfo);
+      }
     }
   }
 
@@ -263,6 +327,29 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
     els.video.addEventListener('loadedmetadata', () => {
       els.cropManager.reset(els.video);
       els.cropManager.onVideoLoaded();
+    });
+  }
+
+  // A source the element cannot decode fires `error`. The copy attempt is
+  // one-shot per source, so a copy that fails too cannot loop.
+  if (els.video) {
+    els.video.addEventListener('error', () => {
+      if (!source) return;
+      // An export owns the machine: remember the failure and retry when it
+      // ends instead of dropping the preview for good.
+      if (running) {
+        pendingPreviewRetry = true;
+        return;
+      }
+      if (previewFallbackTried) {
+        // The copy did not play either. preview:remux copies the streams, so
+        // a codec the element cannot decode survives the remux unchanged.
+        if (previewTempPath) {
+          notice('This file cannot be shown here, so cropping stays off for it. The timelapse itself still works.');
+        }
+        return;
+      }
+      loadPreviewCopy(source.filePath, source.mediaInfo);
     });
   }
 
@@ -361,6 +448,10 @@ export function createTimelapseMode({ api, elements, onError, onDone, onNotice }
         els.video.removeAttribute('src');
         els.video.load();
       }
+      if (els.cropManager) {
+        els.cropManager.applyCropState({ enable: false, preset: 'none', x: 0, y: 0, w: 0, h: 0 });
+      }
+      releasePreviewCopy();
       paintLengths();
     },
     isRunning: () => running

@@ -1,5 +1,13 @@
 window.changelogData = [
   {
+    "version": "v2.6.7: Timelapse Crop Fixes",
+    "date": "December 2026",
+    "changes": [
+      "Fix: Loading a second file in Timelapse clears the crop, so Start can never export with the previous file's rectangle, even when it is pressed before the new frame has loaded.",
+      "Fix: A file the preview cannot decode directly, like an AVI, now gets the playable copy Trim already makes, so the crop box works on it. A file with no audio track no longer breaks that copy."
+    ]
+  },
+  {
     "version": "v2.6.6: Crop for Timelapse & Long File Preview",
     "date": "December 2026",
     "changes": [

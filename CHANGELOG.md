@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.7 - 2026-12-14
+
+- Loading another file in Timelapse clears the crop, so Start cannot export with the previous file's rectangle, even before the new frame loads.
+- A file the preview cannot play directly, like an AVI, gets the playable copy Trim already makes, so its crop box works. A file with no audio track no longer breaks that copy.
+
 ## 2.6.6 - 2026-12-14
 
 - Timelapse can crop: the same crop box, drag handles and presets as Trim, cut before the speed change, with the output at the cropped size.
