@@ -41,6 +41,17 @@
   /* Warning amber (titlebar + modal warning icons). The count pill keeps a
      fixed mid-amber fill with dark text, since amber is theme-neutral. */
   --warning-color: #d9a441;
+  /* State tokens: one knob per theme for keyboard focus, progress bars, and
+     the shared modal shell. Light theme deepens teal and borders so rings,
+     fills, and dividers stay legible on white. */
+  --focus-ring: var(--accent-color);
+  --progress-fill: var(--accent-color);
+  --progress-border: var(--panel-border);
+  --progress-muted: var(--text-muted);
+  --modal-divider: var(--panel-border);
+  --modal-shadow: 0 10px 14px rgba(0, 0, 0, 0.8);
+  --modal-backdrop: rgba(0, 0, 0, 0.55);
+  --inset-shadow: rgba(0, 0, 0, 0.8);
   --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   --font-mono: 'Consolas', 'Courier New', monospace;
 
@@ -98,6 +109,14 @@ html[data-font="opendyslexic"] {
   --text-muted: #717171;
   --timecode-color: #00796b;
   --warning-color: #9a6f00;
+  --focus-ring: var(--success-color);
+  --progress-fill: var(--success-color);
+  --progress-border: var(--border-strong);
+  --progress-muted: var(--text-secondary);
+  --modal-divider: var(--border-strong);
+  --modal-shadow: 0 12px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --modal-backdrop: rgba(0, 0, 0, 0.4);
+  --inset-shadow: rgba(0, 0, 0, 0.12);
   /* Error red darkens in light mode: #ef5350 is 3.49:1 on white, #d32f2f
      is 4.98:1 (AA) while staying in the same red family. */
   --error-color: #d32f2f;
@@ -602,7 +621,7 @@ button:hover {
 /* Mouse focus stays flat, but keyboard nav needs a visible ring (matches the
    onboarding modal). Selects/inputs keep their own box-shadow ring. */
 button:focus-visible {
-  outline: 2px solid var(--accent-color);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -683,8 +702,8 @@ select:hover {
 }
 
 select:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 1px var(--accent-color);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
 }
 
 select:disabled {
@@ -716,8 +735,8 @@ select option:disabled {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .form-input:focus {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 1px var(--accent-color);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
 }
 .form-input::placeholder {
   color: var(--text-muted);
@@ -831,13 +850,13 @@ select option:disabled {
   border-color: var(--border-strong);
 }
 .cs-dropdown.open .cs-dropdown-btn {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 1px var(--accent-color);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
 }
 /* Focus ring comes from the shared button:focus-visible rule; keep only the
    accent border here so the two don't double up. */
 .cs-dropdown-btn:focus-visible {
-  border-color: var(--accent-color);
+  border-color: var(--focus-ring);
 }
 .cs-dropdown.disabled .cs-dropdown-btn {
   background-color: var(--disabled-bg);
@@ -1026,8 +1045,8 @@ select option:disabled {
   border-color: var(--success-color);
 }
 .custom-checkbox-input:not(:disabled):focus-visible ~ .custom-checkbox-box {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 2px var(--accent-color);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .custom-checkbox-input:disabled ~ .custom-checkbox-box {
@@ -1156,7 +1175,7 @@ select option:disabled {
   background: var(--success-hover);
 }
 .mode-toggle .toggle-btn:focus-visible {
-  outline: 2px solid var(--accent-color);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .mode-toggle .toggle-btn.active:focus-visible {
@@ -1922,7 +1941,7 @@ select option:disabled {
   cursor: pointer;
 }
 .watermark-slider:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent-color);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .loading-overlay {
@@ -2182,11 +2201,11 @@ select.speed-select:hover {
   padding: 2px 8px;
   border-radius: 2px;
   border: 1px solid var(--border-strong);
-  box-shadow: inset 0 1px 4px rgba(0,0,0,0.8);
+  box-shadow: inset 0 1px 4px var(--inset-shadow);
 }
 .timecode-container:focus-within {
-  border-color: var(--accent-color);
-  box-shadow: 0 0 0 1px var(--accent-color), inset 0 1px 4px rgba(0,0,0,0.8);
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring), inset 0 1px 4px var(--inset-shadow);
 }
 
 .time-display {
@@ -2217,7 +2236,7 @@ select.speed-select:hover {
   outline: none;
 }
 .volume-slider:focus-visible {
-  box-shadow: 0 0 0 2px var(--accent-color);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .volume-slider::-webkit-slider-thumb {
@@ -2400,7 +2419,7 @@ select.speed-select:hover {
   gap: 10px;
   padding: 2px 8px;
   background: var(--surface-0);
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--progress-border);
   border-radius: 4px;
   box-sizing: border-box;
   white-space: nowrap;
@@ -2430,7 +2449,7 @@ select.speed-select:hover {
 .titlebar-progress-eta {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--progress-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2440,7 +2459,7 @@ select.speed-select:hover {
   background-color: var(--surface-0);
   border-radius: 3px;
   overflow: hidden;
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--progress-border);
 }
 
 .titlebar-progress-fill {
@@ -2450,7 +2469,7 @@ select.speed-select:hover {
      layout property forces reflow, animating transform does not. */
   transform: scaleX(0);
   transform-origin: left;
-  background-color: var(--accent-color);
+  background-color: var(--progress-fill);
   transition: transform 0.2s ease-out;
 }
 
@@ -2578,7 +2597,7 @@ select.speed-select:hover {
   bottom: 0;
   /* Every dialog gets the same focused-layer treatment: a soft blur plus a
      slightly lightened dim so the blur stays visible behind the content. */
-  background-color: rgba(0, 0, 0, 0.55);
+  background-color: var(--modal-backdrop);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
   z-index: 1000;
@@ -2660,7 +2679,7 @@ select.speed-select:hover {
   margin-bottom: 0;
   /* The modal is the heaviest float layer: stronger offset and darker
      alpha than the menu/tooltip/toast shadows (all under 16px blur). */
-  box-shadow: 0 10px 14px rgba(0, 0, 0, 0.8);
+  box-shadow: var(--modal-shadow);
   border: 1px solid var(--border-strong);
   /* The dialog settles into place: slight scale + rise as it appears. */
   animation: modal-dialog-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2676,7 +2695,7 @@ select.speed-select:hover {
   min-height: 40px;
   padding: 0 12px;
   margin: 0;
-  border-bottom: 1px solid var(--panel-border);
+  border-bottom: 1px solid var(--modal-divider);
   flex-shrink: 0;
   box-sizing: border-box;
 }
@@ -2740,7 +2759,7 @@ select.speed-select:hover {
   gap: 12px;
   padding-top: 12px;
   margin-top: 2px;
-  border-top: 1px solid var(--panel-border);
+  border-top: 1px solid var(--modal-divider);
 }
 .modal-content > .modal-footer {
   padding: 10px 12px 12px;
@@ -3057,7 +3076,7 @@ select.speed-select:hover {
 }
 /* Visible focus ring for keyboard users navigating the tour. */
 .onboarding-modal button:focus-visible {
-  outline: 2px solid var(--accent-color);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3308,7 +3327,7 @@ select.speed-select:hover {
   overflow: hidden;
   border-radius: 3px;
   background: var(--surface-0);
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--progress-border);
   box-sizing: border-box;
 }
 .timelapse-progress-fill {
@@ -3316,7 +3335,7 @@ select.speed-select:hover {
   height: 100%;
   transform: scaleX(0);
   transform-origin: left center;
-  background: var(--accent-color);
+  background: var(--progress-fill);
   transition: transform 0.2s ease;
 }
 .timelapse-stage-inner {
@@ -3430,7 +3449,7 @@ select.speed-select:hover {
   width: 100%;
   height: 6px;
   background: var(--surface-0);
-  border: 1px solid var(--panel-border);
+  border: 1px solid var(--progress-border);
   border-radius: 3px;
   overflow: hidden;
   box-sizing: border-box;
