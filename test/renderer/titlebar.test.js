@@ -20,7 +20,7 @@ const {
   initTitlebarActions,
   initTitlebarTooltips
 } = require('../../renderer/titlebar.js');
-const { ControlBar } = require('../../renderer/control-bar.js');
+const { ControlBar, setPlayButtonState } = require('../../renderer/control-bar.js');
 
 function loadAppDom() {
   const html = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer', 'index.html'), 'utf8');
@@ -221,6 +221,49 @@ describe('progress UI', () => {
     expect(els.progressEta.textContent).toBe('Estimating...');
   });
 
+  test('a finished export shows Done instead of an estimate', () => {
+    const progressUI = makeProgressUI();
+    progressUI.show();
+    progressUI.setPercent(100, 'Pass 2/2: Encoding...');
+
+    expect(els.progressFill.style.transform).toBe('scaleX(1)');
+    expect(els.progressText.textContent).toBe('100%');
+    expect(els.progressEta.textContent).toBe('Done');
+  });
+
+  test('starting a new merge phase resets the previous percent and ETA', () => {
+    const progressUI = makeProgressUI();
+    progressUI.show();
+    progressUI.setPercent(100, 'Pass 2/2: Encoding...');
+    progressUI.setPercent(0, 'Merging...');
+
+    expect(els.progressPhase.textContent).toBe('Writing');
+    expect(els.progressText.textContent).toBe('0%');
+    expect(els.progressFill.style.transform).toBe('scaleX(0)');
+    expect(els.progressEta.textContent).toBe('Estimating...');
+  });
+
+  test('the merge phase starts its own remaining-time clock', () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(1000);
+    const progressUI = makeProgressUI();
+    progressUI.show();
+    progressUI.setPercent(10, 'Pass 2/2: Encoding...');
+    nowSpy.mockReturnValue(11000);
+    progressUI.setPercent(50, 'Pass 2/2: Encoding...');
+    expect(els.progressEta.textContent).toBe('~10s left');
+
+    progressUI.setPercent(0, 'Merging...');
+    nowSpy.mockReturnValue(12000);
+    progressUI.setPercent(25, 'Merging (lossless concat)...');
+    expect(els.progressPhase.textContent).toBe('Writing');
+    expect(els.progressEta.textContent).toBe('Estimating...');
+    nowSpy.mockReturnValue(22000);
+    progressUI.setPercent(50, 'Merging (lossless concat)...');
+    expect(els.progressEta.textContent).toBe('~10s left');
+    nowSpy.mockRestore();
+  });
+
   test('hide() removes the progress cluster', () => {
     const progressUI = makeProgressUI();
     progressUI.show();
@@ -234,9 +277,13 @@ describe('progress UI', () => {
 describe('progress helpers', () => {
   test('phaseForStatus maps analysis, encoding and writing statuses', () => {
     expect(phaseForStatus('Pass 1/2: Analyzing...')).toBe('Analyzing');
+    expect(phaseForStatus('Extracting frames...')).toBe('Analyzing');
     expect(phaseForStatus('Pass 2/2: Encoding...')).toBe('Encoding');
     expect(phaseForStatus('Encoding GIF (Attempt 1)...')).toBe('Encoding');
+    expect(phaseForStatus('Trimming clip 1/2...')).toBe('Encoding');
+    expect(phaseForStatus('Converting to GIF...')).toBe('Encoding');
     expect(phaseForStatus('Merging (lossless concat)...')).toBe('Writing');
+    expect(phaseForStatus('Joining audio...')).toBe('Writing');
     expect(phaseForStatus('Merging...')).toBe('Writing');
   });
 
@@ -336,6 +383,25 @@ describe('title bar tooltip bubbles', () => {
     warningBtn.dispatchEvent(new window.MouseEvent('mouseenter', { bubbles: true }));
     jest.advanceTimersByTime(0);
     expect(bubble.classList.contains('visible')).toBe(false);
+  });
+
+  test('merge icon-only transport buttons use data-tooltip and aria-label', () => {
+    const ids = [
+      'merge-mute-btn',
+      'merge-jump-in-btn',
+      'merge-set-in-btn',
+      'merge-play-btn',
+      'merge-set-out-btn',
+      'merge-jump-out-btn',
+      'merge-loop-btn'
+    ];
+    ids.forEach((id) => {
+      const btn = document.getElementById(id);
+      expect(btn).not.toBeNull();
+      expect(btn.hasAttribute('title')).toBe(false);
+      expect(btn.dataset.tooltip).toBeTruthy();
+      expect(btn.getAttribute('aria-label')).toBeTruthy();
+    });
   });
 
   test('transport buttons share the bubble and flip above when there is no room below', () => {
@@ -450,5 +516,19 @@ describe('transport play tooltip', () => {
     controlBar.setPlayState(false);
     expect(playBtn.dataset.tooltip).toBe('Play (Space)');
     expect(playBtn.getAttribute('aria-label')).toBe('Play');
+  });
+
+  test('shared play-state helper updates icon, label and null safely', () => {
+    const playBtn = document.createElement('button');
+    setPlayButtonState(playBtn, true);
+    expect(playBtn.dataset.tooltip).toBe('Pause (Space)');
+    expect(playBtn.getAttribute('aria-label')).toBe('Pause');
+    expect(playBtn.innerHTML).toContain('<svg');
+
+    setPlayButtonState(playBtn, false);
+    expect(playBtn.dataset.tooltip).toBe('Play (Space)');
+    expect(playBtn.getAttribute('aria-label')).toBe('Play');
+
+    expect(() => setPlayButtonState(null, true)).not.toThrow();
   });
 });

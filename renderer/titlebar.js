@@ -46,8 +46,8 @@ export function createEstimateBar(elements) {
  */
 export function phaseForStatus(status) {
   const text = String(status || '');
-  if (/analy[sz]/i.test(text)) return 'Analyzing';
-  if (/merg|concat|mux|writ|final|sav/i.test(text)) return 'Writing';
+  if (/analy[sz]|extract/i.test(text)) return 'Analyzing';
+  if (/merg|concat|mux|join|writ|final|sav/i.test(text)) return 'Writing';
   return 'Encoding';
 }
 
@@ -114,29 +114,30 @@ export function createProgressUI(elements) {
     }
     fill.style.opacity = '1';
     fill.style.animation = 'none';
-    const rounded = Math.round(percent);
+    const rounded = Math.max(0, Math.min(100, Math.round(percent)));
     // scaleX instead of width: transform is compositor-only, width reflows.
     fill.style.transform = `scaleX(${rounded / 100})`;
     text.style.display = '';
     text.textContent = `${rounded}%`;
 
+    if (rounded >= 100) {
+      startedAt = null;
+      if (eta) eta.textContent = 'Done';
+      return;
+    }
+    if (rounded <= 0) {
+      // A new phase (for example the final merge) restarts at 0, so the
+      // remaining-time clock must start fresh on its first real tick.
+      startedAt = null;
+      if (eta) eta.textContent = 'Estimating...';
+      return;
+    }
     const now = Date.now();
-    if (startedAt == null && (percent > 0 || status)) startedAt = now;
+    if (startedAt == null) startedAt = now;
     if (eta) {
-      const remaining = estimateRemainingSeconds(percent, startedAt == null ? 0 : now - startedAt);
+      const remaining = estimateRemainingSeconds(rounded, now - startedAt);
       eta.textContent = remaining == null ? 'Estimating...' : formatRemainingTime(remaining);
     }
-  }
-
-  function setStatus(status) {
-    if (!status) return;
-    const nextPhase = phaseForStatus(status);
-    if (phase) phase.textContent = nextPhase;
-    else if (text) text.textContent = status;
-    // The next progress stream (for example the final merge) restarts at 0,
-    // so its remaining-time estimate must start from a fresh clock.
-    startedAt = null;
-    if (eta) eta.textContent = 'Estimating...';
   }
 
   function enableCancel() {
@@ -147,7 +148,7 @@ export function createProgressUI(elements) {
     if (cancelBtn) cancelBtn.disabled = true;
   }
 
-  return { show, hide, isVisible, setPercent, setStatus, enableCancel, disableCancel };
+  return { show, hide, isVisible, setPercent, enableCancel, disableCancel };
 }
 
 /**

@@ -1,6 +1,14 @@
 import { formatTimecode, parseTimecode } from './utils/timecode.js';
 import { ICON_PLAY, ICON_PAUSE } from './utils/icons.js';
 
+/** Shared play/pause button state for both trim and merge transports. */
+export function setPlayButtonState(playBtn, isPlaying) {
+  if (!playBtn) return;
+  playBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
+  playBtn.dataset.tooltip = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+  playBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
+}
+
 /**
  * Control Bar Module
  */
@@ -108,11 +116,6 @@ export class ControlBar {
   }
 
   setPlayState(isPlaying) {
-    if (this.playBtn) {
-      this.playBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
-      const label = isPlaying ? 'Pause (Space)' : 'Play (Space)';
-      this.playBtn.dataset.tooltip = label;
-      this.playBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
-    }
+    setPlayButtonState(this.playBtn, isPlaying);
   }
 }

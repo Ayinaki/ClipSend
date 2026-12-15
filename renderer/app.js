@@ -1,6 +1,6 @@
 import { VideoPreview } from './video-preview.js';
 import { needsPreviewRemux } from './utils/preview-source.js';
-import { ControlBar } from './control-bar.js';
+import { ControlBar, setPlayButtonState } from './control-bar.js';
 import { Timeline } from './timeline.js';
 import { MergePlayer } from './merge-player.js';
 import CropManager from './crop-manager.js';
@@ -38,7 +38,6 @@ import { createUndoManager } from './utils/undo-manager.js';
 import { enhanceAllSelects, refreshSelect, placePopupMenu, attachPopupDismiss } from './utils/dropdown.js';
 import { audioTracksForClip, normalizeClipAudioOrdinal, audioTrackLabel } from './merge-audio.js';
 import { ALLOWED_EXTENSIONS } from './video-extensions.js';
-import { ICON_PLAY, ICON_PAUSE } from './utils/icons.js';
 import { DEFAULT_BINDINGS, matchAction, bindingLabel, valueToBinding } from './utils/keymap.js';
 import { sanitizeReleaseNotes } from './utils/release-notes.js';
 import { buildUpdateModalView } from './update-view.js';
@@ -1432,7 +1431,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const summary = summarizeResults(segmentResults);
 
       if (isMerged) {
-        progressUI.setStatus('Merging...');
+        progressUI.setPercent(0, 'Merging...');
         // Route the titlebar cancel to the merge pipeline during this phase
         // too (the same mergeExportActive flag the merge-mode export uses).
         mergeExportActive = true;
@@ -3098,11 +3097,7 @@ document.addEventListener('DOMContentLoaded', () => {
     scrubberCanvas: document.getElementById('merge-scrubber-canvas'),
     timecodeDisplay: document.getElementById('merge-timecode'),
     onPlayStateChange: (isPlaying) => {
-      if (mergePlayBtn) {
-        mergePlayBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
-        mergePlayBtn.dataset.tooltip = isPlaying ? 'Pause (Space)' : 'Play (Space)';
-        mergePlayBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
-      }
+      setPlayButtonState(mergePlayBtn, isPlaying);
       // Update clip indicator
       if (mergeClipIndicator && mergeClips.length > 0) {
         mergeClipIndicator.textContent = `Clip ${mergePlayer.currentClipIndex + 1} / ${mergeClips.length}`;
