@@ -40,18 +40,56 @@ export function createEstimateBar(elements) {
 }
 
 /**
+ * Map a main-process progress status to one short phase label. The statuses
+ * come from the encoder, GIF exporter and merger; this keeps the title bar
+ * readable without changing any FFmpeg behaviour.
+ */
+export function phaseForStatus(status) {
+  const text = String(status || '');
+  if (/analy[sz]/i.test(text)) return 'Analyzing';
+  if (/merg|concat|mux|writ|final|sav/i.test(text)) return 'Writing';
+  return 'Encoding';
+}
+
+/** Remaining seconds from the overall percent and elapsed milliseconds. */
+export function estimateRemainingSeconds(percent, elapsedMs) {
+  if (!(percent > 0) || percent >= 100 || !(elapsedMs > 0)) return null;
+  return (elapsedMs / 1000) * ((100 - percent) / percent);
+}
+
+/** Compact remaining-time readout for the title bar. */
+export function formatRemainingTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const rounded = Math.max(1, Math.round(seconds));
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  if (mins < 1) return `~${rounded}s left`;
+  if (mins < 60) return secs > 0 ? `~${mins}m ${secs}s left` : `~${mins}m left`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return rest > 0 ? `~${hours}h ${rest}m left` : `~${hours}h left`;
+}
+
+/**
  * Export progress cluster (swap-in for the estimate bar while exporting).
  * Elements: container (#progress-container), fill (#progress-fill),
- * text (#progress-text), cancelBtn (#cancel-btn).
+ * text (#progress-text), phase (#progress-phase), eta (#progress-eta),
+ * cancelBtn (#cancel-btn).
  */
 export function createProgressUI(elements) {
   const container = elements && elements.container;
   const fill = elements && elements.fill;
   const text = elements && elements.text;
+  const phase = elements && elements.phase;
+  const eta = elements && elements.eta;
   const cancelBtn = elements && elements.cancelBtn;
+  let startedAt = null;
 
   function show() {
     if (container) container.style.display = 'flex';
+    startedAt = null;
+    if (phase) phase.textContent = 'Analyzing';
+    if (eta) eta.textContent = 'Estimating...';
   }
 
   function hide() {
@@ -64,23 +102,41 @@ export function createProgressUI(elements) {
 
   function setPercent(percent, status) {
     if (!fill || !text) return;
+    if (status && phase) phase.textContent = phaseForStatus(status);
     if (percent < 0) {
       fill.style.transform = 'scaleX(1)';
       fill.style.opacity = '0.5';
       fill.style.animation = 'pulse 1.5s infinite';
-      text.textContent = status || 'Processing...';
-    } else {
-      fill.style.opacity = '1';
-      fill.style.animation = 'none';
-      const rounded = Math.round(percent);
-      // scaleX instead of width: transform is compositor-only, width reflows.
-      fill.style.transform = `scaleX(${rounded / 100})`;
-      text.textContent = status ? `${status} (${rounded}%)` : `${rounded}%`;
+      text.textContent = '';
+      text.style.display = 'none';
+      if (eta) eta.textContent = 'Estimating...';
+      return;
+    }
+    fill.style.opacity = '1';
+    fill.style.animation = 'none';
+    const rounded = Math.round(percent);
+    // scaleX instead of width: transform is compositor-only, width reflows.
+    fill.style.transform = `scaleX(${rounded / 100})`;
+    text.style.display = '';
+    text.textContent = `${rounded}%`;
+
+    const now = Date.now();
+    if (startedAt == null && (percent > 0 || status)) startedAt = now;
+    if (eta) {
+      const remaining = estimateRemainingSeconds(percent, startedAt == null ? 0 : now - startedAt);
+      eta.textContent = remaining == null ? 'Estimating...' : formatRemainingTime(remaining);
     }
   }
 
   function setStatus(status) {
-    if (text) text.textContent = status;
+    if (!status) return;
+    const nextPhase = phaseForStatus(status);
+    if (phase) phase.textContent = nextPhase;
+    else if (text) text.textContent = status;
+    // The next progress stream (for example the final merge) restarts at 0,
+    // so its remaining-time estimate must start from a fresh clock.
+    startedAt = null;
+    if (eta) eta.textContent = 'Estimating...';
   }
 
   function enableCancel() {

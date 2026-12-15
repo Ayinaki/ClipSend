@@ -11,6 +11,9 @@ const path = require('path');
 const {
   createEstimateBar,
   createProgressUI,
+  phaseForStatus,
+  estimateRemainingSeconds,
+  formatRemainingTime,
   createWarningsUI,
   buildWarningCard,
   initWindowControls,
@@ -37,6 +40,8 @@ function getElements() {
     progressContainer: document.getElementById('progress-container'),
     progressFill: document.getElementById('progress-fill'),
     progressText: document.getElementById('progress-text'),
+    progressPhase: document.getElementById('progress-phase'),
+    progressEta: document.getElementById('progress-eta'),
     warningBtn: document.getElementById('titlebar-warning-btn'),
     warningCount: document.getElementById('titlebar-warning-count'),
     warningsModal: document.getElementById('warnings-modal'),
@@ -162,6 +167,8 @@ describe('progress UI', () => {
     container: els.progressContainer,
     fill: els.progressFill,
     text: els.progressText,
+    phase: els.progressPhase,
+    eta: els.progressEta,
     cancelBtn: els.cancelBtn
   });
 
@@ -175,22 +182,42 @@ describe('progress UI', () => {
     // transform-origin: left in CSS, so the transform encodes the percent.
     expect(els.progressFill.style.transform).toBe('scaleX(0.42)');
     expect(els.progressText.textContent).toBe('42%');
+    expect(els.progressPhase.textContent).toBe('Analyzing');
+    expect(els.progressEta.textContent).toBe('Estimating...');
   });
 
-  test('setPercent with status appends status text', () => {
+  test('setPercent maps status to a phase and keeps the percent readout', () => {
     const progressUI = makeProgressUI();
-    progressUI.setPercent(10, 'Encoding');
+    progressUI.setPercent(10, 'Pass 2/2: Encoding...');
 
-    expect(els.progressText.textContent).toBe('Encoding (10%)');
+    expect(els.progressPhase.textContent).toBe('Encoding');
+    expect(els.progressText.textContent).toBe('10%');
+  });
+
+  test('a running export shows phase and remaining time', () => {
+    const nowSpy = jest.spyOn(Date, 'now');
+    nowSpy.mockReturnValue(1000);
+    const progressUI = makeProgressUI();
+    progressUI.show();
+    progressUI.setPercent(10, 'Pass 2/2: Encoding...');
+
+    nowSpy.mockReturnValue(11000);
+    progressUI.setPercent(50, 'Pass 2/2: Encoding...');
+
+    expect(els.progressPhase.textContent).toBe('Encoding');
+    expect(els.progressEta.textContent).toBe('~10s left');
+    nowSpy.mockRestore();
   });
 
   test('negative percent enters indeterminate pulse state', () => {
     const progressUI = makeProgressUI();
-    progressUI.setPercent(-1, 'Processing');
+    progressUI.setPercent(-1, 'Encoding GIF (Attempt 1)...');
 
     expect(els.progressFill.style.transform).toBe('scaleX(1)');
     expect(els.progressFill.style.animation).toBe('pulse 1.5s infinite');
-    expect(els.progressText.textContent).toBe('Processing');
+    expect(els.progressPhase.textContent).toBe('Encoding');
+    expect(els.progressText.style.display).toBe('none');
+    expect(els.progressEta.textContent).toBe('Estimating...');
   });
 
   test('hide() removes the progress cluster', () => {
@@ -200,6 +227,30 @@ describe('progress UI', () => {
 
     expect(els.progressContainer.style.display).toBe('none');
     expect(progressUI.isVisible()).toBe(false);
+  });
+});
+
+describe('progress helpers', () => {
+  test('phaseForStatus maps analysis, encoding and writing statuses', () => {
+    expect(phaseForStatus('Pass 1/2: Analyzing...')).toBe('Analyzing');
+    expect(phaseForStatus('Pass 2/2: Encoding...')).toBe('Encoding');
+    expect(phaseForStatus('Encoding GIF (Attempt 1)...')).toBe('Encoding');
+    expect(phaseForStatus('Merging (lossless concat)...')).toBe('Writing');
+    expect(phaseForStatus('Merging...')).toBe('Writing');
+  });
+
+  test('estimateRemainingSeconds needs real progress', () => {
+    expect(estimateRemainingSeconds(50, 10000)).toBe(10);
+    expect(estimateRemainingSeconds(0, 10000)).toBeNull();
+    expect(estimateRemainingSeconds(100, 10000)).toBeNull();
+  });
+
+  test('formatRemainingTime formats seconds, minutes and hours', () => {
+    expect(formatRemainingTime(45)).toBe('~45s left');
+    expect(formatRemainingTime(80)).toBe('~1m 20s left');
+    expect(formatRemainingTime(720)).toBe('~12m left');
+    expect(formatRemainingTime(3720)).toBe('~1h 2m left');
+    expect(formatRemainingTime(0)).toBe('');
   });
 });
 
