@@ -66,21 +66,21 @@ components:
     backgroundColor: "{colors.deep-teal}"
     textColor: "#ffffff"
     rounded: "{rounded.control}"
-    padding: "6px 12px"
+    padding: "7px 12px"
   button-primary-hover:
     backgroundColor: "{colors.deep-teal-hover}"
   button-secondary:
     backgroundColor: "{colors.hover-fill}"
     textColor: "{colors.text-primary}"
     rounded: "{rounded.control}"
-    padding: "6px 12px"
+    padding: "7px 12px"
   button-secondary-hover:
     backgroundColor: "{colors.border-strong}"
   button-cancel:
     backgroundColor: "transparent"
     textColor: "{colors.error-red}"
     rounded: "{rounded.control}"
-    padding: "6px 12px"
+    padding: "7px 12px"
   input-field:
     backgroundColor: "{colors.graphite-raised}"
     textColor: "{colors.text-primary}"
@@ -188,9 +188,9 @@ A graphite-and-teal system: cool near-black neutrals, a single accent hue in two
 
 ## Layout
 
-A single fixed window (1500 x 800 default) with a three-band shell: a 28px custom title bar on top, a 260px settings sidebar on the left, and a flexible stage on the right. The title bar holds the app title, the mode toggle (Trim / Merge), the export estimate bar, the progress bar, and the window controls. The sidebar is a stack of collapsible panels (spacing gap 6px, padding 10px, panel margin-bottom 10px); the stage hosts the video preview, the canvas timeline, and the transport bar in Trim mode, or the clip list, timeline strip, and transport in Merge mode.
+A single fixed window (1500 x 800 default) with a three-band shell: a 28px custom title bar on top, a 288px settings sidebar on the left, and a flexible stage on the right. The title bar holds the app title, the export estimate bar, the progress bar, and the window controls. The sidebar is a stack of collapsible panels (padding 12px, panel margin-bottom 8px) with the mode toggle (Trim / Merge / Timelapse) pinned at the bottom; the merge clip list absorbs the leftover height so the sidebar fits without outer scrolling at the default and scaled minimum sizes. The stage hosts the video preview, the canvas timeline, and the transport bar in Trim mode, or the clip list, timeline strip, and transport in Merge mode.
 
-The spacing rhythm is 4/8/10/12px: 4px inside micro-controls, 8px between panel rows and control groups, 10px around panels and stage edges, 12px between control clusters. Everything is sized for one-screen density; the settings modal widens to 720px with a two-column grid (8px vertical, 20px horizontal gap) so the whole list fits the fixed 800px workbench without scrolling, while standard modals are 500px. The stage scrolls internally rather than widening the layout (`min-width: 0` on the stage).
+The spacing rhythm is 4/8/10/12/14px: 4px inside micro-controls, 8px between panels and control groups, 10px in the sidebar stack, 12px inside sidebar panels, 14px around the stage and transport edges. Everything is sized for one-screen density; the settings modal widens to 720px with a two-column grid (8px vertical, 20px horizontal gap) so the whole list fits the fixed 800px workbench without scrolling, while standard modals are 500px. The stage scrolls internally rather than widening the layout (`min-width: 0` on the stage).
 
 ## Elevation & Depth
 
@@ -215,7 +215,7 @@ A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropd
 ## Components
 
 ### Buttons
-- **Shape:** 4px radius, 1px border (rgba(0,0,0,0.2)), 6px 12px padding, 12px/600 text.
+- **Shape:** 4px radius, 1px border (rgba(0,0,0,0.2)), 7px 12px padding (9px 12px for the sidebar primary action), 12px/600 text.
 - **Primary:** Deep Teal fill, white text. Hover deepens to #00685c. Used for the single decisive action per surface (Start Export, Export Merged Video, Apply).
 - **Secondary:** #333333 fill (hover #444444), text-primary text. Supporting actions.
 - **Cancel / Danger:** transparent fill, 1px Error Red border, red text; hover gets a red-tinted fill (rgba(244,67,54,0.1)).
@@ -238,7 +238,7 @@ A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropd
 - **Background:** graphite-panel (sidebar panels), graphite-raised (drop card).
 - **Border:** 1px soft.
 - **Header:** 11px/700 uppercase, +1px tracking, muted; no header background.
-- **Internal Padding:** 8px 10px (content), 8px 10px 0 (header).
+- **Internal Padding:** 8px 12px 10px (content), 8px 12px 0 (header), 7px 12px when collapsed.
 - **Shadow Strategy:** none at rest (Flat-By-Default Rule).
 
 ### Chips & Pills
@@ -246,7 +246,7 @@ A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropd
 - **Active:** Deep Teal fill, white text, border merges to Deep Teal. The pill is the only chip that goes solid.
 
 ### Mode Toggle
-A segmented control: 1px soft border, 6px container radius on graphite-base, 2px padding; each segment is a 4px-radius flat button (12px/500, text-secondary). The active segment fills Deep Teal with white text and a subtle inner top highlight plus a small drop (`0 1px 3px rgba(0,0,0,0.4)`) so it reads pressed into the track. Pressing any segment scales to 0.96.
+A full-width segmented control pinned to the bottom of the sidebar: 1px soft border, 6px container radius on graphite-base, 3px padding, 4px gap, three equal-width segments. Each segment is a 4px-radius flat button with a 12px icon and an 11px/500 label (text-secondary); the grid keeps the full word Timelapse on one line, including in the wider OpenDyslexic face. Hover brightens toward text-primary, focus-visible gets a 2px Signal Teal outline (white on the active segment), and the active segment fills Deep Teal with white text, a subtle inner top highlight, and a small drop (`0 1px 3px rgba(0,0,0,0.4)`). Pressing any segment scales to 0.96.
 
 ### Tooltip
 - **Style:** graphite-tooltip fill, 1px strong border, 6px radius, 11px/500 with 0.2px tracking, 6px 10px padding, shadow. A rotated-square arrow points at the hovered element, offset by a CSS var so the tip stays accurate even when edge-clamped. Entrance is a 150ms rise-and-settle animation; prefers-reduced-motion collapses it to a straight fade.
