@@ -298,14 +298,15 @@ export function initWindowControls({ minBtn, closeBtn, api }) {
 }
 
 /**
- * Custom animated tooltip bubbles for icon-only title bar buttons.
+ * Custom animated tooltip bubbles for icon-only controls.
  *
- * Replaces native `title` tooltips (unstyleable, laggy). Buttons opt in with
+ * Replaces native `title` tooltips (unstyleable, laggy). Controls opt in with
  * a `data-tooltip="..."` attribute; one shared bubble (#titlebar-tooltip) is
- * fixed-positioned below the hovered button with a pointer arrow, clamped to
- * the window edges. A short show delay keeps tooltips from popping while the
- * mouse sweeps across the title bar; the hide delay prevents flicker between
- * adjacent buttons. Delays are configurable so tests can run them instantly.
+ * fixed-positioned below the hovered control, flipping above when there is
+ * no room below, with a pointer arrow and clamped to the window edges. A
+ * short show delay keeps tooltips from popping while the mouse sweeps across
+ * the title bar; the hide delay prevents flicker between adjacent buttons.
+ * Delays are configurable so tests can run them instantly.
  *
  * @param {Document|HTMLElement} [scope] element to search for [data-tooltip]
  * @param {{showDelay?: number, hideDelay?: number}} [opts]
@@ -347,15 +348,26 @@ export function initTitlebarTooltips(scope, { showDelay = 180, hideDelay = 60 } 
 
     const rect = anchor.getBoundingClientRect();
     const tipWidth = bubble.offsetWidth;
+    const tipHeight = bubble.offsetHeight;
     const MARGIN = 8;
+    const GAP = 6;
     // Center under the button, clamped so the bubble stays on-screen.
     let left = rect.left + rect.width / 2 - tipWidth / 2;
     left = Math.max(MARGIN, Math.min(left, window.innerWidth - tipWidth - MARGIN));
     // Keep the arrow pointing at the button's center even when clamped.
     const arrowX = Math.max(12, Math.min(rect.left + rect.width / 2 - left, tipWidth - 12));
 
+    // Flip above controls near the bottom edge (the transport row) when the
+    // bubble would not fit below within the window margin.
+    const belowTop = rect.bottom + GAP;
+    const aboveTop = rect.top - tipHeight - GAP;
+    const fitsBelow = belowTop + tipHeight <= window.innerHeight - MARGIN;
+    const fitsAbove = aboveTop >= MARGIN;
+    const placeAbove = !fitsBelow && fitsAbove;
+    bubble.classList.toggle('tooltip-above', placeAbove);
+
     bubble.style.left = `${left}px`;
-    bubble.style.top = `${rect.bottom + 6}px`;
+    bubble.style.top = `${placeAbove ? aboveTop : belowTop}px`;
     bubble.style.setProperty('--arrow-x', `${arrowX}px`);
     anchor.setAttribute('aria-describedby', bubble.id);
 

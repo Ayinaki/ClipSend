@@ -3100,7 +3100,8 @@ document.addEventListener('DOMContentLoaded', () => {
     onPlayStateChange: (isPlaying) => {
       if (mergePlayBtn) {
         mergePlayBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
-        mergePlayBtn.title = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+        mergePlayBtn.dataset.tooltip = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+        mergePlayBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
       }
       // Update clip indicator
       if (mergeClipIndicator && mergeClips.length > 0) {

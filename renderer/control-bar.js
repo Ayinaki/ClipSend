@@ -110,7 +110,9 @@ export class ControlBar {
   setPlayState(isPlaying) {
     if (this.playBtn) {
       this.playBtn.innerHTML = isPlaying ? ICON_PAUSE : ICON_PLAY;
-      this.playBtn.title = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+      const label = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+      this.playBtn.dataset.tooltip = label;
+      this.playBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
     }
   }
 }
