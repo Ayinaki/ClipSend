@@ -331,6 +331,14 @@ describe('built renderer bundle (smoke)', () => {
     expect(calculateBtn.style.display).toBe('');
   });
 
+  test('format, resolution and target size each get their own row', () => {
+    const groups = ['format-select', 'resolution-select', 'preset-select']
+      .map((id) => document.getElementById(id).closest('.input-group'));
+    groups.forEach((group) => expect(group).not.toBeNull());
+    expect(new Set(groups).size).toBe(3);
+    expect(document.querySelector('#export-settings-panel .export-field-row')).toBeNull();
+  });
+
   test('the preset dropdown mirrors the current Discord tiers', () => {
     const preset = document.getElementById('preset-select');
     const nitro = preset.querySelector('option[value="discord-nitro"]');

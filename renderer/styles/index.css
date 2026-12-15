@@ -531,6 +531,36 @@ body {
 #export-settings-panel {
   margin-bottom: 0;
 }
+#export-settings-panel > .panel-header {
+  padding-top: 6px;
+}
+/* One field per row. A slightly tighter vertical rhythm than the other
+   sidebar panels keeps the three primary rows plus the optional output-mode
+   and custom-size rows inside the workbench without adding a scrollbar. */
+#export-settings-panel .panel-content {
+  gap: 4px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel .input-group {
+  gap: 2px;
+}
+#export-settings-panel .input-group label {
+  line-height: 1.2;
+}
+#export-settings-panel .cs-dropdown-btn,
+#export-settings-panel .form-input {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel #calculate-btn {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel #multi-export-mode-container > label,
+#export-settings-panel #custom-size-input-container > label {
+  margin-bottom: 2px;
+}
 
 /* The sidebar column is a flex stack, so panels keep their own 8px bottom
    margin and the merge clip list absorbs whatever height is left instead of
@@ -995,12 +1025,6 @@ select option:disabled {
   font-size: 12px; /* form field labels are body-sized prose, not micro-labels */
   color: var(--text-muted);
   line-height: 1.3;
-}
-.export-field-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
 }
 /* These two containers are shown with an inline display:block from app.js, so
    the label needs its own block layout there instead of the flex gap. */
