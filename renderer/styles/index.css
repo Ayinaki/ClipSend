@@ -554,6 +554,20 @@ body {
   color: var(--text-secondary);
   font-size: 13px;
 }
+#merge-empty-timeline {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: 1px dashed var(--panel-border);
+  border-radius: 4px;
+  background: var(--inset-bg);
+}
+#merge-empty-timeline span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
 #export-merged-btn {
   margin-bottom: 8px;
 }
@@ -652,13 +666,6 @@ select,
 
 /* Chevron + right padding for real dropdowns only. The compound selectors
    out-specify .form-input (feedback modal) and .speed-select (transport bar)
-
-/* Feedback modal character counter. Moved out of an inline rgba(255,255,255,
-   0.3) so it survives the light theme (white-on-white was invisible there). */
-#feedback-char-count {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
    so the arrow is never lost to their padding rules. */
 select.track-select,
 select.speed-select,
@@ -732,7 +739,7 @@ select option:disabled {
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--surface-1);
 }
 .export-delete-confirm-name {
@@ -757,6 +764,11 @@ select option:disabled {
   margin-top: 2px;
 }
 .export-delete-danger {
+  border-color: var(--error-color);
+  color: var(--error-color);
+}
+.export-delete-danger:hover {
+  background: rgba(244, 67, 54, 0.12);
   border-color: var(--error-color);
   color: var(--error-color);
 }
@@ -1010,9 +1022,12 @@ select option:disabled {
   position: relative;
 }
 
-.custom-checkbox-label:hover .custom-checkbox-input:not(:disabled) ~ .custom-checkbox-box,
-.custom-checkbox-input:not(:disabled):focus-visible ~ .custom-checkbox-box {
+.custom-checkbox-label:hover .custom-checkbox-input:not(:disabled) ~ .custom-checkbox-box {
   border-color: var(--success-color);
+}
+.custom-checkbox-input:not(:disabled):focus-visible ~ .custom-checkbox-box {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 2px var(--accent-color);
 }
 
 .custom-checkbox-input:disabled ~ .custom-checkbox-box {
@@ -1328,14 +1343,14 @@ select option:disabled {
   gap: 8px;
 }
 .merge-audio-head label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-muted);
 }
 .merge-audio-clip-label {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -1685,9 +1700,10 @@ select option:disabled {
 
 .drop-overlay {
   position: absolute;
-  inset: 0;
-  background: rgba(16, 16, 16, 0.85);
+  inset: 10px;
+  background: #050505;
   border: 2px dashed var(--accent-color);
+  border-radius: 4px;
   z-index: 100;
   display: flex;
   justify-content: center;
@@ -1698,15 +1714,15 @@ select option:disabled {
   text-align: center;
   color: var(--accent-color);
 }
-.drop-overlay .icon {
-  font-family: "Segoe MDL2 Assets", sans-serif;
-  font-size: 48px;
-  margin-bottom: 16px;
+.drop-overlay .drop-icon {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 12px;
   display: block;
 }
 .drop-overlay p {
-  font-size: 18px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0;
 }
 .merge-clip-indicator {
@@ -1744,7 +1760,17 @@ select option:disabled {
   font-weight: 600;
 }
 
-.error-text { color: var(--error-color); margin: 0; }
+.error-text {
+  color: var(--error-color);
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.empty-message p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
 
 /* Video & Timeline Area */
 .video-container {
@@ -1758,6 +1784,10 @@ select option:disabled {
   overflow: hidden;
   position: relative;
   border-radius: 4px;
+}
+#ready-state .video-container,
+.merge-video-area {
+  border-radius: 4px 4px 0 0;
 }
 
 .preview-video {
@@ -1838,7 +1868,7 @@ select option:disabled {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .watermark-remove:hover {
-  background: var(--hover-bg);
+  background: rgba(244, 67, 54, 0.12);
   color: var(--error-color); /* destructive: the error tone reads instantly */
 }
 
@@ -1906,6 +1936,17 @@ select option:disabled {
   color: #fff;
   z-index: 10;
   gap: 10px;
+}
+.waveform-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text-secondary);
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .spinner {
@@ -2003,12 +2044,18 @@ select option:disabled {
   font-size: 11px;
   color: var(--timecode-color);
   min-width: 34px;
+  height: 18px;
+  padding: 0 2px;
   text-align: center;
   user-select: none;
   cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
 }
 .zoom-readout:hover {
   color: var(--text-primary);
+  background: var(--hover-bg);
 }
 
 #timeline-canvas {
@@ -2042,6 +2089,12 @@ select option:disabled {
   border: 1px solid var(--panel-border);
   border-radius: 4px;
   padding: 2px;
+}
+.transport-group .secondary-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .transport-btn {
@@ -2131,6 +2184,10 @@ select.speed-select:hover {
   border: 1px solid var(--border-strong);
   box-shadow: inset 0 1px 4px rgba(0,0,0,0.8);
 }
+.timecode-container:focus-within {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color), inset 0 1px 4px rgba(0,0,0,0.8);
+}
 
 .time-display {
   font-family: var(--font-mono);
@@ -2159,6 +2216,9 @@ select.speed-select:hover {
   border-radius: 2px;
   outline: none;
 }
+.volume-slider:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-color);
+}
 
 .volume-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -2180,7 +2240,7 @@ select.speed-select:hover {
 .trim-info {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   font-family: var(--font-mono);
   font-size: 11px;
   white-space: nowrap;
@@ -2196,7 +2256,7 @@ select.speed-select:hover {
 .trim-value {
   color: var(--text-primary);
   font-weight: 600;
-  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .trim-info .trim-reset-btn {
@@ -2263,12 +2323,23 @@ select.speed-select:hover {
   gap: 12px;
   background: rgba(217, 164, 65, 0.06);
   border: 1px solid rgba(217, 164, 65, 0.22);
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 12px 14px;
-  margin-bottom: 8px;
 }
-.warning-card:last-child {
-  margin-bottom: 0;
+.warning-card-action {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--hover-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+}
+.warning-card-action:hover {
+  background: var(--hover-bg-soft);
+  border-color: var(--accent-color);
 }
 
 .warning-card--error {
@@ -2299,6 +2370,8 @@ select.speed-select:hover {
   flex-direction: column;
   gap: 3px;
   padding-top: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .warning-card-title {
@@ -2324,8 +2397,14 @@ select.speed-select:hover {
 .titlebar-progress-container {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
+  gap: 10px;
+  padding: 2px 8px;
+  background: var(--surface-0);
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  box-sizing: border-box;
+  white-space: nowrap;
+  max-width: 100%;
   -webkit-app-region: drag;
 }
 
@@ -2338,6 +2417,7 @@ select.speed-select:hover {
   min-width: 32px;
   text-align: right;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .titlebar-progress-bar {
@@ -2356,15 +2436,15 @@ select.speed-select:hover {
      layout property forces reflow, animating transform does not. */
   transform: scaleX(0);
   transform-origin: left;
-  background-color: var(--success-color);
+  background-color: var(--accent-color);
   transition: transform 0.2s ease-out;
 }
 
 .titlebar-cancel-btn {
   font-size: 10px;
   color: var(--error-color);
-  width: 24px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2373,6 +2453,12 @@ select.speed-select:hover {
 .titlebar-cancel-btn:hover {
   background-color: rgba(211, 47, 47, 0.1);
   color: var(--error-color);
+}
+.titlebar-cancel-btn:disabled {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* --- Custom animated tooltip bubbles (title bar icon buttons) ---
@@ -2485,7 +2571,7 @@ select.speed-select:hover {
   gap: 12px;
   padding: 10px 12px;
   border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--hover-bg-soft);
   cursor: grab;
   user-select: none;
@@ -2529,12 +2615,98 @@ select.speed-select:hover {
   background-color: var(--panel-bg);
   width: 500px;
   max-width: 90%;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin-bottom: 0;
   /* The modal is the heaviest float layer: stronger offset and darker
      alpha than the menu/tooltip/toast shadows (all under 16px blur). */
   box-shadow: 0 10px 14px rgba(0, 0, 0, 0.8);
   border: 1px solid var(--border-strong);
   /* The dialog settles into place: slight scale + rise as it appears. */
   animation: modal-dialog-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* One modal shell: a fixed 40px header, one content inset, one footer rhythm.
+   Every dialog uses this instead of carrying its own inline padding. */
+.modal-content > .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--panel-border);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.modal-content > .panel-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 12px 12px;
+  gap: 10px;
+  overflow-y: auto;
+}
+.modal-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.modal-header-title svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.modal-header-action {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.feedback-github-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.modal-close-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.modal-close-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  margin-top: 2px;
+  border-top: 1px solid var(--panel-border);
+}
+.modal-content > .modal-footer {
+  padding: 10px 12px 12px;
+  margin-top: 0;
 }
 
 /* Settings modal: a wider two-column grid keeps the growing setting list
@@ -2762,8 +2934,11 @@ select.speed-select:hover {
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
 }
+.onboarding-modal > .panel-header {
+  padding: 0 20px;
+}
 .onboarding-body {
-  padding: 16px 24px 4px;
+  padding: 16px 20px 4px;
 }
 .onboarding-body h2 {
   margin: 0 0 8px;
@@ -2878,7 +3053,7 @@ select.speed-select:hover {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .crop-preset-pill:hover {
-  background: var(--hover-bg-soft);
+  background: var(--hover-bg);
   color: var(--text-primary);
 }
 .crop-preset-pill.active {
@@ -2923,8 +3098,8 @@ select.speed-select:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  padding: 7px 10px;
+  border-radius: 4px;
   font-size: 12.5px;
   color: var(--text-primary);
 }
@@ -2961,8 +3136,8 @@ select.speed-select:hover {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 7px 12px;
-  border-radius: 6px;
+  padding: 7px 10px;
+  border-radius: 4px;
   font-size: 12.5px;
   color: var(--text-primary);
 }
@@ -2980,7 +3155,7 @@ select.speed-select:hover {
   background: var(--surface-1);
   border: 1px solid var(--panel-border);
   border-bottom-width: 2px;
-  border-radius: 5px;
+  border-radius: 4px;
   padding: 4px 14px;
   min-width: 108px;
   text-align: center;
@@ -3094,7 +3269,9 @@ select.speed-select:hover {
   height: 6px;
   overflow: hidden;
   border-radius: 3px;
-  background: var(--bg-tertiary);
+  background: var(--surface-0);
+  border: 1px solid var(--panel-border);
+  box-sizing: border-box;
 }
 .timelapse-progress-fill {
   width: 100%;
@@ -3146,14 +3323,15 @@ select.speed-select:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  min-width: 420px;
-  max-width: 560px;
+  gap: 16px;
+  min-width: 0;
+  max-width: 460px;
   padding: 28px 32px;
   text-align: center;
   background: var(--bg-secondary);
   border: 1px solid var(--panel-border);
   border-radius: 4px;
+  box-sizing: border-box;
 }
 .timelapse-card h2 {
   margin: 0;
@@ -3163,12 +3341,12 @@ select.speed-select:hover {
 }
 .timelapse-card p {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 .timelapse-hint {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 .timelapse-file-name {
@@ -3196,4 +3374,57 @@ select.speed-select:hover {
 .timelapse-summary-rows div span:last-child {
   font-family: Consolas, monospace;
   color: var(--text-primary);
+}
+
+/* --- Second visual pass: shared readouts, progress and modal details --- */
+#export-warnings {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--warning-color);
+}
+#update-progress-section {
+  flex-direction: column;
+  gap: 6px;
+}
+.update-progress-track {
+  width: 100%;
+  height: 6px;
+  background: var(--surface-0);
+  border: 1px solid var(--panel-border);
+  border-radius: 3px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#shortcut-editor-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 10px;
+}
+.feedback-char-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+#feedback-char-count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+#crop-controls > .secondary-btn,
+#tl-crop-controls > .secondary-btn {
+  margin-top: 8px;
+}
+#update-progress-percent,
+.merge-estimate-value,
+.merge-clip-meta,
+#export-final-size,
+.timelapse-estimate-row span:last-child,
+.timelapse-summary-rows div span:last-child {
+  font-variant-numeric: tabular-nums;
 }

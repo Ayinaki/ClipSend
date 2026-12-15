@@ -178,7 +178,7 @@ A graphite-and-teal system: cool near-black neutrals, a single accent hue in two
 - **Body** (400, 12px): default control and UI text, including buttons (600 weight), toasts, hints, form field labels, and helper prose. Form inputs bump to 13px for legibility.
 - **Label** (700, 11px, +1px letter-spacing, uppercase): panel headers, settings section titles, shortcut-group titles, segment indicators. The micro-label is the workbench's way of labeling without adding boxes.
 - **Input** (400, 13px): form fields and text inputs, one step above control text for legibility.
-- **Icon** (Segoe MDL2 Assets, 14px; titlebar glyphs 10px): icon-only controls and modal header glyphs. Icons are exempt from the text-size floor.
+- **Icon** (14px inline SVG, 2px rounded strokes; window minimize/close glyphs stay Segoe MDL2 at 12px): transport controls, titlebar app actions, modal headers and drop overlays. One stroke language, one size. Icons are exempt from the text-size floor.
 - **Mono** (400, 11px): timecode readouts, trim values, speed select (12px with 0.5px tracking so the × glyph stays legible). The mono voice is the machine talking: exact numbers, no ambiguity.
 
 ### Named Rules
@@ -190,7 +190,7 @@ A graphite-and-teal system: cool near-black neutrals, a single accent hue in two
 
 A single fixed window (1500 x 800 default) with a three-band shell: a 28px custom title bar on top, a 288px settings sidebar on the left, and a flexible stage on the right. The title bar holds the app title, the export estimate bar, the progress bar, and the window controls. The sidebar is a stack of collapsible panels (padding 12px, panel margin-bottom 8px) with the mode toggle (Trim / Merge / Timelapse) pinned at the bottom; the merge clip list absorbs the leftover height so the sidebar fits without outer scrolling at the default and scaled minimum sizes. The stage hosts the video preview, the canvas timeline, and the transport bar in Trim mode, or the clip list, timeline strip, and transport in Merge mode.
 
-The spacing rhythm is 4/8/10/12/14px: 4px inside micro-controls, 8px between panels and control groups, 10px in the sidebar stack, 12px inside sidebar panels, 14px around the stage and transport edges. Everything is sized for one-screen density; the settings modal widens to 720px with a two-column grid (8px vertical, 20px horizontal gap) so the whole list fits the fixed 800px workbench without scrolling, while standard modals are 500px. The stage scrolls internally rather than widening the layout (`min-width: 0` on the stage).
+The spacing rhythm is 4/8/10/12/14px: 4px inside micro-controls, 8px between panels and control groups, 10px in the sidebar stack, 12px inside sidebar panels, 14px around the stage and transport edges. Everything is sized for one-screen density; the settings modal widens to 720px with a two-column grid (8px vertical, 20px horizontal gap) so the whole list fits the fixed 800px workbench without scrolling, while standard modals are 500px and the onboarding tour is 540px. Every dialog shares one shell: a 40px header with a 24px close button, a 10px 12px 12px content inset, and one footer rhythm. The stage scrolls internally rather than widening the layout (`min-width: 0` on the stage).
 
 ## Elevation & Depth
 
@@ -210,7 +210,7 @@ All float blurs stay under 16px: wide blurs on thin-bordered floats read as an A
 
 ## Shapes
 
-A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropdowns, panels, cards, modals), 6px for the softer floating and chip shapes (tooltips, toasts, pills, the mode-toggle container), and 3px for micro-controls (transport buttons, checkboxes, trim-reset chips, scrollbar thumbs at 4px). Borders are 1px, in the soft or strong border tokens; the only filled-border exceptions are state fills (deep teal on active controls). No clipping, no rounded media corners: the video and timeline canvas are square, which keeps them unmistakably "content".
+A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropdowns, panels, cards, modals, warning cards), 6px for the softer floating and chip shapes (tooltips, toasts, pills, the mode-toggle container), and 3px for micro-controls (transport buttons, checkboxes, trim-reset chips, scrollbar thumbs at 4px). Borders are 1px, in the soft or strong border tokens; the only filled-border exceptions are state fills (deep teal on active controls). The video preview gets a 4px top radius where it meets the timeline header; the timeline canvas stays square, which keeps it unmistakably "content".
 
 ## Components
 
@@ -219,19 +219,20 @@ A strict 4px radius lock on controls and panels (buttons, inputs, selects, dropd
 - **Primary:** Deep Teal fill, white text. Hover deepens to #00685c. Used for the single decisive action per surface (Start Export, Export Merged Video, Apply).
 - **Secondary:** #333333 fill (hover #444444), text-primary text. Supporting actions.
 - **Cancel / Danger:** transparent fill, 1px Error Red border, red text; hover gets a red-tinted fill (rgba(244,67,54,0.1)).
-- **Titlebar (win-btn):** 46 x 28px transparent icon buttons using Segoe MDL2 Assets glyphs at 10px; hover fills with hover-bg; the close button fills #e81123 on hover (the one Windows-red moment in the app).
-- **Transport:** 24 x 24px transparent square icon buttons (13px MDL2 glyphs), hover fills hover-bg. Play is the anchor: 30px wide, Deep Teal fill, white glyph, subtle inner top highlight (`inset 0 1px 0 rgba(255,255,255,0.18)`).
-- **Hover / Focus:** fills transition in 0.15s; keyboard focus gets a 2px Signal Teal outline at 2px offset (`button:focus-visible`). No glow, no lift, no scale.
+- **Titlebar (win-btn):** 46 x 28px transparent icon buttons. App actions use 14px inline SVG; window minimize/close keep Segoe MDL2 at 12px. Hover fills with hover-bg; the close button fills #e81123 on hover (the one Windows-red moment in the app).
+- **Transport:** 24 x 24px transparent square icon buttons (14px inline SVG, 2px strokes), hover fills hover-bg. Play is the anchor: 30px wide, Deep Teal fill, white glyph, subtle inner top highlight (`inset 0 1px 0 rgba(255,255,255,0.18)`). Text actions inside a transport cluster use the compact 4px 8px padding.
+- **Hover / Focus:** fills transition in 0.15s; keyboard focus gets a 2px Signal Teal outline at 2px offset (`button:focus-visible`). The timecode well rings on focus-within, the volume slider and checkboxes get a 2px accent ring, and the zoom readout is a real button. No glow, no lift, no scale.
 
 ### Inputs & Selects
 - **Style:** graphite-raised fill, 1px soft border, 4px radius, 8px 10px padding; text 13px (12px for selects and dropdowns).
 - **Focus:** border flips to Signal Teal with a 1px ring (`box-shadow: 0 0 0 1px`). Transitions at 0.15-0.2s ease.
+- **Labels:** sentence case, no trailing colon, 12px muted. The merge audio picker uses the same label style as the trim audio picker.
 - **Selects:** `appearance: none` kills the OS arrow; a per-theme data-URI chevron replaces it; the open popup is OS-drawn but inherits the app's color-scheme so it renders dark/light with the app.
 - **Custom dropdown (cs-dropdown):** the button mirrors the select exactly; the menu floats at z-index 2000 on graphite-panel with a 1px strong border, 4px radius, and the 0 8px 14px shadow. Options highlight with hover-fill; the selected option is marked with the accent.
 - **Disabled:** graphite fill, tertiary text, no pointer.
 
 ### Checkboxes
-- **Style:** 16 x 16px, 3px radius, graphite-base fill with a 1px soft border. Checked flips to Deep Teal fill with a white checkmark that pops in (0.2s `checkmark-pop`, overshoot bezier 0.175/0.885/0.32/1.275). Hover and keyboard focus tint the border with Success Teal.
+- **Style:** 16 x 16px, 3px radius, graphite-base fill with a 1px soft border. Checked flips to Deep Teal fill with a white checkmark that pops in (0.2s `checkmark-pop`, overshoot bezier 0.175/0.885/0.32/1.275). Hover tints the border with Success Teal; keyboard focus adds a 2px Signal Teal ring.
 
 ### Panels & Cards
 - **Corner Style:** 4px.
@@ -253,7 +254,16 @@ A full-width segmented control pinned to the bottom of the sidebar: 1px soft bor
 
 ### Modals
 - **Overlay:** full-window rgba(0,0,0,0.55) dim with a 5px backdrop blur (dropped to a 0.7 dim with no blur under prefers-reduced-transparency), fading in over 0.18s.
-- **Content:** graphite-raised (panel-bg), 1px strong border, 4px radius, 500px wide (max 90%), settling in with a 0.22s scale-and-rise (`cubic-bezier(0.16, 1, 0.3, 1)`). Settings widens to 720px with the two-column grid; section titles are the 10px uppercase micro-labels with a trailing hairline that fills the row.
+- **Content:** graphite-raised (panel-bg), 1px strong border, 4px radius, 500px wide (max 90%), settling in with a 0.22s scale-and-rise (`cubic-bezier(0.16, 1, 0.3, 1)`). Settings widens to 720px with the two-column grid; onboarding is 540px. Every dialog uses the same 40px header, 10px 12px 12px content inset, 8px action gap and 24px close button. Header icons are 14px inline SVG; the warnings dialog is centered like every other dialog. Section titles are the 11px uppercase micro-labels with a trailing hairline that fills the row.
+- **Warnings:** 4px cards with a compact secondary action inside the card, not a full-width primary button. Warning copy uses the amber token; errors use the red token.
+
+### Empty States & Drop Cards
+- **Card:** 4px radius, graphite-raised fill, 1px soft border, 460px max width, 28px 32px padding, 16px gap. Trim, Merge and Timelapse share the same card width and rhythm; Timelapse is text-only but not a different size.
+- **Drop overlay:** inset 10px from the stage edge, 2px dashed Signal Teal, 4px radius, 15px/600 heading, 40px inline SVG icon.
+
+### Progress
+- **Track:** 6px high, graphite-void fill, 1px soft border, 3px radius. The titlebar, Timelapse and update dialogs share it.
+- **Fill:** Signal Teal, animated with `scaleX` only. The titlebar progress sits in the same bordered shell as the export estimate; a disabled cancel button fades to muted at 45% opacity.
 
 ### Toasts
 - **Style:** graphite-raised fill, 1px soft border, 6px radius, 12px text, 9px 14px padding, shadow. A 3px left edge carries the status color: Signal Teal (default), Deep Teal (success), Error Red (error). Slide up 8px on entry, 0.2s.
@@ -267,7 +277,7 @@ The trim timeline is a hand-drawn HTML5 canvas: a near-black track on graphite-r
 - **Do** use one teal hue for all signaling: Signal Teal for chrome, Deep Teal for filled actions. Stay inside the palette; the canvas colors are the only sanctioned additions and they stay monochrome white-on-graphite.
 - **Do** keep the 4px radius on controls and panels, 6px on chips and floating layers, 3px on micro-controls. The shape lock is the system's quiet signature.
 - **Do** put white text only on Deep Teal fills (5.3:1 AA) and reserve the bright accent for non-text chrome.
-- **Do** set numeric readouts in Consolas and section labels in 10px uppercase with tracking.
+- **Do** set numeric readouts in Consolas and section labels in 11px uppercase with tracking.
 - **Do** keep the video letterbox and timeline dark in both themes.
 - **Do** honor prefers-reduced-motion (collapse slide/settle animations) and prefers-reduced-transparency (drop the backdrop blur) and keep the 2px keyboard focus ring.
 

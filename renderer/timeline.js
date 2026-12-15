@@ -793,7 +793,7 @@ export class Timeline {
     const stepPx = this._trackWidth > 0 ? (step / span) * this._trackWidth : 0;
     const labelEvery = stepPx >= 55 ? 1 : 2;
 
-    ctx.font = '9px Consolas, "Courier New", monospace';
+    ctx.font = '10px Consolas, "Courier New", monospace';
     ctx.textBaseline = 'bottom';
 
     // Tick from the first step boundary at/after the visible window start.
@@ -815,8 +815,11 @@ export class Timeline {
       // Time label
       if (idx % labelEvery === 0) {
         ctx.fillStyle = this._themeColor('rulerLabel');
-        const tx = Math.min(x + 4, W - 26);
-        ctx.fillText(this._formatRulerTime(tick, step), tx, H - 3);
+        const label = this._formatRulerTime(tick, step);
+        const measured = typeof ctx.measureText === 'function' ? ctx.measureText(label) : null;
+        const labelWidth = measured && typeof measured.width === 'number' ? measured.width : label.length * 6;
+        const tx = Math.min(x + 4, W - labelWidth - 4);
+        ctx.fillText(label, tx, H - 3);
       }
 
       tick += step;
