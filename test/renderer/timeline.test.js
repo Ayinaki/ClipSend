@@ -254,7 +254,10 @@ describe('Timeline theme awareness', () => {
     document.documentElement.dataset.theme = 'light';
     expect(timeline._themeColor('bg')).toBe('#ececec');
     expect(timeline._themeColor('playhead')).toBe('#1a1a1a');
-    expect(timeline._themeColor('waveformBright')).toBe('rgba(0, 0, 0, 0.75)');
+    expect(timeline._themeColor('waveformDim')).toBe('rgba(255, 255, 255, 0.72)');
+    expect(timeline._themeColor('waveformBright')).toBe('rgba(0, 0, 0, 0.85)');
+    expect(timeline._themeColor('deadAirFill')).toBe('#ffebee');
+    expect(timeline._themeColor('deadAirStroke')).toBe('#b71c1c');
     // Light-mint palette entries swap for deeper teals on the light track.
     expect(timeline._segmentColor('#8fe0bf')).toBe('#2ba87e');
     expect(timeline._segmentColor('#c4f2e0')).toBe('#3aa67f');
@@ -303,5 +306,45 @@ describe('Timeline theme awareness', () => {
     document.dispatchEvent(new window.Event('themechange'));
     expect(spy).toHaveBeenCalled();
     document.documentElement.dataset.theme = '';
+  });
+
+  test('dark theme keeps its original waveform and dead-air values', () => {
+    document.documentElement.dataset.theme = '';
+    const { timeline } = setup();
+    expect(timeline._themeColor('waveformDim')).toBe('rgba(255, 255, 255, 0.2)');
+    expect(timeline._themeColor('waveformBright')).toBe('rgba(255, 255, 255, 0.8)');
+    expect(timeline._themeColor('deadAirFill')).toBe('rgba(248, 113, 113, 0.32)');
+    expect(timeline._themeColor('deadAirStroke')).toBe('rgba(248, 113, 113, 0.9)');
+  });
+
+  test('light handles use ink on both fills while dark handles keep the segment colour', () => {
+    const { timeline } = setup();
+    const styles = [];
+    const recordCtx = {
+      fillStyle: '',
+      globalAlpha: 1,
+      fillRect() { styles.push(this.fillStyle); }
+    };
+
+    document.documentElement.dataset.theme = 'light';
+    timeline._drawHandle(recordCtx, 50, '#2ba87e', 'in', true, 1);
+    expect(styles).toContain('#ffffff');
+    expect(styles).toContain('#1c1c1c');
+    expect(styles).toContain('rgba(255, 255, 255, 0.88)');
+    expect(timeline._waveformInk('#2ba87e')).toBe('rgba(0, 0, 0, 0.85)');
+    expect(timeline._waveformInk('#0a5a44')).toBe('rgba(255, 255, 255, 0.92)');
+    expect(timeline._waveformInk('#0f6e54')).toBe('rgba(255, 255, 255, 0.92)');
+
+    styles.length = 0;
+    timeline._hoverHandle = { type: 'in', id: 1 };
+    timeline._drawHandle(recordCtx, 50, '#2ba87e', 'in', true, 1);
+    expect(styles).toContain('#000000');
+
+    styles.length = 0;
+    document.documentElement.dataset.theme = '';
+    timeline._hoverHandle = null;
+    timeline._drawHandle(recordCtx, 50, '#2ba87e', 'in', true, 1);
+    expect(styles).toContain('#2ba87e');
+    expect(styles).toContain('rgba(255, 255, 255, 0.9)');
   });
 });

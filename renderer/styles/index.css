@@ -531,6 +531,36 @@ body {
 #export-settings-panel {
   margin-bottom: 0;
 }
+#export-settings-panel > .panel-header {
+  padding-top: 6px;
+}
+/* One field per row. A slightly tighter vertical rhythm than the other
+   sidebar panels keeps the three primary rows plus the optional output-mode
+   and custom-size rows inside the workbench without adding a scrollbar. */
+#export-settings-panel .panel-content {
+  gap: 4px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel .input-group {
+  gap: 2px;
+}
+#export-settings-panel .input-group label {
+  line-height: 1.2;
+}
+#export-settings-panel .cs-dropdown-btn,
+#export-settings-panel .form-input {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel #calculate-btn {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+#export-settings-panel #multi-export-mode-container > label,
+#export-settings-panel #custom-size-input-container > label {
+  margin-bottom: 2px;
+}
 
 /* The sidebar column is a flex stack, so panels keep their own 8px bottom
    margin and the merge clip list absorbs whatever height is left instead of
@@ -996,12 +1026,6 @@ select option:disabled {
   color: var(--text-muted);
   line-height: 1.3;
 }
-.export-field-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-}
 /* These two containers are shown with an inline display:block from app.js, so
    the label needs its own block layout there instead of the flex gap. */
 #multi-export-mode-container > label,
@@ -1443,17 +1467,21 @@ select option:disabled {
   pointer-events: none;
 }
 
-/* Bright window outlining the kept (exported) portion of each clip. */
+/* Window outlining the kept (exported) portion of each clip. One border
+   only: no glow or wash, so the bracket reads as a single stroke. */
 .merge-trim-keep {
   position: absolute;
   top: 0;
   bottom: 0;
   box-sizing: border-box;
-  border: 2px solid rgba(43, 168, 126, 0.85);
-  box-shadow: inset 0 0 14px rgba(43, 168, 126, 0.18), 0 0 4px rgba(43, 168, 126, 0.25);
-  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid rgba(255, 255, 255, 0.55);
   pointer-events: none;
   z-index: 2;
+}
+/* The selected clip carries the accent on its trim bracket; other clips keep
+   a quiet neutral stroke so the timeline does not turn into a stripe of teal. */
+.merge-timeline-block.active-clip .merge-trim-keep {
+  border-color: var(--focus-ring);
 }
 
 /* Removed dead-air gaps inside a cleaned merge clip's keep window. */
@@ -1475,14 +1503,17 @@ select option:disabled {
   bottom: 0;
   width: 6px;
   margin-left: -3px;
-  /* Neutral white handles read as selection handles (Final-Cut language)
-     and stay visible against the teal keep-window border. The dark ring
-     keeps them readable on bright video frames. */
+  /* Quiet neutral handle for unselected clips: a dark hairline keeps the
+     light fill readable on bright video frames without a glow. */
   background: #f2f2f2;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 0 6px rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
   cursor: ew-resize;
   z-index: 3;
   border-radius: 2px;
+}
+/* The selected clip's handles inherit the one teal accent treatment. */
+.merge-timeline-block.active-clip .merge-trim-handle {
+  background: var(--focus-ring);
 }
 .merge-trim-handle::after {
   content: '';
@@ -1499,6 +1530,9 @@ select option:disabled {
   background: #ffffff;
   width: 8px;
   margin-left: -4px;
+}
+.merge-timeline-block.active-clip .merge-trim-handle:hover {
+  background: var(--focus-ring);
 }
 
 .merge-timeline-duration {
@@ -1539,8 +1573,9 @@ select option:disabled {
   cursor: grabbing;
 }
 .merge-timeline-block.active-clip {
-  box-shadow: inset 0 3px 0 0 var(--accent-color), 0 0 0 1px rgba(43, 168, 126, 0.6), 0 0 14px rgba(43, 168, 126, 0.3);
-  border-color: #2f9c77;
+  /* One accent ring around the selected block. Earlier versions stacked a
+     top bar, an inner border, and a glow on top of each other. */
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 .merge-timeline-block.drag-over-left {
   border-left: 3px solid var(--accent-color);
