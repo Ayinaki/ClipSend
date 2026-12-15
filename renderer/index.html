@@ -49,10 +49,10 @@
           </svg>
           <span id="titlebar-warning-count" class="titlebar-warning-count" style="display: none;">0</span>
         </button>
-        <button id="changelog-btn" class="win-btn" data-tooltip="Changelog" aria-label="Changelog">&#xE81C;</button>
-        <button id="feedback-btn" class="win-btn" data-tooltip="Send Feedback" aria-label="Send Feedback">&#xE939;</button>
-        <button id="help-btn" class="win-btn" data-tooltip="Keyboard Shortcuts" aria-label="Keyboard Shortcuts">&#xE946;</button>
-        <button id="settings-btn" class="win-btn" data-tooltip="Settings" aria-label="Settings">&#xE713;</button>
+        <button id="changelog-btn" class="win-btn" data-tooltip="Changelog" aria-label="Changelog"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 16 14"/></svg></button>
+        <button id="feedback-btn" class="win-btn" data-tooltip="Send Feedback" aria-label="Send Feedback"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></button>
+        <button id="help-btn" class="win-btn" data-tooltip="Keyboard Shortcuts" aria-label="Keyboard Shortcuts"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 17h8"/></svg></button>
+        <button id="settings-btn" class="win-btn" data-tooltip="Settings" aria-label="Settings"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         <button id="win-min" class="win-btn" data-tooltip="Minimize" aria-label="Minimize">&#xE921;</button>
         <button id="win-close" class="win-btn win-close-btn" data-tooltip="Close" aria-label="Close">&#xE8BB;</button>
       </div>
@@ -89,7 +89,7 @@
             <label class="custom-checkbox-label">
               <input type="checkbox" id="multi-trim-enable" class="custom-checkbox-input" disabled>
               <span class="custom-checkbox-box"></span>
-              Enable Multi-Trim
+              Enable multi-trim
             </label>
           </div>
         </div>
@@ -104,13 +104,13 @@
               <label class="custom-checkbox-label">
                 <input type="checkbox" id="crop-enable" class="custom-checkbox-input" disabled>
                 <span class="custom-checkbox-box"></span>
-                Enable Cropping
+                Enable cropping
               </label>
             </div>
             
             <div id="crop-controls" style="opacity: 0.5; pointer-events: none; margin-top: 10px;">
               <div class="input-group">
-                <label>Presets:</label>
+                <label>Presets</label>
                 <div class="crop-preset-pills" id="crop-preset-pills" role="group" aria-label="Crop aspect ratio presets">
                   <button type="button" class="crop-preset-pill active" data-preset="none" aria-pressed="true">Free</button>
                   <button type="button" class="crop-preset-pill" data-preset="16:9" aria-pressed="false">16:9</button>
@@ -119,7 +119,7 @@
                   <button type="button" class="crop-preset-pill" data-preset="4:3" aria-pressed="false">4:3</button>
                 </div>
               </div>
-              <button id="crop-recenter-btn" class="secondary-btn full-width" style="margin-top: 8px;">Re-center (center crop)</button>
+              <button id="crop-recenter-btn" class="secondary-btn full-width">Re-center (center crop)</button>
             </div>
           </div>
         </div>
@@ -130,7 +130,7 @@
         <div id="merge-sidebar" style="display: none; flex-direction: column; position: relative;">
             <div id="merge-sidebar-drop-overlay" class="drop-overlay" style="display: none;">
               <div class="drop-message">
-                <span class="icon">&#xE8E5;</span>
+                <svg class="drop-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor" stroke="none"/></svg>
                 <p>Drop videos to add</p>
               </div>
             </div>
@@ -213,13 +213,13 @@
                 <label class="custom-checkbox-label">
                   <input type="checkbox" id="tl-crop-enable" class="custom-checkbox-input" disabled>
                   <span class="custom-checkbox-box"></span>
-                  Enable Cropping
+                  Enable cropping
                 </label>
               </div>
 
               <div id="tl-crop-controls" style="opacity: 0.5; pointer-events: none; margin-top: 10px;">
                 <div class="input-group">
-                  <label>Presets:</label>
+                  <label>Presets</label>
                   <div class="crop-preset-pills" id="tl-crop-preset-pills" role="group" aria-label="Crop aspect ratio presets">
                     <button type="button" class="crop-preset-pill active" data-preset="none" aria-pressed="true">Free</button>
                     <button type="button" class="crop-preset-pill" data-preset="16:9" aria-pressed="false">16:9</button>
@@ -228,7 +228,7 @@
                     <button type="button" class="crop-preset-pill" data-preset="4:3" aria-pressed="false">4:3</button>
                   </div>
                 </div>
-                <button id="tl-crop-recenter-btn" class="secondary-btn full-width" style="margin-top: 8px;">Re-center (center crop)</button>
+                <button id="tl-crop-recenter-btn" class="secondary-btn full-width">Re-center (center crop)</button>
               </div>
             </div>
           </div>
@@ -322,7 +322,7 @@
           <div class="panel-header">Export Settings</div>
           <div class="panel-content">
             <div class="input-group" id="multi-export-mode-container" style="display: none;">
-              <label for="export-mode-select">Output Mode:</label>
+              <label for="export-mode-select">Output mode</label>
               <select id="export-mode-select" class="track-select full-width">
                 <option value="merged" selected>Export as Merged Clip</option>
                 <option value="separate">Export as Separate Clips</option>
@@ -330,7 +330,7 @@
             </div>
             <div class="export-field-row">
               <div class="input-group">
-                <label for="format-select">Format:</label>
+                <label for="format-select">Format</label>
                 <select id="format-select" class="track-select full-width">
                   <option value="mp4">MP4 (Video)</option>
                   <option value="webm">WebM (Video)</option>
@@ -339,20 +339,20 @@
                 </select>
               </div>
               <div class="input-group">
-                <label for="resolution-select">Resolution:</label>
+                <label for="resolution-select">Resolution</label>
                 <select id="resolution-select" class="track-select full-width">
                   <option value="native">Native</option>
                 </select>
               </div>
             </div>
             <div class="input-group">
-              <label for="preset-select">Target Size:</label>
+              <label for="preset-select">Target size</label>
               <select id="preset-select" class="track-select full-width">
                 <!-- Populated by JS -->
               </select>
             </div>
             <div class="input-group" id="custom-size-input-container" style="display: none;">
-              <label for="custom-size-input">Custom Target Size (MB):</label>
+              <label for="custom-size-input">Custom target size (MB)</label>
               <input type="number" id="custom-size-input" class="form-input full-width" placeholder="e.g. 25" min="1" max="5000" step="1" value="25">
             </div>
             <button id="calculate-btn" class="secondary-btn full-width">Recalculate</button>
@@ -387,7 +387,7 @@
         <div id="trim-stage" style="height: 100%; display: flex; flex-direction: column; position: relative;">
           <div id="trim-drop-overlay" class="drop-overlay" style="display: none;">
             <div class="drop-message">
-              <span class="icon">&#xE8E5;</span>
+              <svg class="drop-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor" stroke="none"/></svg>
               <p>Drop video to load</p>
             </div>
           </div>
@@ -511,16 +511,14 @@
                 <span class="trim-segment-indicator" id="trim-segment-indicator" style="display: none;"></span>
                 <div class="timeline-zoom">
                 <button class="zoom-btn" id="timeline-zoom-out" title="Zoom out">&#x2212;</button>
-                <span class="zoom-readout" id="timeline-zoom-readout" title="Reset zoom">100%</span>
+                <button type="button" class="zoom-readout" id="timeline-zoom-readout" title="Reset zoom">100%</button>
                 <button class="zoom-btn" id="timeline-zoom-in" title="Zoom in">+</button>
               </div>
             </div>
           </div>
           <div class="timeline-container" style="position: relative;">
             <canvas id="timeline-canvas"></canvas>
-            <div id="waveform-loading-overlay" style="display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); color: var(--text-secondary); align-items: center; justify-content: center; font-size: 12px; pointer-events: none;">
-              Extracting waveform...
-            </div>
+            <div id="waveform-loading-overlay" class="waveform-loading-overlay" style="display: none;">Extracting waveform...</div>
           </div>
 
           <div class="transport-bar" id="control-bar">
@@ -541,7 +539,7 @@
                  the shortcut hints. -->
             <div class="transport-controls center-controls">
               <div class="transport-group" role="group" aria-label="Trim start">
-                <button class="transport-btn jump-in-btn" title="Jump to In Point (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2.5"/></svg></button>
+                <button class="transport-btn jump-in-btn" title="Jump to In Point (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
                 <button class="transport-btn set-in-btn" title="Set In Point (I)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback">
@@ -551,7 +549,7 @@
               </div>
               <div class="transport-group" role="group" aria-label="Trim end">
                 <button class="transport-btn set-out-btn" title="Set Out Point (O)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
-                <button class="transport-btn jump-out-btn" title="Jump to Out Point (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2.5"/></svg></button>
+                <button class="transport-btn jump-out-btn" title="Jump to Out Point (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Loop playback">
                 <button class="transport-btn loop-btn" id="trim-loop-btn" title="Loop playback (I / O to set range)">
@@ -559,8 +557,8 @@
                 </button>
               </div>
               <div class="transport-group" role="group" aria-label="Audio cleanup">
-                <button class="secondary-btn" id="tighten-btn" title="Trim silent lead-in and tail (dead air) from the clip" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Tighten</button>
-                <button class="secondary-btn" id="remove-dead-air-btn" title="Cut silent gaps inside the current trim and keep the audible parts" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Remove Dead Air</button>
+                <button class="secondary-btn" id="tighten-btn" title="Trim silent lead-in and tail (dead air) from the clip">Tighten</button>
+                <button class="secondary-btn" id="remove-dead-air-btn" title="Cut silent gaps inside the current trim and keep the audible parts">Remove Dead Air</button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback speed">
                 <select id="speed-select" class="speed-select" title="Playback speed (also applies to the export)" aria-label="Playback speed">
@@ -592,7 +590,7 @@
         <div id="merge-stage" style="height: 100%; display: none; flex-direction: column; position: relative;">
           <div id="merge-drop-overlay" class="drop-overlay" style="display: none;">
             <div class="drop-message">
-              <span class="icon">&#xE8E5;</span>
+              <svg class="drop-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor" stroke="none"/></svg>
               <p>Drop videos to add</p>
             </div>
           </div>
@@ -663,7 +661,7 @@
             </div>
             <div class="merge-transport-controls">
               <div class="transport-group" role="group" aria-label="Clip trim start">
-                <button class="transport-btn jump-in-btn" id="merge-jump-in-btn" title="Jump to Trim In (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2.5"/></svg></button>
+                <button class="transport-btn jump-in-btn" id="merge-jump-in-btn" title="Jump to Trim In (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
                 <button class="transport-btn set-in-btn" id="merge-set-in-btn" title="Set Trim In (I)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback">
@@ -671,10 +669,15 @@
               </div>
               <div class="transport-group" role="group" aria-label="Clip trim end">
                 <button class="transport-btn set-out-btn" id="merge-set-out-btn" title="Set Trim Out (O)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
-                <button class="transport-btn jump-out-btn" id="merge-jump-out-btn" title="Jump to Trim Out (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2.5"/></svg></button>
+                <button class="transport-btn jump-out-btn" id="merge-jump-out-btn" title="Jump to Trim Out (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
+              </div>
+              <div class="transport-group" role="group" aria-label="Loop playback">
+                <button class="transport-btn loop-btn" id="merge-loop-btn" title="Loop playback (I / O to set range)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+                </button>
               </div>
               <div class="transport-group" role="group" aria-label="Audio cleanup">
-                <button class="secondary-btn" id="merge-remove-dead-air-btn" title="Remove silent gaps from the active merge clip using the Silence Analysis preset" style="margin-right: 6px; padding: 4px 8px; font-size: 11px; white-space: nowrap;">Remove Dead Air</button>
+                <button class="secondary-btn" id="merge-remove-dead-air-btn" title="Remove silent gaps from the active merge clip using the Silence Analysis preset">Remove Dead Air</button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback speed">
                 <select id="merge-speed-select" class="speed-select" title="Playback speed (also applies to the export)" aria-label="Playback speed">
@@ -686,11 +689,6 @@
                   <option value="2">2×</option>
                   <option value="3">3×</option>
                 </select>
-              </div>
-              <div class="transport-group" role="group" aria-label="Loop playback">
-                <button class="transport-btn loop-btn" id="merge-loop-btn" title="Loop playback (I / O to set range)">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
-                </button>
               </div>
             </div>
             <div class="merge-right-controls">
@@ -705,8 +703,8 @@
           </div>
           <div class="merge-timeline-container" style="height: 112px; display: flex; flex-direction: column; background: var(--bg-primary); border-top: 1px solid var(--panel-border);">
             <div id="merge-timeline-strip" style="flex: 1; display: flex; align-items: center; padding: 12px 14px; gap: 6px; overflow-x: auto; overflow-y: hidden;">
-              <div id="merge-empty-timeline" style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; border: 2px dashed var(--panel-border); border-radius: 6px;">
-                <span style="color: var(--text-secondary);">Timeline will appear here</span>
+              <div id="merge-empty-timeline">
+                <span>Timeline will appear here</span>
               </div>
             </div>
           </div>
@@ -716,7 +714,7 @@
         <div id="timelapse-stage" style="height: 100%; display: none; flex-direction: column; position: relative;">
           <div id="timelapse-drop-overlay" class="drop-overlay" style="display: none;">
             <div class="drop-message">
-              <span class="icon">&#xE8E5;</span>
+              <svg class="drop-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor" stroke="none"/></svg>
               <p>Drop video to timelapse</p>
             </div>
           </div>
@@ -763,12 +761,12 @@
 
     <!-- Shortcuts Modal Overlay -->
     <div id="shortcuts-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 460px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 12px; margin-bottom: 12px; flex-shrink: 0;">
-          <span style="display: flex; align-items: center; gap: 8px;"><span style="font-family: 'Segoe MDL2 Assets'; font-size: 14px;">&#xE946;</span> Keyboard Shortcuts</span>
-          <button id="close-shortcuts-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 17h8"/></svg> Keyboard Shortcuts</span>
+          <button id="close-shortcuts-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content shortcuts-content" style="overflow-y: auto; padding-right: 8px;">
+        <div class="panel-content shortcuts-content">
           <div class="shortcut-group active" id="shortcuts-trim-section">
             <div class="shortcut-group-title">Trim Mode</div>
             <div class="shortcut-row"><span>Play / Pause</span><span class="shortcut-keys"><kbd data-shortcut-action="playPause"></kbd></span></div>
@@ -796,14 +794,14 @@
     <!-- Settings Modal Overlay -->
     <div id="settings-modal" class="modal-overlay" style="display: none;">
       <div class="modal-content panel settings-modal">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
+        <div class="panel-header">
           <span>Settings</span>
           <div style="display: flex; align-items: center; gap: 6px;">
-            <button id="replay-onboarding-btn" class="secondary-btn" style="display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 12px;">
+            <button id="replay-onboarding-btn" class="secondary-btn modal-header-action">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
               Replay Welcome Tour
             </button>
-            <button id="close-settings-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+            <button id="close-settings-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
           </div>
         </div>
         <!-- Two-column grid so the growing setting list stays short instead of
@@ -811,7 +809,7 @@
         <div class="panel-content settings-grid">
           <div class="settings-section-title">General</div>
           <div class="input-group settings-grid-full">
-            <label>Default Export Directory:</label>
+            <label>Default export directory</label>
             <div style="display: flex; gap: 4px;">
               <input type="text" id="setting-export-dir" readonly class="track-select" style="flex: 1; cursor: default;" placeholder="Not set (will prompt every time)">
               <button id="browse-export-dir-btn" class="secondary-btn" style="white-space: nowrap;">Browse...</button>
@@ -820,7 +818,7 @@
           </div>
           
           <div class="input-group settings-grid-full">
-            <label>Diagnostics:</label>
+            <label>Diagnostics</label>
             <button id="export-diagnostics-btn" class="secondary-btn" style="white-space: nowrap;">Export Diagnostics Report...</button>
             <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
               Saves a plain-text report (app version, detected encoders, settings, recent errors) you can attach to a bug report. Nothing is sent anywhere.
@@ -829,7 +827,7 @@
 
           <div class="settings-section-title">Video Export</div>
           <div class="input-group">
-            <label>Video Codec:</label>
+            <label>Video codec</label>
             <select id="setting-video-codec" class="track-select">
               <option value="h264">H.264 (MP4) - Best compatibility</option>
               <option value="av1">AV1 (MP4) - Best quality per MB</option>
@@ -840,7 +838,7 @@
           </div>
           
           <div class="input-group">
-            <label>Hardware Acceleration:</label>
+            <label>Hardware acceleration</label>
             <select id="setting-hw-accel" class="track-select">
               <option value="auto">Auto</option>
               <option value="nvenc">NVIDIA (NVENC)</option>
@@ -857,7 +855,7 @@
             <label class="custom-checkbox-label">
               <input type="checkbox" id="setting-max-quality" class="custom-checkbox-input">
               <span class="custom-checkbox-box"></span>
-              Max Quality
+              Max quality
             </label>
             <div style="font-size: 12px; color: var(--text-muted); margin-left: 24px; margin-top: 2px;">
               Forces the highest-quality encoding preset. Significantly increases export time.
@@ -868,7 +866,7 @@
             <label class="custom-checkbox-label">
               <input type="checkbox" id="setting-disable-downscale" class="custom-checkbox-input">
               <span class="custom-checkbox-box"></span>
-              Disable Automatic Downscaling
+              Disable automatic downscaling
             </label>
             <div style="font-size: 12px; color: var(--text-muted); margin-left: 24px; margin-top: 2px;">
               Always export at source resolution, even if bitrate becomes very low.
@@ -877,7 +875,7 @@
           
           <div class="settings-section-title">Appearance</div>
           <div class="input-group">
-            <label>Theme:</label>
+            <label>Theme</label>
             <select id="setting-theme" class="track-select">
               <option value="auto">Auto (System)</option>
               <option value="dark">Dark</option>
@@ -886,7 +884,7 @@
           </div>
 
           <div class="input-group">
-            <label>Accessibility Font:</label>
+            <label>Accessibility font</label>
             <select id="setting-font" class="track-select">
               <option value="default">System Default</option>
               <option value="opendyslexic">OpenDyslexic</option>
@@ -900,27 +898,27 @@
             <label class="custom-checkbox-label">
               <input type="checkbox" id="setting-show-waveform" class="custom-checkbox-input" checked>
               <span class="custom-checkbox-box"></span>
-              Show Audio Waveform
+              Show audio waveform
             </label>
           </div>
 
           <div class="settings-section-title">Filenames</div>
 
           <div class="input-group">
-            <label>Trim Export Filename:</label>
+            <label>Trim export filename</label>
             <input type="text" id="setting-filename-template-trim" class="form-input" placeholder="{name} - Trimmed">
             <div style="font-size: 12px; color: var(--text-muted);">
               Tokens: {name} {date} {time} {codec} {res} {size}. Example: <code>{name} [{res}] - {date}</code>
             </div>
           </div>
           <div class="input-group">
-            <label>Merge Export Filename:</label>
+            <label>Merge export filename</label>
             <input type="text" id="setting-filename-template-merge" class="form-input" placeholder="Merged Video - {date}">
           </div>
 
           <div class="settings-section-title">Keyboard Shortcuts</div>
           <div class="input-group settings-grid-full">
-            <label>Keyboard Shortcuts:</label>
+            <label>Keyboard shortcuts</label>
             <div style="display: flex; align-items: center; gap: 8px;">
               <button id="setting-shortcuts-btn" class="secondary-btn" style="white-space: nowrap;">Customize Keyboard Shortcuts...</button>
               <span style="font-size: 12px; color: var(--text-muted);">Remap the transport and editing keys shown in the ? help modal.</span>
@@ -933,12 +931,12 @@
 
     <!-- Keyboard Shortcut Editor Modal Overlay -->
     <div id="shortcut-editor-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 480px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 10px;">
-          <span style="display: flex; align-items: center; gap: 8px;"><span style="font-family: 'Segoe MDL2 Assets'; font-size: 14px;">&#xE946;</span> Keyboard Shortcuts</span>
-          <button id="shortcut-editor-close-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 17h8"/></svg> Keyboard Shortcuts</span>
+          <button id="shortcut-editor-close-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" id="shortcut-editor-list" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin-top: 10px;">
+        <div class="panel-content" id="shortcut-editor-list">
           <!-- Rows are built from keymap.js ACTIONS so the list never drifts
                from the actions the dispatch actually handles. Click a key to
                re-record it; press Esc to cancel, Del/Backspace to clear. -->
@@ -946,7 +944,7 @@
         <!-- Footer padding matches the panel-content rhythm (10px sides) so
              the buttons don't hug the modal edges; bottom padding keeps the
              bar off the modal's bottom border. -->
-        <div style="display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 10px 10px 6px; margin-top: 10px; border-top: 1px solid var(--panel-border);">
+        <div class="modal-footer">
           <button id="shortcut-reset-btn" class="secondary-btn">Reset to Defaults</button>
           <span style="font-size: 12px; color: var(--text-muted);">Click a key to change &middot; Esc cancels &middot; Del clears</span>
           <button id="shortcut-editor-done-btn" class="primary-btn">Done</button>
@@ -957,12 +955,12 @@
     <!-- Onboarding Modal Overlay -->
     <div id="onboarding-modal" class="modal-overlay" style="display: none;" role="dialog" aria-modal="true" aria-label="Quick Tour">
       <div class="modal-content panel onboarding-modal">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 10px;">
-          <span style="display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent-color); font-weight: 700;">
+        <div class="panel-header">
+          <span class="modal-header-title">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
             Quick Tour
           </span>
-          <button id="onboarding-close-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="onboarding-close-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
         <div class="onboarding-visual" id="onboarding-visual"></div>
         <div class="onboarding-body">
@@ -982,12 +980,12 @@
 
     <!-- Changelog Modal Overlay -->
     <div id="changelog-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 500px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 12px; margin-bottom: 15px; flex-shrink: 0;">
-          <span style="display: flex; align-items: center; gap: 8px;"><span style="font-family: 'Segoe MDL2 Assets'; font-size: 14px;">&#xE81C;</span> What's New</span>
-          <button id="close-changelog-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 16 14"/></svg> What's New</span>
+          <button id="close-changelog-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" id="changelog-content" style="overflow-y: auto; padding-right: 10px; flex-grow: 1;">
+        <div class="panel-content" id="changelog-content">
           <!-- Populated by JS -->
         </div>
       </div>
@@ -995,14 +993,14 @@
 
     <!-- Feedback Modal Overlay -->
     <div id="feedback-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 450px;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 12px; margin-bottom: 15px;">
-          <span style="display: flex; align-items: center; gap: 8px;"><span style="font-family: 'Segoe MDL2 Assets'; font-size: 14px;">&#xE939;</span> Send Feedback</span>
-          <button id="close-feedback-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Send Feedback</span>
+          <button id="close-feedback-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
         <div class="panel-content">
           <div class="input-group">
-            <label style="margin-bottom: 6px; display: block;">Feedback Type:</label>
+            <label>Feedback type</label>
             <select id="feedback-type" class="form-input">
               <option value="bug">Bug Report</option>
               <option value="feature">Feature Request</option>
@@ -1010,22 +1008,22 @@
             </select>
           </div>
           
-          <div class="input-group" style="margin-top: 16px;">
-            <label style="margin-bottom: 6px; display: block;">Your Message:</label>
-            <textarea id="feedback-message" class="form-input" rows="5" maxlength="1000" placeholder="Describe the issue or feature request..." style="resize: vertical; min-height: 80px; max-height: 250px; font-family: var(--font-primary);"></textarea>
-            <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
+          <div class="input-group">
+            <label>Your message</label>
+            <textarea id="feedback-message" class="form-input" rows="5" maxlength="1000" placeholder="Describe the issue or feature request..." style="resize: vertical; min-height: 80px; max-height: 250px;"></textarea>
+            <div class="feedback-char-row">
               <span id="feedback-char-count">0 / 1000</span>
             </div>
           </div>
 
-          <div class="input-group" style="margin-top: 8px;">
-            <label style="margin-bottom: 6px; display: block;">Contact <span style="color: var(--text-muted); font-size: 12px;">(Optional)</span>:</label>
+          <div class="input-group">
+            <label>Contact <span style="color: var(--text-muted); font-size: 12px;">(optional)</span></label>
             <input type="text" id="feedback-contact" class="form-input" placeholder="Discord username or email..." maxlength="100">
           </div>
           
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 24px; border-top: 1px solid var(--panel-border); padding-top: 15px;">
+          <div class="modal-footer">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <button id="open-github-issue-btn" class="secondary-btn" style="display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 5px 10px;" title="Open GitHub Issue in browser">
+              <button id="open-github-issue-btn" class="secondary-btn feedback-github-btn" title="Open GitHub Issue in browser">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
                 Create GitHub Issue
               </button>
@@ -1042,19 +1040,19 @@
     <!-- Export Complete Modal Overlay -->
     <div id="export-modal" class="modal-overlay" style="display: none;">
       <div class="modal-content panel">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
+        <div class="panel-header">
           <span>Export Complete</span>
-          <button id="close-export-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="close-export-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+        <div class="panel-content">
           <div style="font-size: 14px; font-weight: 500;">Export completed successfully!</div>
           <div id="export-saved-to" style="font-size: 12px; color: var(--text-secondary); word-break: break-all;">Saved to: </div>
           <div id="export-final-size" style="font-size: 12px; color: var(--text-secondary);">Final size: </div>
           <div id="export-strategy" style="font-size: 12px; color: var(--text-secondary); display: none;"></div>
-          <div id="export-warnings" style="display: none; gap: 6px; flex-direction: column; font-size: 12px; color: var(--warn-color, #d9a13b);"></div>
+          <div id="export-warnings" style="display: none;"></div>
           <div id="export-drag-target" class="export-drag-target" draggable="true" aria-label="Drag the exported file into Discord, another chat, or a folder">
             <span class="export-drag-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
             </span>
             <span class="export-drag-copy">
               <strong>Drag to Discord</strong>
@@ -1071,7 +1069,7 @@
             </div>
           </div>
           <div id="export-delete-status"></div>
-          <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px;">
+          <div class="modal-actions">
             <button id="export-copy-clipboard-btn" class="secondary-btn" style="display: none; margin-right: auto;">Copy to Clipboard</button>
             <button id="export-delete-btn" class="secondary-btn">Delete File</button>
             <button id="export-open-folder-btn" class="secondary-btn">Open Folder</button>
@@ -1082,20 +1080,20 @@
     </div>
 
     <!-- Warnings Modal Overlay -->
-    <div id="warnings-modal" class="modal-overlay" style="display: none; align-items: flex-start; padding-top: 50px;">
-      <div class="modal-content panel" style="width: 500px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
-          <span style="display: flex; align-items: center; gap: 8px;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warning-color)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <div id="warnings-modal" class="modal-overlay" style="display: none;">
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--warning-color)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
               <line x1="12" y1="9" x2="12" y2="13"></line>
               <line x1="12" y1="17" x2="12.01" y2="17"></line>
             </svg>
             Warnings
           </span>
-          <button id="close-warnings-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="close-warnings-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px; overflow-y: auto;" id="warnings-modal-content">
+        <div class="panel-content" id="warnings-modal-content">
           <!-- Populated by JS -->
         </div>
       </div>
@@ -1105,25 +1103,25 @@
     <!-- Error Dialog Overlay (non-blocking replacement for window.alert, which
          can leave the frameless window unresponsive after dismissal) -->
     <div id="error-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 480px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
-          <span style="display: flex; align-items: center; gap: 8px; color: var(--error-color);">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title" style="color: var(--error-color);">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
               <line x1="12" y1="8" x2="12" y2="12"></line>
               <line x1="12" y1="16" x2="12.01" y2="16"></line>
             </svg>
             <span id="error-modal-title">Error</span>
           </span>
-          <button id="close-error-modal-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="close-error-modal-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px; overflow-y: auto;">
+        <div class="panel-content">
           <div id="error-modal-message" style="font-size: 13px; color: var(--text-primary); line-height: 1.5;"></div>
           <details id="error-modal-details" style="display: none;">
             <summary style="font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none;">Technical details</summary>
-            <pre id="error-modal-details-text" style="margin-top: 8px; background: var(--surface-0); border: 1px solid var(--panel-border); border-radius: 6px; padding: 10px; max-height: 200px; overflow-y: auto; font-size: 11px; color: var(--text-secondary); white-space: pre-wrap; line-height: 1.4;"></pre>
+            <pre id="error-modal-details-text" style="margin-top: 8px; background: var(--surface-0); border: 1px solid var(--panel-border); border-radius: 4px; padding: 10px; max-height: 200px; overflow-y: auto; font-size: 11px; color: var(--text-secondary); white-space: pre-wrap; line-height: 1.4;"></pre>
           </details>
-          <div style="display: flex; justify-content: flex-end; margin-top: 4px;">
+          <div class="modal-actions">
             <button id="error-modal-ok-btn" class="primary-btn">OK</button>
           </div>
         </div>
@@ -1133,20 +1131,20 @@
     <!-- Review detected gaps before replacing the edit. Remove Dead Air used
          to apply immediately, which made a destructive trim hard to inspect. -->
     <div id="dead-air-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 500px; max-height: 80vh; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
-          <span style="display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; color: var(--accent-color);">
-            <span style="font-family: 'Segoe MDL2 Assets'; font-size: 13px;">&#xE8E5;</span>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
             <span>Review Dead Air</span>
           </span>
-          <button id="close-dead-air-modal-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="close-dead-air-modal-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px; overflow-y: auto;">
+        <div class="panel-content">
           <div id="dead-air-summary" style="font-size: 13px; color: var(--text-primary); line-height: 1.5;"></div>
           <div id="dead-air-preview" class="dead-air-preview" aria-hidden="true"></div>
           <div id="dead-air-gap-list" style="display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-size: 12px; color: var(--text-secondary);"></div>
           <div id="dead-air-hint" style="font-size: 11px; color: var(--text-muted); line-height: 1.4;">The red bands on the timeline show what will be removed. Applying still records an undo step.</div>
-          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+          <div class="modal-actions">
             <button id="dead-air-cancel-btn" class="secondary-btn">Cancel</button>
             <button id="dead-air-apply-btn" class="primary-btn">Apply</button>
           </div>
@@ -1155,31 +1153,31 @@
     </div>
 
     <div id="update-modal" class="modal-overlay" style="display: none;">
-      <div class="modal-content panel" style="width: 460px; display: flex; flex-direction: column;">
-        <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--panel-border); padding-bottom: 8px;">
-          <span style="display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; color: var(--accent-color);">
-            <span style="font-family: 'Segoe MDL2 Assets'; font-size: 13px;">&#xE896;</span>
+      <div class="modal-content panel">
+        <div class="panel-header">
+          <span class="modal-header-title">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
             <span id="update-modal-title">Update Available</span>
           </span>
-          <button id="close-update-modal-btn" class="win-btn" style="height: 20px; width: 24px; color: var(--text-muted);">&#xE8BB;</button>
+          <button id="close-update-modal-btn" class="win-btn modal-close-btn" aria-label="Close">&#xE8BB;</button>
         </div>
-        <div class="panel-content" style="display: flex; flex-direction: column; gap: 12px; margin-top: 10px;">
+        <div class="panel-content">
           <div style="font-size: 13px; color: var(--text-primary);" id="update-modal-version-info">
             A new version of ClipSend is available.
           </div>
           <div id="update-notes-container"></div>
           
-          <div id="update-progress-section" style="display: none; flex-direction: column; gap: 6px;">
+          <div id="update-progress-section" style="display: none;">
             <div style="display: flex; justify-content: space-between; font-size: 12px;">
               <span id="update-progress-status" style="color: var(--text-secondary);">Downloading update...</span>
               <span id="update-progress-percent" style="font-weight: 600; color: var(--accent-color);">0%</span>
             </div>
-            <div style="width: 100%; height: 6px; background: var(--kbd-bg); border-radius: 3px; overflow: hidden;">
-              <div id="update-progress-bar-fill" style="width: 100%; height: 100%; background: var(--accent-color); transform: scaleX(0); transform-origin: left; transition: transform 0.2s;"></div>
+            <div class="update-progress-track">
+              <div id="update-progress-bar-fill" style="height: 100%; background: var(--accent-color); transform: scaleX(0); transform-origin: left; transition: transform 0.2s;"></div>
             </div>
           </div>
 
-          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+          <div class="modal-actions">
             <button id="update-later-btn" class="secondary-btn">Later</button>
             <button id="start-update-btn" class="primary-btn" style="display: flex; align-items: center; gap: 6px;">
               <span>Download & Install</span>
