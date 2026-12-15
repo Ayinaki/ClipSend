@@ -45,7 +45,9 @@ const COL_DARK = {
   rulerTickMajor: '#5a5a5a',
   rulerTickMinor: '#3c3c3c',
   rulerLabel:     '#777',
-  currentTime:    '#ffffff'
+  currentTime:    '#ffffff',
+  deadAirFill:    'rgba(248, 113, 113, 0.32)',
+  deadAirStroke:  'rgba(248, 113, 113, 0.9)'
 };
 const COL_LIGHT = {
   bg:             '#ececec',
@@ -53,14 +55,26 @@ const COL_LIGHT = {
   dimmed:         'rgba(0, 0, 0, 0.45)',
   playhead:       '#1a1a1a',
   playheadGlow:   'rgba(0, 0, 0, 0.12)',
-  waveformDim:    'rgba(0, 0, 0, 0.22)',
-  waveformBright: 'rgba(0, 0, 0, 0.75)',
+  // Light ink sits on the dimmed track after the overlay; dark ink on the
+  // teal kept fills keeps the waveform crisp without the old washed-out bars.
+  waveformDim:    'rgba(255, 255, 255, 0.72)',
+  waveformBright: 'rgba(0, 0, 0, 0.85)',
+  waveformBrightInverse: 'rgba(255, 255, 255, 0.92)',
   keptOutline:    'rgba(0, 0, 0, 0.85)',
   gridLine:       'rgba(0, 0, 0, 0.08)',
   rulerTickMajor: '#9a9a9a',
   rulerTickMinor: '#b8b8b8',
   rulerLabel:     '#888',
-  currentTime:    '#1a1a1a'
+  currentTime:    '#1a1a1a',
+  // Ink handles read against both the teal fill and the pale track; a light
+  // halo keeps the bracket edge visible on the darkest palette teal.
+  handle:         '#1c1c1c',
+  handleHover:    '#000000',
+  handleHalo:     '#ffffff',
+  handleNotch:    'rgba(255, 255, 255, 0.88)',
+  handleNotchIdle:'rgba(255, 255, 255, 0.45)',
+  deadAirFill:    'rgba(211, 47, 47, 0.32)',
+  deadAirStroke:  '#b71c1c'
 };
 // Single-hue teal ramp (matches the app accent) so multi-trim segments stay
 // distinguishable without introducing rainbow neon accents. Stored segment
@@ -635,7 +649,10 @@ export class Timeline {
     ctx.fillRect(this._trackLeft, trackY, this._trackWidth, TRACK_HEIGHT);
 
     // --- Waveform Overlay (background, full track) ---
-    this._drawWaveform(ctx, trackY, this._trackLeft, this._trackRight, this._themeColor('waveformDim'));
+    const isLight = this._isLight();
+    if (!isLight) {
+      this._drawWaveform(ctx, trackY, this._trackLeft, this._trackRight, this._themeColor('waveformDim'));
+    }
 
     // --- Dim + striped overlay covering everything outside the kept regions ---
     ctx.fillStyle = this._themeColor('dimmed');
@@ -644,6 +661,11 @@ export class Timeline {
     if (this._stripePattern) {
       ctx.fillStyle = this._stripePattern;
       ctx.fillRect(this._trackLeft, trackY, this._trackWidth, TRACK_HEIGHT);
+    }
+    if (isLight) {
+      // The dim overlay would swallow a ghost waveform drawn beneath it, so
+      // light mode paints the cut-away waveform on top with light ink.
+      this._drawWaveform(ctx, trackY, this._trackLeft, this._trackRight, this._themeColor('waveformDim'));
     }
 
     // --- Segments (kept regions) ---
@@ -664,7 +686,7 @@ export class Timeline {
       ctx.fillRect(inX, trackY, outX - inX, TRACK_HEIGHT);
 
       // Waveform for this segment in bright contrast
-      this._drawWaveform(ctx, trackY, inX, outX, this._themeColor('waveformBright'));
+      this._drawWaveform(ctx, trackY, inX, outX, this._waveformInk(segColor));
 
       // Kept-window outline on the active segment
       if (isActive) {
@@ -694,8 +716,8 @@ export class Timeline {
     if (this.previewGaps.length > 0) {
       const top = trackY + 2;
       const height = TRACK_HEIGHT - 4;
-      ctx.fillStyle = 'rgba(248, 113, 113, 0.32)';
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.9)';
+      ctx.fillStyle = this._themeColor('deadAirFill');
+      ctx.strokeStyle = this._themeColor('deadAirStroke');
       ctx.lineWidth = 1;
       for (const gap of this.previewGaps) {
         const x0 = this._secondsToX(Math.max(0, gap.startSec));
@@ -713,6 +735,20 @@ export class Timeline {
 
     // --- Playhead ---
     this._drawPlayhead(ctx, W, H);
+  }
+
+  /** Bright waveform ink for a kept segment (light switches on dark teals). */
+  _waveformInk(segmentColour) {
+    if (!this._isLight()) return this._themeColor('waveformBright');
+    const match = /^#([0-9a-f]{6})$/i.exec(segmentColour || '');
+    if (!match) return this._themeColor('waveformBright');
+    const value = parseInt(match[1], 16);
+    const luma = 0.2126 * ((value >> 16) & 255) +
+      0.7152 * ((value >> 8) & 255) +
+      0.0722 * (value & 255);
+    return luma < 100
+      ? this._themeColor('waveformBrightInverse')
+      : this._themeColor('waveformBright');
   }
 
   /** Draw waveform bars between x0..x1 (CSS px, already clamped to the track). */
@@ -913,21 +949,35 @@ export class Timeline {
 
   _drawHandle(ctx, x, colour, type, isActive, id) {
     const hovered = this._hoverHandle && this._hoverHandle.type === type && this._hoverHandle.id === id;
-    const drawColour = hovered ? '#ffffff' : colour;
+    const isLight = this._isLight();
+    // Dark keeps the segment-coloured brackets; light switches to ink so the
+    // handle separates from the teal kept fill and the pale track.
+    const drawColour = isLight
+      ? (hovered ? this._themeColor('handleHover') : this._themeColor('handle'))
+      : (hovered ? '#ffffff' : colour);
     if (!isActive && !hovered) ctx.globalAlpha = 0.75;
 
     const topY = 0;
     const botY = HANDLE_HEIGHT + TRACK_HEIGHT;
     const capW = 12;
     const capH = 5;
+    const capLeftIn = x - 2;
+    const capLeftOut = x - capW + 2;
+
+    if (isLight) {
+      // Light halo separates the bracket edge from the darkest teal fill.
+      ctx.fillStyle = this._themeColor('handleHalo');
+      ctx.fillRect(x - 2, topY, 4, BODY_HEIGHT);
+      const haloLeft = type === 'in' ? capLeftIn - 1 : capLeftOut - 1;
+      ctx.fillRect(haloLeft, topY, capW + 2, capH + 1);
+      ctx.fillRect(haloLeft, botY + HANDLE_HEIGHT - capH - 1, capW + 2, capH + 1);
+    }
 
     // Vertical grab bar across the body
     ctx.fillStyle = drawColour;
     ctx.fillRect(x - 1, topY, 2, BODY_HEIGHT);
 
     // Bracket caps (top + bottom), opening inward
-    const capLeftIn = x - 2;
-    const capLeftOut = x - capW + 2;
     if (type === 'in') {
       ctx.fillRect(capLeftIn, topY, capW, capH);
       ctx.fillRect(capLeftIn, botY + HANDLE_HEIGHT - capH, capW, capH);
@@ -940,7 +990,9 @@ export class Timeline {
     const notchXs = type === 'in'
       ? [capLeftIn + 3, capLeftIn + 7]
       : [capLeftOut + 3, capLeftOut + 7];
-    ctx.fillStyle = (hovered || isActive) ? 'rgba(255, 255, 255, 0.9)' : 'rgba(0, 0, 0, 0.35)';
+    ctx.fillStyle = isLight
+      ? (hovered || isActive ? this._themeColor('handleNotch') : this._themeColor('handleNotchIdle'))
+      : ((hovered || isActive) ? 'rgba(255, 255, 255, 0.9)' : 'rgba(0, 0, 0, 0.35)');
     for (const nx of notchXs) {
       ctx.fillRect(nx, topY + 1, 2, 2);
       ctx.fillRect(nx, botY + HANDLE_HEIGHT - 3, 2, 2);
