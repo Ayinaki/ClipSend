@@ -375,6 +375,27 @@ describe('built renderer bundle (smoke)', () => {
     }
   });
 
+  test('GIF keeps Multi-Trim clickable while only the audio track picker is locked', async () => {
+    await loadTrimForDeadAir();
+    const format = document.getElementById('format-select');
+    format.value = 'gif';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    const audioControl = document.getElementById('audio-track-control');
+    expect(audioControl.style.opacity).toBe('0.5');
+    expect(audioControl.style.pointerEvents).toBe('none');
+    expect(document.getElementById('audio-settings-panel').style.pointerEvents).toBe('');
+
+    const multiTrim = document.getElementById('multi-trim-enable');
+    expect(multiTrim.disabled).toBe(false);
+    multiTrim.click();
+    expect(multiTrim.checked).toBe(true);
+
+    format.value = 'mp4';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(audioControl.style.pointerEvents).toBe('auto');
+  });
+
   async function loadTrimForDeadAir(audioTrackOverrides = {}) {
     window.clipSend.openFile = jest.fn(async () => ({
       success: true,
@@ -1212,6 +1233,20 @@ describe('built renderer bundle (smoke)', () => {
     expect(status.textContent).toContain('The file is open in another app.');
 
     document.getElementById('close-export-btn').click();
+  });
+
+  test('removing the last merge clip restores the styled empty timeline', async () => {
+    await loadMergeClips();
+    while (document.querySelector('.merge-clip-remove')) {
+      document.querySelector('.merge-clip-remove').click();
+      await flushAsync();
+    }
+    const empty = document.getElementById('merge-empty-timeline');
+    expect(empty).toBeTruthy();
+    expect(empty.getAttribute('style')).toBeNull();
+    expect(empty.style.border).toBe('');
+    expect(empty.style.borderRadius).toBe('');
+    expect(empty.textContent.trim()).toBe('Timeline will appear here');
   });
 
   test('merge sidebar no longer forces full height so export settings stay visible', () => {
