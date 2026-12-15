@@ -73,7 +73,9 @@ const COL_LIGHT = {
   handleHalo:     '#ffffff',
   handleNotch:    'rgba(255, 255, 255, 0.88)',
   handleNotchIdle:'rgba(255, 255, 255, 0.45)',
-  deadAirFill:    'rgba(211, 47, 47, 0.32)',
+  // Pale surface with a dark red edge: the tint alone went muddy over the
+  // teal kept fill, but this fill clears 3:1 against both teal and the track.
+  deadAirFill:    '#ffebee',
   deadAirStroke:  '#b71c1c'
 };
 // Single-hue teal ramp (matches the app accent) so multi-trim segments stay

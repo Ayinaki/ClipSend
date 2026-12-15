@@ -256,7 +256,7 @@ describe('Timeline theme awareness', () => {
     expect(timeline._themeColor('playhead')).toBe('#1a1a1a');
     expect(timeline._themeColor('waveformDim')).toBe('rgba(255, 255, 255, 0.72)');
     expect(timeline._themeColor('waveformBright')).toBe('rgba(0, 0, 0, 0.85)');
-    expect(timeline._themeColor('deadAirFill')).toBe('rgba(211, 47, 47, 0.32)');
+    expect(timeline._themeColor('deadAirFill')).toBe('#ffebee');
     expect(timeline._themeColor('deadAirStroke')).toBe('#b71c1c');
     // Light-mint palette entries swap for deeper teals on the light track.
     expect(timeline._segmentColor('#8fe0bf')).toBe('#2ba87e');
