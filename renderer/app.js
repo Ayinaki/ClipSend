@@ -2858,6 +2858,9 @@ document.addEventListener('DOMContentLoaded', () => {
     modeTrimBtn.classList.add('active');
     modeMergeBtn.classList.remove('active');
     modeTimelapseBtn?.classList.remove('active');
+    modeTrimBtn.setAttribute('aria-pressed', 'true');
+    modeMergeBtn.setAttribute('aria-pressed', 'false');
+    modeTimelapseBtn?.setAttribute('aria-pressed', 'false');
     trimSidebar.style.display = 'block';
     mergeSidebar.style.display = 'none';
     if (timelapseSidebar) timelapseSidebar.style.display = 'none';
@@ -2879,6 +2882,9 @@ document.addEventListener('DOMContentLoaded', () => {
     modeMergeBtn.classList.add('active');
     modeTrimBtn.classList.remove('active');
     modeTimelapseBtn?.classList.remove('active');
+    modeMergeBtn.setAttribute('aria-pressed', 'true');
+    modeTrimBtn.setAttribute('aria-pressed', 'false');
+    modeTimelapseBtn?.setAttribute('aria-pressed', 'false');
     updateSharedSidebarPanels();
     updateExportPanelForMode();
     mergeSidebar.style.display = 'flex';
@@ -2904,6 +2910,9 @@ document.addEventListener('DOMContentLoaded', () => {
     modeTimelapseBtn.classList.add('active');
     modeTrimBtn.classList.remove('active');
     modeMergeBtn.classList.remove('active');
+    modeTimelapseBtn.setAttribute('aria-pressed', 'true');
+    modeTrimBtn.setAttribute('aria-pressed', 'false');
+    modeMergeBtn.setAttribute('aria-pressed', 'false');
     updateSharedSidebarPanels();
     updateExportPanelForMode();
     if (timelapseSidebar) timelapseSidebar.style.display = 'block';
