@@ -410,6 +410,8 @@ document.addEventListener('DOMContentLoaded', () => {
     container: document.getElementById('progress-container'),
     fill: document.getElementById('progress-fill'),
     text: document.getElementById('progress-text'),
+    phase: document.getElementById('progress-phase'),
+    eta: document.getElementById('progress-eta'),
     cancelBtn: document.getElementById('cancel-btn')
   });
 
