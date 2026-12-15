@@ -20,6 +20,7 @@ const {
   initTitlebarActions,
   initTitlebarTooltips
 } = require('../../renderer/titlebar.js');
+const { ControlBar } = require('../../renderer/control-bar.js');
 
 function loadAppDom() {
   const html = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer', 'index.html'), 'utf8');
@@ -336,6 +337,40 @@ describe('title bar tooltip bubbles', () => {
     jest.advanceTimersByTime(0);
     expect(bubble.classList.contains('visible')).toBe(false);
   });
+
+  test('transport buttons share the bubble and flip above when there is no room below', () => {
+    const bubble = document.getElementById('titlebar-tooltip');
+    const trimLoopBtn = document.getElementById('trim-loop-btn');
+    const settingsBtn = document.getElementById('settings-btn');
+    Object.defineProperty(bubble, 'offsetWidth', { configurable: true, value: 120 });
+    Object.defineProperty(bubble, 'offsetHeight', { configurable: true, value: 24 });
+    trimLoopBtn.getBoundingClientRect = () => ({
+      left: 700, top: 758, right: 730, bottom: 786, width: 30, height: 28
+    });
+    settingsBtn.getBoundingClientRect = () => ({
+      left: 1400, top: 4, right: 1426, bottom: 26, width: 26, height: 22
+    });
+    initTitlebarTooltips(document, { showDelay: 0, hideDelay: 60 });
+
+    expect(trimLoopBtn.getAttribute('title')).toBeNull();
+    expect(trimLoopBtn.dataset.tooltip).toBe('Loop playback (I / O to set range)');
+    expect(trimLoopBtn.getAttribute('aria-label')).toBe('Loop playback');
+
+    trimLoopBtn.dispatchEvent(new window.MouseEvent('mouseenter', { bubbles: true }));
+    jest.advanceTimersByTime(0);
+    expect(bubble.classList.contains('visible')).toBe(true);
+    expect(bubble.classList.contains('tooltip-above')).toBe(true);
+    expect(bubble.style.top).toBe('728px');
+    expect(bubble.textContent).toBe('Loop playback (I / O to set range)');
+
+    // A control with room below uses the normal below placement again.
+    trimLoopBtn.dispatchEvent(new window.MouseEvent('mouseleave', { bubbles: true }));
+    settingsBtn.dispatchEvent(new window.MouseEvent('mouseenter', { bubbles: true }));
+    jest.advanceTimersByTime(0);
+    expect(bubble.textContent).toBe('Settings');
+    expect(bubble.classList.contains('tooltip-above')).toBe(false);
+    expect(bubble.style.top).toBe('32px');
+  });
 });
 
 describe('warnings UI', () => {
@@ -398,5 +433,22 @@ describe('warnings UI', () => {
     expect(card.className).toBe('warning-card');
     expect(card.querySelector('.warning-card-title')).toBeNull();
     expect(card.querySelector('.warning-card-body').textContent).toBe('Clips have different formats');
+  });
+});
+
+describe('transport play tooltip', () => {
+  test('setPlayState swaps the shared tooltip label and aria-label', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<button class="play-btn" data-tooltip="Play (Space)" aria-label="Play"></button>';
+    const controlBar = new ControlBar(container, 30, {});
+    const playBtn = container.querySelector('.play-btn');
+
+    controlBar.setPlayState(true);
+    expect(playBtn.dataset.tooltip).toBe('Pause (Space)');
+    expect(playBtn.getAttribute('aria-label')).toBe('Pause');
+
+    controlBar.setPlayState(false);
+    expect(playBtn.dataset.tooltip).toBe('Play (Space)');
+    expect(playBtn.getAttribute('aria-label')).toBe('Play');
   });
 });

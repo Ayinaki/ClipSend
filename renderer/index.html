@@ -58,7 +58,7 @@
         <button id="win-min" class="win-btn" data-tooltip="Minimize" aria-label="Minimize">&#xE921;</button>
         <button id="win-close" class="win-btn win-close-btn" data-tooltip="Close" aria-label="Close">&#xE8BB;</button>
       </div>
-      <!-- Shared animated tooltip bubble for the icon-only title bar buttons. -->
+      <!-- Shared animated tooltip bubble for icon-only controls. -->
       <div id="titlebar-tooltip" class="tooltip-bubble" role="tooltip"></div>
     </div>
 
@@ -532,31 +532,31 @@
                 <span class="time-display" contenteditable="true" spellcheck="false">00:00:00:00</span>
               </div>
               <div class="volume-container">
-                <button class="transport-btn mute-btn" id="mute-btn" title="Mute/Unmute"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
+                <button class="transport-btn mute-btn" id="mute-btn" data-tooltip="Mute/Unmute" aria-label="Mute/Unmute"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
                 <input type="range" id="volume-slider" class="volume-slider" min="0" max="1" step="0.01" value="0.6">
               </div>
             </div>
             
             <!-- Centered controls: grouped into clusters (In / Playback / Out /
                  Loop / Audio cleanup / Speed) so the eye lands on the right
-                 button: the teal play button anchors the row. Titles carry
-                 the shortcut hints. -->
+                 button: the teal play button anchors the row. Shared tooltips
+                 carry the shortcut hints. -->
             <div class="transport-controls center-controls">
               <div class="transport-group" role="group" aria-label="Trim start">
-                <button class="transport-btn jump-in-btn" title="Jump to In Point (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
-                <button class="transport-btn set-in-btn" title="Set In Point (I)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
+                <button class="transport-btn jump-in-btn" data-tooltip="Jump to In Point (Home)" aria-label="Jump to In Point"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
+                <button class="transport-btn set-in-btn" data-tooltip="Set In Point (I)" aria-label="Set In Point"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback">
-                <button class="transport-btn prev-frame-btn" title="Previous Frame (&larr;)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-                <button class="transport-btn play-btn" title="Play (Space)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
-                <button class="transport-btn next-frame-btn" title="Next Frame (&rarr;)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
+                <button class="transport-btn prev-frame-btn" data-tooltip="Previous Frame (&larr;)" aria-label="Previous Frame"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+                <button class="transport-btn play-btn" data-tooltip="Play (Space)" aria-label="Play"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
+                <button class="transport-btn next-frame-btn" data-tooltip="Next Frame (&rarr;)" aria-label="Next Frame"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Trim end">
-                <button class="transport-btn set-out-btn" title="Set Out Point (O)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
-                <button class="transport-btn jump-out-btn" title="Jump to Out Point (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
+                <button class="transport-btn set-out-btn" data-tooltip="Set Out Point (O)" aria-label="Set Out Point"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
+                <button class="transport-btn jump-out-btn" data-tooltip="Jump to Out Point (End)" aria-label="Jump to Out Point"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Loop playback">
-                <button class="transport-btn loop-btn" id="trim-loop-btn" title="Loop playback (I / O to set range)">
+                <button class="transport-btn loop-btn" id="trim-loop-btn" data-tooltip="Loop playback (I / O to set range)" aria-label="Loop playback">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                 </button>
               </div>
@@ -659,24 +659,24 @@
                 <span class="merge-timecode" id="merge-timecode">00:00 / 00:00</span>
               </div>
               <div class="volume-container">
-                <button class="transport-btn mute-btn" id="merge-mute-btn" title="Mute/Unmute"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
+                <button class="transport-btn mute-btn" id="merge-mute-btn" data-tooltip="Mute/Unmute" aria-label="Mute/Unmute"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></button>
                 <input type="range" id="merge-volume-slider" class="volume-slider" min="0" max="1" step="0.01" value="0.6">
               </div>
             </div>
             <div class="merge-transport-controls">
               <div class="transport-group" role="group" aria-label="Clip trim start">
-                <button class="transport-btn jump-in-btn" id="merge-jump-in-btn" title="Jump to Trim In (Home)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
-                <button class="transport-btn set-in-btn" id="merge-set-in-btn" title="Set Trim In (I)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
+                <button class="transport-btn jump-in-btn" id="merge-jump-in-btn" data-tooltip="Jump to Trim In (Home)" aria-label="Jump to Trim In"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="18 19 9 12 18 5 18 19" fill="currentColor" stroke="none"/><line x1="5" y1="5" x2="5" y2="19" stroke-width="2"/></svg></button>
+                <button class="transport-btn set-in-btn" id="merge-set-in-btn" data-tooltip="Set Trim In (I)" aria-label="Set Trim In"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5 H9 V19 H15"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Playback">
-                <button class="transport-btn play-btn" id="merge-play-btn" title="Play (Space)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
+                <button class="transport-btn play-btn" id="merge-play-btn" data-tooltip="Play (Space)" aria-label="Play"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Clip trim end">
-                <button class="transport-btn set-out-btn" id="merge-set-out-btn" title="Set Trim Out (O)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
-                <button class="transport-btn jump-out-btn" id="merge-jump-out-btn" title="Jump to Trim Out (End)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
+                <button class="transport-btn set-out-btn" id="merge-set-out-btn" data-tooltip="Set Trim Out (O)" aria-label="Set Trim Out"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5 H15 V19 H9"/></svg></button>
+                <button class="transport-btn jump-out-btn" id="merge-jump-out-btn" data-tooltip="Jump to Trim Out (End)" aria-label="Jump to Trim Out"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 5 15 12 6 19 6 5" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg></button>
               </div>
               <div class="transport-group" role="group" aria-label="Loop playback">
-                <button class="transport-btn loop-btn" id="merge-loop-btn" title="Loop playback (I / O to set range)">
+                <button class="transport-btn loop-btn" id="merge-loop-btn" data-tooltip="Loop playback (I / O to set range)" aria-label="Loop playback">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
                 </button>
               </div>
