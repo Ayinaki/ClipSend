@@ -739,11 +739,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const preset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
     const isCustom = !!(preset && preset.isCustom);
 
-    const audioPanel = document.getElementById('audio-settings-panel');
-    if (audioPanel) {
-      // GIF is video-only. MP3 keeps track selection, so the panel stays live.
-      audioPanel.style.opacity = isGif ? '0.5' : '1';
-      audioPanel.style.pointerEvents = isGif ? 'none' : 'auto';
+    const audioControl = document.getElementById('audio-track-control');
+    if (audioControl) {
+      // GIF is video-only. Lock only the track picker: Multi-Trim lives in the
+      // same panel and GIF still writes one file per kept segment.
+      audioControl.style.opacity = isGif ? '0.5' : '1';
+      audioControl.style.pointerEvents = isGif ? 'none' : 'auto';
     }
 
     if (presetSelect) {
@@ -3418,8 +3419,8 @@ document.addEventListener('DOMContentLoaded', () => {
     
     if (mergeClips.length === 0) {
       mergeTimelineStrip.innerHTML = `
-        <div id="merge-empty-timeline" style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; border: 2px dashed var(--panel-border); border-radius: 6px;">
-          <span style="color: var(--text-secondary);">Timeline will appear here</span>
+        <div id="merge-empty-timeline">
+          <span>Timeline will appear here</span>
         </div>`;
     } else {
       mergeClips.forEach((clip, index) => {
