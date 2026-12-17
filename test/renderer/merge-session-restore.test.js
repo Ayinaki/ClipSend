@@ -29,6 +29,8 @@ function makeClipSendStub(session) {
     clearMergeSession: jest.fn(async () => true),
     detectSilence: jest.fn(async () => ({})),
     detectDeadAir: jest.fn(async () => ({})),
+    cancelScan: jest.fn(async () => true),
+    onScanProgress: jest.fn(() => () => {}),
     generatePreviewRemux: jest.fn(fn),
     cleanupPreviewRemux: fn,
     openFile: fn,

@@ -17,6 +17,7 @@ const {
   detectSilenceBounds,
   detectDeadAirSegments,
   alignPeaksToClip,
+  alignRangePeaksToClip,
   detectSilence,
   detectDeadAir
 } = require('../main/silence-service');
@@ -416,5 +417,97 @@ describe('dead air detection', () => {
     extractWaveform.mockResolvedValue(new Float32Array(72000).fill(0.5));
     await detectDeadAir('long.mp4', 0, 3600);
     expect(extractWaveform).toHaveBeenCalledWith('long.mp4', 0, 3600 * DEAD_AIR_POINTS_PER_SEC);
+  });
+});
+
+describe('selected-range extraction and scan control', () => {
+  beforeEach(() => {
+    extractWaveform.mockReset();
+  });
+
+  test('maps ranged peaks back onto the clip grid and keeps outside buckets audible', () => {
+    const peaks = new Float32Array(40);
+    for (let i = 0; i < 20; i++) peaks[i] = 0.5;
+    for (let i = 20; i < 40; i++) peaks[i] = 0;
+
+    const aligned = alignRangePeaksToClip(peaks, 10, 2, 10, 1, 2);
+    expect(aligned.length).toBe(10 * DEAD_AIR_POINTS_PER_SEC);
+    expect(aligned[39]).toBe(1); // before the extracted range
+    expect(aligned[60]).toBeCloseTo(0.5, 5); // range starts at clip t=3
+    expect(aligned[79]).toBeCloseTo(0.5, 5);
+    expect(aligned[80]).toBe(0);
+    expect(aligned[99]).toBe(0);
+    expect(aligned[100]).toBe(1); // after the extracted range
+  });
+
+  test('dead-air scan narrows extraction to the current In/Out window', async () => {
+    const clipDuration = 60;
+    const fullPeaks = new Float32Array(clipDuration * DEAD_AIR_POINTS_PER_SEC).fill(0.5);
+    // A 1.5s gap at 25s..26.5s, inside the requested 20s..30s window.
+    const gapStart = 25 * DEAD_AIR_POINTS_PER_SEC;
+    const gapEnd = 26.5 * DEAD_AIR_POINTS_PER_SEC;
+    for (let i = gapStart; i < gapEnd; i++) fullPeaks[i] = 0;
+
+    extractWaveform.mockImplementation(async (_file, _index, _points, options = {}) => {
+      if (options.startSec === undefined) return fullPeaks;
+      const startIndex = Math.round(options.startSec * DEAD_AIR_POINTS_PER_SEC);
+      const count = Math.round(options.durationSec * DEAD_AIR_POINTS_PER_SEC);
+      return fullPeaks.slice(startIndex, startIndex + count);
+    });
+
+    const options = { startSec: 20, endSec: 30 };
+    const result = await detectDeadAir('clip.mp4', 0, clipDuration, options);
+    const expected = detectDeadAirSegments(fullPeaks, clipDuration, options);
+    expect(result.gaps).toEqual(expected.gaps);
+    expect(result.segments).toEqual(expected.segments);
+    expect(result.removedSec).toBeCloseTo(expected.removedSec, 5);
+
+    expect(extractWaveform).toHaveBeenCalledTimes(1);
+    const call = extractWaveform.mock.calls[0];
+    expect(call[0]).toBe('clip.mp4');
+    expect(call[1]).toBe(0);
+    expect(call[2]).toBeLessThan(300); // ~10.1s at 20/sec, far below 1200
+    expect(call[3].startSec).toBeCloseTo(19.95, 5);
+    expect(call[3].durationSec).toBeCloseTo(10.1, 5);
+    expect(call[3].totalDurationSec).toBeCloseTo(10.1, 5);
+  });
+
+  test('forwards scan progress and abort signal to waveform extraction', async () => {
+    const onProgress = jest.fn();
+    const controller = new AbortController();
+    extractWaveform.mockImplementationOnce(async (_file, _index, _points, options) => {
+      options.onProgress(55);
+      return new Float32Array(100).fill(0.5);
+    });
+
+    const result = await detectDeadAir('clip.mp4', 0, 5, {
+      onProgress,
+      signal: controller.signal
+    });
+    expect(result.gaps).toEqual([]);
+    expect(extractWaveform).toHaveBeenCalledWith('clip.mp4', 0, 100, {
+      onProgress,
+      signal: controller.signal,
+      totalDurationSec: 5
+    });
+    expect(onProgress).toHaveBeenCalledWith(55);
+  });
+
+  test('propagates AbortError from extraction instead of swallowing it', async () => {
+    const abortError = Object.assign(new Error('cancelled'), { name: 'AbortError' });
+    extractWaveform.mockRejectedValue(abortError);
+    await expect(detectDeadAir('clip.mp4', 0, 10)).rejects.toMatchObject({ name: 'AbortError' });
+    extractWaveform.mockRejectedValue(abortError);
+    await expect(detectSilence('clip.mp4', 0, 10)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  test('an already aborted signal rejects before extraction starts', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(detectDeadAir('clip.mp4', 0, 10, { signal: controller.signal }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    await expect(detectSilence('clip.mp4', 0, 10, { signal: controller.signal }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(extractWaveform).not.toHaveBeenCalled();
   });
 });

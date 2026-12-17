@@ -555,7 +555,12 @@
           </div>
           <div class="timeline-container" style="position: relative;">
             <canvas id="timeline-canvas"></canvas>
-            <div id="waveform-loading-overlay" class="waveform-loading-overlay" style="display: none;">Extracting waveform...</div>
+            <div id="waveform-loading-overlay" class="waveform-loading-overlay" style="display: none;">
+              <div class="waveform-loading-content">
+                <span id="waveform-loading-text">Extracting waveform...</span>
+                <button id="waveform-cancel-btn" class="secondary-btn waveform-cancel-btn" type="button">Cancel</button>
+              </div>
+            </div>
           </div>
 
           <div class="transport-bar" id="control-bar">

@@ -79,6 +79,17 @@ function clampThreshold(value) {
   return Math.min(1, Math.max(0, numberOr(value, DEFAULT_DEAD_AIR_OPTIONS.threshold)));
 }
 
+function makeAbortError() {
+  const err = new Error('Audio scan cancelled.');
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  return err;
+}
+
+function isAbortError(err) {
+  return !!(err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'));
+}
+
 /**
  * Estimate a noise floor from the quiet end of the analyzed peaks.
  *
@@ -411,11 +422,55 @@ function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurati
 }
 
 /**
+ * Place peaks extracted from a sub-range of the audio track back onto the
+ * full 20 buckets/sec clip grid. Buckets outside the extracted range (or
+ * outside the audio span) stay at 1 so video with no matching audio is kept.
+ */
+function alignRangePeaksToClip(peaks, clipDurationSec, audioStartSec, audioDurationSec, rangeStartSec, rangeDurationSec) {
+  const points = Math.max(1, Math.ceil(clipDurationSec * DEAD_AIR_POINTS_PER_SEC));
+  const aligned = new Float32Array(points);
+  aligned.fill(1);
+  if (!peaks || !peaks.length) return aligned;
+
+  const audioStart = numberOr(audioStartSec, 0);
+  const audioDuration = Math.max(0, numberOr(audioDurationSec, clipDurationSec));
+  const rangeStart = Math.max(0, numberOr(rangeStartSec, 0));
+  const rangeDuration = Math.max(0, numberOr(rangeDurationSec, 0));
+  if (!(rangeDuration > 0)) return aligned;
+
+  const rangeStartClip = audioStart + rangeStart;
+  const rangeEndClip = Math.min(clipDurationSec, rangeStartClip + rangeDuration);
+  const audioEndClip = Math.min(clipDurationSec, audioStart + audioDuration);
+  const sourceBucketSec = rangeDuration / peaks.length;
+  for (let i = 0; i < points; i++) {
+    const timeSec = (i + 0.5) / DEAD_AIR_POINTS_PER_SEC;
+    if (timeSec < rangeStartClip || timeSec >= rangeEndClip) continue;
+    if (timeSec < audioStart || timeSec >= audioEndClip) continue;
+    const offset = timeSec - rangeStartClip;
+    if (offset < 0) continue;
+    const sourceIndex = Math.min(peaks.length - 1, Math.floor(offset / sourceBucketSec));
+    aligned[i] = peaks[sourceIndex];
+  }
+  return aligned;
+}
+
+function waveformOptionsFrom(options) {
+  const extractOptions = {};
+  if (typeof options.onProgress === 'function') extractOptions.onProgress = options.onProgress;
+  if (options.signal) extractOptions.signal = options.signal;
+  return extractOptions;
+}
+
+/**
  * Detect dead air for a file by reusing its waveform envelope.
  *
  * Resolves to null when the peaks can't be produced, matching the quiet-failure
  * contract of detectSilence. Throws when track timing was supplied without a
  * usable duration, rather than guessing a span that could cut real audio.
+ *
+ * When the selected In/Out window covers only part of the audio track, only
+ * that slice (plus one bucket on each side) is decoded, so a short trim of a
+ * long recording no longer pays for the whole file.
  *
  * @param {string} filePath
  * @param {number} [audioIndex]
@@ -423,28 +478,86 @@ function alignPeaksToClip(peaks, clipDurationSec, audioStartSec = 0, audioDurati
  * @param {Object} [options] - see detectDeadAirSegments
  * @param {number} [options.audioStartSec] - selected track's start on the clip timeline
  * @param {number} [options.audioDurationSec] - selected track's encoded duration
+ * @param {Function} [options.onProgress] - receives 0..100 extraction progress
+ * @param {AbortSignal} [options.signal] - aborts the FFmpeg extraction
  */
 async function detectDeadAir(filePath, audioIndex, clipDurationSec, options = {}) {
+  if (options.signal && options.signal.aborted) throw makeAbortError();
   const hasTrackTiming = options.audioStartSec !== undefined || options.audioDurationSec !== undefined;
   const hasDuration = Number.isFinite(Number(options.audioDurationSec)) && Number(options.audioDurationSec) > 0;
   if (hasTrackTiming && !hasDuration) {
     throw new Error('The selected audio track has no readable duration, so Remove Dead Air was not applied.');
   }
+  const clipDuration = Math.max(0, numberOr(clipDurationSec, 0));
   const audioStartSec = numberOr(options.audioStartSec, 0);
-  const audioDurationSec = hasTrackTiming ? Number(options.audioDurationSec) : clipDurationSec;
-  const points = Math.max(100, Math.min(
-    MAX_WAVEFORM_POINTS,
-    Math.ceil(Math.max(0, audioDurationSec) * DEAD_AIR_POINTS_PER_SEC)
-  ));
+  const audioDurationSec = hasTrackTiming ? Number(options.audioDurationSec) : clipDuration;
+  const scanStartSec = Math.max(0, Math.min(clipDuration, numberOr(options.startSec, 0)));
+  const scanEndSec = Math.max(scanStartSec, Math.min(clipDuration, numberOr(options.endSec, clipDuration)));
+  const visibleStartClip = Math.max(scanStartSec, Math.max(0, audioStartSec));
+  const visibleEndClip = Math.min(scanEndSec, Math.min(clipDuration, audioStartSec + audioDurationSec));
+  const extractOptions = waveformOptionsFrom(options);
 
-  let peaks = null;
-  try {
-    peaks = await extractWaveform(filePath, audioIndex, points);
-  } catch (e) {
-    peaks = null;
+  // No audio overlaps the selected range: nothing to decode, and no gaps.
+  if (visibleEndClip - visibleStartClip <= 0) {
+    const emptyPeaks = new Float32Array(Math.max(1, Math.ceil(clipDuration * DEAD_AIR_POINTS_PER_SEC)));
+    emptyPeaks.fill(1);
+    return detectDeadAirSegments(emptyPeaks, clipDuration, options);
   }
-  if (!peaks) return null;
-  return detectDeadAirSegments(alignPeaksToClip(peaks, clipDurationSec, audioStartSec, audioDurationSec), clipDurationSec, options);
+
+  const localStartSec = Math.max(0, visibleStartClip - audioStartSec);
+  const localEndSec = Math.min(audioDurationSec, visibleEndClip - audioStartSec);
+  const bucketSec = 1 / DEAD_AIR_POINTS_PER_SEC;
+  const extractStartSec = Math.max(0, localStartSec - bucketSec);
+  const extractEndSec = Math.min(audioDurationSec, localEndSec + bucketSec);
+  const extractDurationSec = Math.max(0, extractEndSec - extractStartSec);
+  const fullCoverage = extractStartSec <= 0.001 && extractEndSec >= audioDurationSec - 0.001;
+
+  try {
+    if (fullCoverage) {
+      const points = Math.max(100, Math.min(
+        MAX_WAVEFORM_POINTS,
+        Math.ceil(Math.max(0, audioDurationSec) * DEAD_AIR_POINTS_PER_SEC)
+      ));
+      let peaks;
+      if (Object.keys(extractOptions).length === 0) {
+        peaks = await extractWaveform(filePath, audioIndex, points);
+      } else {
+        peaks = await extractWaveform(filePath, audioIndex, points, {
+          ...extractOptions,
+          totalDurationSec: audioDurationSec
+        });
+      }
+      if (!peaks) return null;
+      if (options.signal && options.signal.aborted) throw makeAbortError();
+      return detectDeadAirSegments(
+        alignPeaksToClip(peaks, clipDuration, audioStartSec, audioDurationSec),
+        clipDuration,
+        options
+      );
+    }
+
+    if (!(extractDurationSec > 0)) return null;
+    const points = Math.max(100, Math.min(
+      MAX_WAVEFORM_POINTS,
+      Math.ceil(extractDurationSec * DEAD_AIR_POINTS_PER_SEC)
+    ));
+    const peaks = await extractWaveform(filePath, audioIndex, points, {
+      ...extractOptions,
+      startSec: extractStartSec,
+      durationSec: extractDurationSec,
+      totalDurationSec: extractDurationSec
+    });
+    if (!peaks) return null;
+    if (options.signal && options.signal.aborted) throw makeAbortError();
+    return detectDeadAirSegments(
+      alignRangePeaksToClip(peaks, clipDuration, audioStartSec, audioDurationSec, extractStartSec, extractDurationSec),
+      clipDuration,
+      options
+    );
+  } catch (e) {
+    if (isAbortError(e) || (options.signal && options.signal.aborted)) throw e;
+    return null;
+  }
 }
 
 /**
@@ -462,8 +575,11 @@ async function detectDeadAir(filePath, audioIndex, clipDurationSec, options = {}
  * @param {Object} [options] - see detectSilenceBounds
  * @param {number} [options.audioStartSec] - selected track's start on the clip timeline
  * @param {number} [options.audioDurationSec] - selected track's encoded duration
+ * @param {Function} [options.onProgress] - receives 0..100 extraction progress
+ * @param {AbortSignal} [options.signal] - aborts the FFmpeg extraction
  */
 async function detectSilence(filePath, audioIndex, clipDurationSec, options = {}) {
+  if (options.signal && options.signal.aborted) throw makeAbortError();
   const hasTrackTiming = options.audioStartSec !== undefined || options.audioDurationSec !== undefined;
   const hasDuration = Number.isFinite(Number(options.audioDurationSec)) && Number(options.audioDurationSec) > 0;
   if (hasTrackTiming && !hasDuration) {
@@ -471,14 +587,24 @@ async function detectSilence(filePath, audioIndex, clipDurationSec, options = {}
   }
   const audioStartSec = numberOr(options.audioStartSec, 0);
   const audioDurationSec = hasTrackTiming ? Number(options.audioDurationSec) : clipDurationSec;
+  const extractOptions = waveformOptionsFrom(options);
 
   let peaks = null;
   try {
-    peaks = await extractWaveform(filePath, audioIndex);
+    if (Object.keys(extractOptions).length === 0) {
+      peaks = await extractWaveform(filePath, audioIndex);
+    } else {
+      peaks = await extractWaveform(filePath, audioIndex, 2000, {
+        ...extractOptions,
+        totalDurationSec: audioDurationSec
+      });
+    }
   } catch (e) {
+    if (isAbortError(e) || (options.signal && options.signal.aborted)) throw e;
     peaks = null;
   }
   if (!peaks) return null;
+  if (options.signal && options.signal.aborted) throw makeAbortError();
   return detectSilenceBounds(
     alignPeaksToClip(peaks, clipDurationSec, audioStartSec, audioDurationSec),
     clipDurationSec,
@@ -497,6 +623,7 @@ module.exports = {
   detectSilenceBounds,
   detectDeadAirSegments,
   alignPeaksToClip,
+  alignRangePeaksToClip,
   detectSilence,
   detectDeadAir
 };
