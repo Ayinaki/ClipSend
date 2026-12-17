@@ -3022,6 +3022,9 @@ select.speed-select:hover {
 .toast {
   pointer-events: auto;
   max-width: 320px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-left: 3px solid var(--accent-color);
@@ -3033,6 +3036,29 @@ select.speed-select:hover {
   opacity: 0;
   transform: translateY(8px);
   transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.toast-message {
+  flex: 1;
+  min-width: 0;
+}
+.toast-action {
+  flex-shrink: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--accent-color);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.toast-action:hover {
+  color: var(--text-primary);
+}
+.toast-action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .toast.toast-visible {
   opacity: 1;

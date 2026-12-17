@@ -245,6 +245,21 @@ document.addEventListener('DOMContentLoaded', () => {
     toast(`Redid: ${snap.label || 'edit'}`);
   }
 
+  function undoToastAction(snapshot) {
+    return {
+      label: 'Undo',
+      onClick: () => {
+        // Only undo when this cleanup is still the latest edit; an older
+        // toast must not undo a newer change made after it appeared.
+        if (!snapshot || activeUndo().peekUndo() !== snapshot) {
+          toast('That edit is no longer the latest change, so Undo did not run.');
+          return;
+        }
+        undo();
+      }
+    };
+  }
+
   function showState(stateElement) {
     [initialState, errorState, readyState].forEach(el => el.classList.remove('active'));
     stateElement.classList.add('active');
@@ -691,12 +706,17 @@ document.addEventListener('DOMContentLoaded', () => {
       ? formatTrimDur(result.removedSec)
       : `${result.removedSec.toFixed(1)}s`;
     const gapLabel = result.gaps.length === 1 ? 'gap' : 'gaps';
-    toast(`Removed ${removedLabel} of dead air from ${rangeLabel} across ${result.gaps.length} ${gapLabel}.`, 'success');
+    toast(
+      `Removed ${removedLabel} of dead air from ${rangeLabel} across ${result.gaps.length} ${gapLabel}.`,
+      'success',
+      { action: undoToastAction(undoSnapshot) }
+    );
   }
 
   function applyMergeDeadAir(pending) {
     const { source, result } = pending;
-    recordUndo('Remove dead air');
+    const undoSnapshot = captureCurrentState();
+    pushUndoSnapshot(undoSnapshot);
     const cleanedSegments = cleanupSegmentsWithEdgeFades(result);
     source.clip.segments = cleanedSegments.map(segment => ({ ...segment }));
     source.clip.trimIn = cleanedSegments[0].startSec;
@@ -707,7 +727,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const removedLabel = result.removedSec >= 1
       ? formatTrimDur(result.removedSec)
       : `${result.removedSec.toFixed(1)}s`;
-    toast(`Removed ${removedLabel} of dead air from clip ${source.clipIndex + 1}.`, 'success');
+    toast(
+      `Removed ${removedLabel} of dead air from clip ${source.clipIndex + 1}.`,
+      'success',
+      { action: undoToastAction(undoSnapshot) }
+    );
   }
 
   deadAirApplyBtn?.addEventListener('click', () => {
@@ -4409,11 +4433,16 @@ document.addEventListener('DOMContentLoaded', () => {
         toast('No silent lead-in or tail found.');
         return;
       }
-      recordUndo('Tighten');
+      const undoSnapshot = captureCurrentState();
+      pushUndoSnapshot(undoSnapshot);
       timeline.setTrimIn(bounds.startSec);
       timeline.setTrimOut(bounds.endSec);
       updateTrimDisplay();
-      toast(`Tightened: removed ${formatTrimDur(bounds.trimmedSec)} of silence.`, 'success');
+      toast(
+        `Tightened: removed ${formatTrimDur(bounds.trimmedSec)} of silence.`,
+        'success',
+        { action: undoToastAction(undoSnapshot) }
+      );
       invalidateExportPlan();
     } catch (err) {
       showErrorDialog(err.message, { title: 'Tighten failed' });

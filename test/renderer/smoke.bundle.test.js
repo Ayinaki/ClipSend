@@ -615,6 +615,68 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('tighten-btn').disabled).toBe(false);
   });
 
+  test('Remove Dead Air result toast has an Undo action that reverts the edit', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 0, endSec: 2 }, { startSec: 5, endSec: 7 }, { startSec: 9, endSec: 10 }],
+        removedSec: 4,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+
+    expect(document.getElementById('multi-trim-enable').checked).toBe(true);
+    const action = document.querySelector('.toast-action');
+    expect(action).not.toBeNull();
+    expect(action.textContent).toBe('Undo');
+    action.click();
+    await flushAsync();
+
+    expect(document.getElementById('multi-trim-enable').checked).toBe(false);
+    expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
+    expect(Array.from(document.querySelectorAll('.toast')).pop().textContent).toContain('Undid:');
+  });
+
+  test('Tighten result toast Undo reverts the trim and ignores a stale click after a later edit', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.detectSilence.mockResolvedValue({
+      success: true,
+      bounds: { startSec: 1, endSec: 9, trimmedSec: 2, hasSilence: true }
+    });
+    const tighten = document.getElementById('tighten-btn');
+    tighten.click();
+    await flushAsync();
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:01:00');
+    expect(document.getElementById('trim-out-display').textContent).toBe('00:00:09:00');
+    const oldAction = document.querySelector('.toast-action');
+    expect(oldAction).not.toBeNull();
+    expect(oldAction.textContent).toBe('Undo');
+
+    // A newer edit means the earlier toast must not undo the new state.
+    document.getElementById('trim-reset-btn').click();
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:00:00');
+    oldAction.click();
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:00:00');
+    expect(document.getElementById('trim-out-display').textContent).toBe('00:00:10:00');
+    expect(Array.from(document.querySelectorAll('.toast')).pop().textContent).toContain('no longer the latest change');
+
+    // Undo on the latest edit works from its own toast action.
+    tighten.click();
+    await flushAsync();
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:01:00');
+    const freshAction = Array.from(document.querySelectorAll('.toast-action')).pop();
+    freshAction.click();
+    expect(document.getElementById('trim-in-display').textContent).toBe('00:00:00:00');
+    expect(Array.from(document.querySelectorAll('.toast')).pop().textContent).toContain('Undid:');
+  });
+
   test('Export Another Size keeps the trim and opens the target size picker', async () => {
     await loadTrimForDeadAir();
     window.clipSend.calculatePlan = jest.fn(async () => ({
