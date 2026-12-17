@@ -267,3 +267,79 @@ describe('waveform-service disk cache tier', () => {
     expect(fs.existsSync(path.join(cacheDir, nameFor(total - 1)))).toBe(true);
   }, 20000);
 });
+
+describe('waveform-service ranged extraction, progress and cancellation', () => {
+  beforeEach(() => {
+    clearCache();
+  });
+
+  test('normalizes an explicit extraction range and progress total', () => {
+    const signal = new AbortController().signal;
+    const onProgress = jest.fn();
+    const normalized = _internals.normalizeRangeOptions({
+      startSec: 2.5,
+      durationSec: 4,
+      totalDurationSec: 10,
+      onProgress,
+      signal
+    });
+    expect(normalized).toMatchObject({
+      hasRange: true,
+      startSec: 2.5,
+      durationSec: 4,
+      totalDurationSec: 10,
+      onProgress,
+      signal
+    });
+    expect(_internals.normalizeRangeOptions({}).hasRange).toBe(false);
+    expect(_internals.normalizeRangeOptions({ durationSec: 2 }).hasRange).toBe(false);
+  });
+
+  test('range cache keys are isolated from whole-file keys', () => {
+    const whole = _internals.waveformCacheKey('/a.mp4', 0, 2000);
+    expect(whole).toBe('/a.mp4_0_2000');
+    const ranged = _internals.waveformCacheKey('/a.mp4', 0, 2000, _internals.normalizeRangeOptions({
+      startSec: 1.2345,
+      durationSec: 2.5
+    }));
+    expect(ranged).toBe('/a.mp4_0_2000_r1235_2500');
+    expect(ranged).not.toBe(whole);
+  });
+
+  test('ffmpeg args place the range seek before input and duration after it', () => {
+    const range = _internals.normalizeRangeOptions({ startSec: 12.5, durationSec: 3 });
+    expect(_internals.waveformFfmpegArgs('clip.mp4', 1, range)).toEqual([
+      '-nostdin', '-y', '-ss', '12.5', '-i', 'clip.mp4', '-t', '3',
+      '-map', '0:a:1', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'
+    ]);
+    expect(_internals.waveformFfmpegArgs('clip.mp4', 0, null)).toEqual([
+      '-nostdin', '-y', '-i', 'clip.mp4',
+      '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'
+    ]);
+  });
+
+  test('an already aborted signal rejects with AbortError before extraction', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(extractWaveform('non_existent_file.mp4', 0, 2000, {
+      startSec: 1,
+      durationSec: 2,
+      signal: controller.signal
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getCacheSize()).toBe(0);
+  });
+
+  test('a ranged request does not reuse the whole-file cache entry', async () => {
+    const wholeKey = `${'non_existent_file.mp4'}_0_2000`;
+    const wholePeaks = new Float32Array([0.9, 0.8]);
+    setCache(wholeKey, wholePeaks);
+
+    const ranged = await extractWaveform('non_existent_file.mp4', 0, 2000, {
+      startSec: 1,
+      durationSec: 2
+    }).catch(() => null);
+    expect(ranged).toBeNull();
+    // The untouched whole-file entry is still returned for the original key.
+    await expect(extractWaveform('non_existent_file.mp4', 0, 2000)).resolves.toBe(wholePeaks);
+  });
+});

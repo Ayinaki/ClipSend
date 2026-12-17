@@ -2074,7 +2074,18 @@ select option:disabled {
   background: rgba(0, 0, 0, 0.55);
   color: var(--text-secondary);
   font-size: 11px;
-  pointer-events: none;
+  pointer-events: auto;
+}
+.waveform-loading-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.waveform-cancel-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 .spinner {

@@ -257,6 +257,81 @@ describe('registered IPC handlers', () => {
     });
     expect(response).toEqual({ success: false, error: 'waveform failed' });
   });
+
+  test('trim:detectDeadAir reports scan progress through the sender', async () => {
+    const result = { segments: [], gaps: [], removedSec: 0, hasSilence: false, allSilent: false };
+    detectDeadAir.mockImplementationOnce(async (_file, _index, _duration, options) => {
+      options.onProgress(40);
+      options.onProgress(75);
+      return result;
+    });
+    const sender = { id: 17, send: jest.fn(), isDestroyed: () => false };
+
+    const response = await handler('trim:detectDeadAir')({ sender }, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 10,
+      scanId: 'scan-progress'
+    });
+
+    expect(response).toEqual({ success: true, result });
+    expect(sender.send).toHaveBeenNthCalledWith(1, 'audio:scanProgress', { scanId: 'scan-progress', percent: 40 });
+    expect(sender.send).toHaveBeenNthCalledWith(2, 'audio:scanProgress', { scanId: 'scan-progress', percent: 75 });
+    const passed = detectDeadAir.mock.calls.at(-1)[3];
+    expect(passed.signal).toBeDefined();
+    expect(typeof passed.onProgress).toBe('function');
+    // Done scans give up their controller so a late cancel is a no-op.
+    expect(handler('audio:cancelScan')({ sender }, { scanId: 'scan-progress' })).toBe(false);
+  });
+
+  test('audio:cancelScan aborts a running scan and returns cancelled', async () => {
+    let abortedSignal = null;
+    detectDeadAir.mockImplementationOnce((_file, _index, _duration, options) => new Promise((_resolve, reject) => {
+      abortedSignal = options.signal;
+      options.signal.addEventListener('abort', () => {
+        const err = new Error('cancelled');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    }));
+    const sender = { id: 18, send: jest.fn(), isDestroyed: () => false };
+
+    const pending = handler('trim:detectDeadAir')({ sender }, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 10,
+      scanId: 'scan-cancel'
+    });
+    await Promise.resolve();
+    expect(abortedSignal).not.toBeNull();
+    expect(abortedSignal.aborted).toBe(false);
+
+    expect(handler('audio:cancelScan')({ sender }, { scanId: 'scan-cancel' })).toBe(true);
+    expect(abortedSignal.aborted).toBe(true);
+    await expect(pending).resolves.toEqual({ success: false, cancelled: true });
+    expect(handler('audio:cancelScan')({ sender }, { scanId: 'scan-cancel' })).toBe(false);
+  });
+
+  test('a scan that resolves after cancellation still returns cancelled', async () => {
+    detectDeadAir.mockImplementationOnce((_file, _index, _duration, options) => new Promise((resolve) => {
+      options.signal.addEventListener('abort', () => resolve({ segments: [], gaps: [] }));
+    }));
+    const sender = { id: 19, send: jest.fn(), isDestroyed: () => false };
+    const pending = handler('trim:detectDeadAir')({ sender }, {
+      filePath: 'clip.mp4',
+      audioIndex: 0,
+      clipDuration: 10,
+      scanId: 'scan-late'
+    });
+    await Promise.resolve();
+    expect(handler('audio:cancelScan')({ sender }, { scanId: 'scan-late' })).toBe(true);
+    await expect(pending).resolves.toEqual({ success: false, cancelled: true });
+  });
+
+  test('audio:cancelScan ignores unknown scans and missing ids', () => {
+    expect(handler('audio:cancelScan')(null, { scanId: 'missing' })).toBe(false);
+    expect(handler('audio:cancelScan')(null, {})).toBe(false);
+  });
 });
 
 describe('pending export reservations', () => {

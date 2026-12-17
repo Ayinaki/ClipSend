@@ -218,21 +218,88 @@ function writeDiskCache(key, filePath, numPoints, peaks) {
 
 const { Worker } = require('worker_threads');
 
+function makeAbortError() {
+  const err = new Error('Waveform extraction cancelled.');
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  return err;
+}
+
+function normalizeRangeOptions(options = {}) {
+  const startRaw = Number(options.startSec);
+  const durationRaw = Number(options.durationSec);
+  const hasRange = options.startSec !== undefined && options.startSec !== null &&
+    Number.isFinite(startRaw) && startRaw >= 0 &&
+    options.durationSec !== undefined && options.durationSec !== null &&
+    Number.isFinite(durationRaw) && durationRaw > 0;
+  const startSec = hasRange ? Math.max(0, startRaw) : 0;
+  const durationSec = hasRange ? durationRaw : 0;
+  const totalRaw = Number(options.totalDurationSec);
+  const totalDurationSec = Number.isFinite(totalRaw) && totalRaw > 0
+    ? totalRaw
+    : (hasRange ? durationSec : 0);
+  return {
+    hasRange,
+    startSec,
+    durationSec,
+    totalDurationSec,
+    onProgress: typeof options.onProgress === 'function' ? options.onProgress : null,
+    signal: options.signal || null
+  };
+}
+
+/** Cache keys for ranged extractions stay separate from whole-file entries. */
+function waveformCacheKey(filePath, trackIndex, numPoints, range = null) {
+  const base = `${filePath}_${trackIndex}_${numPoints}`;
+  if (!range || !range.hasRange) return base;
+  const startMs = Math.round(range.startSec * 1000);
+  const durationMs = Math.round(range.durationSec * 1000);
+  return `${base}_r${startMs}_${durationMs}`;
+}
+
+function waveformFfmpegArgs(filePath, trackIndex, range) {
+  const args = ['-nostdin', '-y'];
+  if (range && range.hasRange) {
+    args.push('-ss', String(range.startSec));
+  }
+  args.push('-i', filePath);
+  if (range && range.hasRange) {
+    args.push('-t', String(range.durationSec));
+  }
+  args.push('-map', `0:a:${trackIndex}`, '-ac', '1', '-ar', '8000', '-f', 's16le', '-');
+  return args;
+}
+
+function reportWaveformProgress(range, percent) {
+  if (!range || !range.onProgress) return;
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+  try {
+    range.onProgress(pct);
+  } catch (e) {}
+}
+
 /**
  * Extract waveform peaks using a worker thread to keep the main event loop smooth.
  *
  * Checks the memory tier first, then the (optional) disk tier, and only then
  * spawns FFmpeg. Peaks that come back from FFmpeg populate both tiers.
  *
+ * Options may narrow extraction to a sub-range (startSec/durationSec) and may
+ * supply onProgress (0..100) and an AbortSignal for cancellation. Total
+ * duration (totalDurationSec) drives progress when it differs from the range.
+ *
  * @param {string} filePath Path to input media file
  * @param {number} [audioIndex=0] Audio track index
  * @param {number} [requestedPoints=2000] Target number of waveform points
+ * @param {Object} [options] Optional range, progress callback and abort signal
  * @returns {Promise<Float32Array|null>} Float32Array of normalized peaks (0.0–1.0)
  */
-async function extractWaveform(filePath, audioIndex, requestedPoints = 2000) {
+async function extractWaveform(filePath, audioIndex, requestedPoints = 2000, options = {}) {
   const trackIndex = audioIndex !== undefined ? audioIndex : 0;
   const numPoints = Math.max(100, Math.min(MAX_WAVEFORM_POINTS, requestedPoints));
-  const cacheKey = `${filePath}_${trackIndex}_${numPoints}`;
+  const range = normalizeRangeOptions(options || {});
+  if (range.signal && range.signal.aborted) throw makeAbortError();
+  const cacheKey = waveformCacheKey(filePath, trackIndex, numPoints, range);
 
   const cached = getCache(cacheKey);
   if (cached) {
@@ -240,86 +307,154 @@ async function extractWaveform(filePath, audioIndex, requestedPoints = 2000) {
   }
 
   const fromDisk = await readDiskCache(cacheKey, filePath, numPoints);
+  if (range.signal && range.signal.aborted) throw makeAbortError();
   if (fromDisk) {
     setCache(cacheKey, fromDisk);
     return fromDisk;
   }
 
-  return extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey);
+  return extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey, range);
 }
 
 /**
  * The original FFmpeg extraction path, split out so the caching tiers can wrap
  * it. Always called with a cache miss already established.
  */
-function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
+function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey, range = normalizeRangeOptions({})) {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(ffmpegPath)) {
       return reject(new Error(`ffmpeg not found at ${ffmpegPath}`));
     }
+    if (range.signal && range.signal.aborted) return reject(makeAbortError());
 
-    // Populate both tiers and resolve in one place. A null result (no peaks)
+    // Populate both tiers once peaks are computed. A null result (no peaks)
     // is cached nowhere: there is nothing worth remembering.
     const finishExtraction = (peaks) => {
-      if (!peaks) return resolve(peaks);
+      if (!peaks) return;
       setCache(cacheKey, peaks);
       writeDiskCache(cacheKey, filePath, numPoints, peaks);
-      resolve(peaks);
     };
 
     const workerPath = path.join(__dirname, 'waveform-worker.js');
 
     if (Worker && fs.existsSync(workerPath)) {
       const worker = new Worker(workerPath, {
-        workerData: { ffmpegPath, filePath, trackIndex, numPoints }
+        workerData: {
+          ffmpegPath,
+          filePath,
+          trackIndex,
+          numPoints,
+          startSec: range.hasRange ? range.startSec : null,
+          durationSec: range.hasRange ? range.durationSec : null,
+          totalDurationSec: range.totalDurationSec
+        }
       });
+      let settled = false;
+      let abortTimer = null;
+      let abortListener = null;
 
       const cleanupWorker = () => {
-        try { worker.terminate(); } catch (e) {}
+        if (abortTimer) {
+          clearTimeout(abortTimer);
+          abortTimer = null;
+        }
+        if (range.signal && abortListener) {
+          range.signal.removeEventListener('abort', abortListener);
+          abortListener = null;
+        }
+        try {
+          worker.terminate();
+        } catch (e) {}
       };
 
-      worker.on('message', (msg) => {
+      const rejectOnce = (err) => {
+        if (settled) return;
+        settled = true;
         cleanupWorker();
-        if (msg.error) {
+        reject(err);
+      };
+
+      const settlePeaks = (peaks) => {
+        if (settled) return;
+        if (range.signal && range.signal.aborted) {
+          rejectOnce(makeAbortError());
+          return;
+        }
+        settled = true;
+        cleanupWorker();
+        if (!peaks) {
+          resolve(null);
+          return;
+        }
+        finishExtraction(peaks);
+        resolve(peaks);
+      };
+
+      const settleNull = () => {
+        if (settled) return;
+        if (range.signal && range.signal.aborted) {
+          rejectOnce(makeAbortError());
+          return;
+        }
+        settled = true;
+        cleanupWorker();
+        resolve(null);
+      };
+
+      if (range.signal) {
+        abortListener = () => {
+          if (settled) return;
+          try {
+            worker.postMessage({ type: 'cancel' });
+          } catch (e) {}
+          if (!abortTimer) {
+            abortTimer = setTimeout(() => rejectOnce(makeAbortError()), 2000);
+            if (abortTimer.unref) abortTimer.unref();
+          }
+        };
+        if (range.signal.aborted) abortListener();
+        else range.signal.addEventListener('abort', abortListener, { once: true });
+      }
+
+      worker.on('message', (msg) => {
+        if (!msg || settled) return;
+        if (msg.progress !== undefined && msg.progress !== null) {
+          reportWaveformProgress(range, msg.progress);
+          return;
+        }
+        if (msg.cancelled) {
+          rejectOnce(makeAbortError());
+        } else if (msg.error) {
           const errMsg = typeof msg.error === 'string' ? msg.error : (msg.error.message || 'Worker extraction failed');
           const err = new Error(errMsg);
           if (typeof msg.error === 'object') {
             err.code = msg.error.code;
             err.stderrTail = msg.error.stderrTail;
           }
-          reject(err);
+          rejectOnce(err);
         } else if (msg.peaksBuffer) {
-          finishExtraction(new Float32Array(msg.peaksBuffer));
+          settlePeaks(new Float32Array(msg.peaksBuffer));
         } else if (msg.peaks) {
-          finishExtraction(new Float32Array(msg.peaks));
+          settlePeaks(new Float32Array(msg.peaks));
         } else {
-          resolve(null);
+          settleNull();
         }
       });
 
-      worker.on('error', (err) => {
-        cleanupWorker();
-        resolve(null);
+      worker.on('error', () => {
+        if (range.signal && range.signal.aborted) rejectOnce(makeAbortError());
+        else settleNull();
       });
 
       worker.on('exit', (code) => {
-        cleanupWorker();
-        if (code !== 0) resolve(null);
+        if (range.signal && range.signal.aborted) rejectOnce(makeAbortError());
+        else if (code !== 0) settleNull();
       });
       return;
     }
 
     // Fallback inline extraction (for mock or restricted thread environments)
-    const args = [
-      '-nostdin',
-      '-y',
-      '-i', filePath,
-      '-map', `0:a:${trackIndex}`,
-      '-ac', '1',
-      '-ar', '8000',
-      '-f', 's16le',
-      '-'
-    ];
+    const args = waveformFfmpegArgs(filePath, trackIndex, range);
 
     const child = spawn(ffmpegPath, args, { windowsHide: true });
     const CHUNK_BUCKET_SIZE = 500; // 5x larger bucket for fast inline fallback
@@ -327,6 +462,51 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
     let leftoverBuffer = null;
     let currentBucketMax = 0;
     let currentBucketSamples = 0;
+    let totalSamplesRead = 0;
+    let lastProgressAt = 0;
+    let lastProgressPct = -1;
+    let settled = false;
+    let abortTimer = null;
+    let abortListener = null;
+
+    const cleanup = () => {
+      if (abortTimer) {
+        clearTimeout(abortTimer);
+        abortTimer = null;
+      }
+      if (range.signal && abortListener) {
+        range.signal.removeEventListener('abort', abortListener);
+        abortListener = null;
+      }
+    };
+
+    const settle = (peaks, err) => {
+      if (settled) return;
+      if (range.signal && range.signal.aborted) err = makeAbortError();
+      settled = true;
+      cleanup();
+      if (err) {
+        reject(err);
+        return;
+      }
+      if (peaks) finishExtraction(peaks);
+      resolve(peaks);
+    };
+
+    if (range.signal) {
+      abortListener = () => {
+        if (settled) return;
+        try {
+          child.kill('SIGKILL');
+        } catch (e) {}
+        if (!abortTimer) {
+          abortTimer = setTimeout(() => settle(null, makeAbortError()), 2000);
+          if (abortTimer.unref) abortTimer.unref();
+        }
+      };
+      if (range.signal.aborted) abortListener();
+      else range.signal.addEventListener('abort', abortListener, { once: true });
+    }
 
     child.stdout.on('data', (chunk) => {
       let data = chunk;
@@ -344,6 +524,7 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
       // Shared helper keeps the fast zero-copy view and the rare unaligned
       // copy path identical to the worker thread's.
       const samples = toInt16Samples(data);
+      totalSamplesRead += samples.length;
 
       for (let i = 0; i < samples.length; i++) {
         const val = Math.abs(samples[i]);
@@ -358,6 +539,17 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
           currentBucketSamples = 0;
         }
       }
+
+      if (range.totalDurationSec > 0) {
+        const secondsRead = totalSamplesRead / 8000;
+        const pct = Math.max(0, Math.min(100, (secondsRead / range.totalDurationSec) * 100));
+        const now = Date.now();
+        if (pct >= 100 || now - lastProgressAt >= 200 || pct - lastProgressPct >= 1) {
+          lastProgressAt = now;
+          lastProgressPct = pct;
+          reportWaveformProgress(range, pct);
+        }
+      }
     });
 
     child.stderr.on('data', () => {});
@@ -368,7 +560,8 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
       }
 
       if (intermediatePeaks.length === 0) {
-        return resolve(null);
+        settle(null);
+        return;
       }
 
       const peaks = new Float32Array(numPoints);
@@ -386,11 +579,12 @@ function extractWaveformUncached(filePath, trackIndex, numPoints, cacheKey) {
         peaks[i] = max;
       }
 
-      finishExtraction(peaks);
+      if (range.totalDurationSec > 0) reportWaveformProgress(range, 100);
+      settle(peaks);
     });
 
     child.on('error', () => {
-      resolve(null);
+      settle(null);
     });
   });
 }
@@ -425,6 +619,10 @@ module.exports = {
     diskEntryPath,
     deleteDiskEntry,
     MAX_DISK_ENTRIES,
-    MAX_DISK_ENTRY_BYTES
+    MAX_DISK_ENTRY_BYTES,
+    normalizeRangeOptions,
+    waveformCacheKey,
+    waveformFfmpegArgs,
+    makeAbortError
   }
 };

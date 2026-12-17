@@ -366,11 +366,49 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const waveformLoadingOverlay = document.getElementById('waveform-loading-overlay');
+  const waveformLoadingText = document.getElementById('waveform-loading-text');
+  const waveformCancelBtn = document.getElementById('waveform-cancel-btn');
   let waveformRequestToken = 0;
+  let waveformScanCounter = 0;
+  let activeWaveformScanId = null;
+  let waveformCancelRequested = false;
+
+  function setWaveformLoadingText(text) {
+    if (waveformLoadingText) waveformLoadingText.textContent = text;
+    else if (waveformLoadingOverlay) waveformLoadingOverlay.textContent = text;
+  }
+
+  function cancelPreviousWaveformScan() {
+    if (!activeWaveformScanId) return;
+    const previousId = activeWaveformScanId;
+    activeWaveformScanId = null;
+    if (window.clipSend.cancelScan) {
+      try {
+        Promise.resolve(window.clipSend.cancelScan(previousId)).catch(() => {});
+      } catch (err) {}
+    }
+  }
+
+  async function cancelActiveWaveformScan() {
+    const scanId = activeWaveformScanId;
+    if (!scanId || waveformCancelRequested) return;
+    waveformCancelRequested = true;
+    if (waveformCancelBtn) waveformCancelBtn.disabled = true;
+    setWaveformLoadingText('Cancelling...');
+    try {
+      if (window.clipSend.cancelScan) await window.clipSend.cancelScan(scanId);
+    } catch (err) {}
+  }
+
+  waveformCancelBtn?.addEventListener('click', () => {
+    cancelActiveWaveformScan();
+  });
 
   async function loadWaveform(filePath, audioIndex) {
     if (!timeline) return;
     const token = ++waveformRequestToken;
+    cancelPreviousWaveformScan();
+    waveformCancelRequested = false;
     const showWaveformSetting = document.getElementById('setting-show-waveform');
     if (showWaveformSetting && !showWaveformSetting.checked) {
       timeline.setWaveformData(null);
@@ -382,25 +420,44 @@ document.addEventListener('DOMContentLoaded', () => {
     const track = info && Array.isArray(info.audioTracks)
       ? info.audioTracks.find(t => t.audioOrdinal === audioIndex)
       : null;
+    const timing = track ? audioTimingForTrack(track, info && info.duration) : null;
+    const scanId = `waveform-${Date.now()}-${++waveformScanCounter}`;
+    activeWaveformScanId = scanId;
+    const durationSec = timing && Number(timing.audioDurationSec) > 0
+      ? timing.audioDurationSec
+      : (info && Number(info.duration) > 0 ? info.duration : undefined);
 
+    if (waveformCancelBtn) waveformCancelBtn.disabled = false;
+    setWaveformLoadingText('Extracting waveform...');
     if (waveformLoadingOverlay) waveformLoadingOverlay.style.display = 'flex';
     try {
-      const data = await window.clipSend.getWaveformData(filePath, audioIndex);
+      const data = await window.clipSend.getWaveformData(filePath, audioIndex, { scanId, durationSec });
       // A slower earlier request must not paint over the clip or track the
       // user has since selected.
       if (token !== waveformRequestToken) return;
+      if (activeWaveformScanId === scanId) activeWaveformScanId = null;
+      if (waveformCancelRequested) {
+        timeline.setWaveformData(null);
+        return;
+      }
       // The timeline owns the final duration (the video element can disagree
       // with the container), so hand it the raw peaks and the timing instead
       // of aligning against a duration that may change a moment later.
-      timeline.setWaveformData(data, track
-        ? audioTimingForTrack(track, info && info.duration)
-        : null);
+      timeline.setWaveformData(data, timing);
     } catch (err) {
       if (token !== waveformRequestToken) return;
+      if (activeWaveformScanId === scanId) activeWaveformScanId = null;
+      if (waveformCancelRequested) {
+        timeline.setWaveformData(null);
+        return;
+      }
       console.error('Waveform load error:', err);
       timeline.setWaveformData(null);
     } finally {
       if (token === waveformRequestToken && waveformLoadingOverlay) {
+        if (activeWaveformScanId === scanId) activeWaveformScanId = null;
+        if (waveformCancelBtn) waveformCancelBtn.disabled = false;
+        setWaveformLoadingText('Extracting waveform...');
         waveformLoadingOverlay.style.display = 'none';
       }
     }
@@ -520,8 +577,85 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Tighten and Remove Dead Air both run waveform analysis. One lock keeps
   // them from racing each other, and the format reconciler reads it so a
-  // trim/preset/format update cannot re-enable either button mid-scan.
+  // trim/preset/format update cannot re-enable either button mid-scan. The
+  // active scan's own button stays enabled so a click cancels the scan.
   let audioAnalysisBusy = false;
+  let activeAudioScan = null;
+  let audioScanCounter = 0;
+
+  function nextAudioScanId() {
+    return `scan-${Date.now()}-${++audioScanCounter}`;
+  }
+
+  function beginAudioScan(button, busyLabel, kind) {
+    const scan = {
+      id: nextAudioScanId(),
+      button: button || null,
+      label: button ? button.textContent : '',
+      title: button ? button.title : '',
+      kind,
+      cancelRequested: false,
+      percent: 0
+    };
+    activeAudioScan = scan;
+    audioAnalysisBusy = true;
+    syncExportControlsForFormat();
+    if (scan.button) {
+      scan.button.textContent = busyLabel;
+      scan.button.title = 'Click to cancel';
+    }
+    return scan;
+  }
+
+  function updateAudioScanProgress({ scanId, percent } = {}) {
+    if (!activeAudioScan || activeAudioScan.id !== scanId) return;
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    activeAudioScan.percent = pct;
+    if (activeAudioScan.button && !activeAudioScan.cancelRequested) {
+      // Keep the progress label shorter than the idle label so the transport
+      // bar does not wrap onto a second line while a scan runs.
+      const base = activeAudioScan.kind === 'tighten' ? 'Tighten' : 'Gaps';
+      activeAudioScan.button.textContent = `${base} ${pct}%`;
+    }
+  }
+
+  async function cancelActiveAudioScan() {
+    const scan = activeAudioScan;
+    if (!scan || scan.cancelRequested) return;
+    scan.cancelRequested = true;
+    if (scan.button) {
+      scan.button.textContent = 'Cancelling...';
+      scan.button.disabled = true;
+    }
+    try {
+      if (window.clipSend.cancelScan) await window.clipSend.cancelScan(scan.id);
+    } catch (err) {}
+  }
+
+  function endAudioScan(scan) {
+    if (activeAudioScan === scan) activeAudioScan = null;
+    audioAnalysisBusy = false;
+    if (scan && scan.button) {
+      scan.button.textContent = scan.label;
+      scan.button.title = scan.title;
+      scan.button.disabled = false;
+    }
+    syncExportControlsForFormat();
+  }
+
+  if (typeof window.clipSend.onScanProgress === 'function') {
+    window.clipSend.onScanProgress((data) => {
+      if (!data || !data.scanId) return;
+      if (activeAudioScan && activeAudioScan.id === data.scanId) {
+        updateAudioScanProgress(data);
+        return;
+      }
+      if (data.scanId === activeWaveformScanId && !waveformCancelRequested) {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(data.percent) || 0)));
+        setWaveformLoadingText(`Extracting waveform... ${pct}%`);
+      }
+    });
+  }
 
   const silencePresetSelect = document.getElementById('silence-preset-select');
   const silencePaddingInput = document.getElementById('silence-padding');
@@ -837,25 +971,42 @@ document.addEventListener('DOMContentLoaded', () => {
     // guard. After a multi-trim exists there is no single range left to scan.
     const currentSegments = timeline && timeline.getSegments ? timeline.getSegments() : [];
     const hasMultiTrimSegments = !!(timeline && timeline.isMultiTrim && currentSegments.length > 1);
+    const activeScanButton = activeAudioScan ? activeAudioScan.button : null;
+    const activeScanCancelling = !!(activeAudioScan && activeAudioScan.cancelRequested);
     const deadAirBtn = document.getElementById('remove-dead-air-btn');
     if (deadAirBtn) {
       const deadAirBlocked = isGif || hasMultiTrimSegments;
-      deadAirBtn.disabled = deadAirBlocked || audioAnalysisBusy;
-      deadAirBtn.title = isGif
-        ? 'Remove Dead Air is available for MP4, WebM, and MP3, which merge the segments back into one file'
-        : (hasMultiTrimSegments
-          ? 'Turn off Multi-Trim to scan a single trim range'
-          : 'Cut silent gaps inside the current trim and keep the audible parts');
+      deadAirBtn.disabled = activeScanButton === deadAirBtn
+        ? activeScanCancelling
+        : (deadAirBlocked || audioAnalysisBusy);
+      deadAirBtn.title = activeScanButton === deadAirBtn && !activeScanCancelling
+        ? 'Click to cancel'
+        : (isGif
+          ? 'Remove Dead Air is available for MP4, WebM, and MP3, which merge the segments back into one file'
+          : (hasMultiTrimSegments
+            ? 'Turn off Multi-Trim to scan a single trim range'
+            : 'Cut silent gaps inside the current trim and keep the audible parts'));
     }
 
     // Tighten changes the active segment's In/Out points. On a multi-trim edit
     // that would silently rewrite one segment, so require a single trim first.
     const tightenBtn = document.getElementById('tighten-btn');
     if (tightenBtn) {
-      tightenBtn.disabled = audioAnalysisBusy || hasMultiTrimSegments;
-      tightenBtn.title = hasMultiTrimSegments
-        ? 'Turn off Multi-Trim to use Tighten'
-        : 'Trim silent lead-in and tail (dead air) from the clip';
+      tightenBtn.disabled = activeScanButton === tightenBtn
+        ? activeScanCancelling
+        : (audioAnalysisBusy || hasMultiTrimSegments);
+      tightenBtn.title = activeScanButton === tightenBtn && !activeScanCancelling
+        ? 'Click to cancel'
+        : (hasMultiTrimSegments
+          ? 'Turn off Multi-Trim to use Tighten'
+          : 'Trim silent lead-in and tail (dead air) from the clip');
+    }
+
+    const mergeDeadAirBtn = document.getElementById('merge-remove-dead-air-btn');
+    if (mergeDeadAirBtn) {
+      mergeDeadAirBtn.disabled = activeScanButton === mergeDeadAirBtn
+        ? activeScanCancelling
+        : audioAnalysisBusy;
     }
 
     if (customSizeInputContainer) {
@@ -3804,6 +3955,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // several gaps without becoming several clips in the timeline.
   const mergeRemoveDeadAirBtn = document.getElementById('merge-remove-dead-air-btn');
   mergeRemoveDeadAirBtn?.addEventListener('click', async () => {
+    if (activeAudioScan && activeAudioScan.button === mergeRemoveDeadAirBtn) {
+      await cancelActiveAudioScan();
+      return;
+    }
     if (!currentMergeMode || audioAnalysisBusy || exportInProgress()) return;
     const clipIndex = mergePlayer.currentClipIndex;
     const clip = mergeClips[clipIndex];
@@ -3834,10 +3989,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ...audioTimingForTrack(track, info.duration)
     };
 
-    audioAnalysisBusy = true;
-    syncExportControlsForFormat();
-    const originalLabel = mergeRemoveDeadAirBtn.textContent;
-    mergeRemoveDeadAirBtn.textContent = 'Finding gaps...';
+    const scan = beginAudioScan(mergeRemoveDeadAirBtn, 'Finding gaps...', 'dead-air');
     try {
       const res = await window.clipSend.detectDeadAir(
         info.filePath,
@@ -3848,9 +4000,11 @@ document.addEventListener('DOMContentLoaded', () => {
           startSec: trimIn,
           endSec: trimOut,
           audioStartSec: source.audioStartSec,
-          audioDurationSec: source.audioDurationSec
+          audioDurationSec: source.audioDurationSec,
+          scanId: scan.id
         }
       );
+      if (scan.cancelRequested || (res && res.cancelled)) return;
       if (exportInProgress() || !currentMergeMode || mergeClips[clipIndex] !== clip ||
           clip.trimIn !== trimIn || clip.trimOut !== trimOut ||
           normalizeClipAudioOrdinal(clip) !== source.audioIndex) {
@@ -3876,11 +4030,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       showDeadAirReview({ source, result, mode: 'merge' });
     } catch (err) {
+      if (scan.cancelRequested) return;
       showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
     } finally {
-      audioAnalysisBusy = false;
-      mergeRemoveDeadAirBtn.textContent = originalLabel;
-      syncExportControlsForFormat();
+      endAudioScan(scan);
     }
   });
 
@@ -4451,6 +4604,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // is applied as ordinary trim points, so it is undoable like any other edit.
   const tightenBtn = document.getElementById('tighten-btn');
   tightenBtn?.addEventListener('click', async () => {
+    if (activeAudioScan && activeAudioScan.button === tightenBtn) {
+      await cancelActiveAudioScan();
+      return;
+    }
     if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
     if (exportInProgress()) {
       toast('Wait for the current export to finish before editing.');
@@ -4461,11 +4618,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!(duration > 0)) return;
 
     const source = captureAudioEdit();
-
-    audioAnalysisBusy = true;
-    syncExportControlsForFormat();
-    const originalLabel = tightenBtn.textContent;
-    tightenBtn.textContent = 'Tightening...';
+    const scan = beginAudioScan(tightenBtn, 'Tightening...', 'tighten');
     try {
       const res = await window.clipSend.detectSilence(
         source.info.filePath,
@@ -4474,9 +4627,11 @@ document.addEventListener('DOMContentLoaded', () => {
         {
           ...silenceAnalysisOptions(),
           audioStartSec: source.audioStartSec,
-          audioDurationSec: source.audioDurationSec
+          audioDurationSec: source.audioDurationSec,
+          scanId: scan.id
         }
       );
+      if (scan.cancelRequested || (res && res.cancelled)) return;
       if (exportInProgress()) {
         toast('The export started while analysing, so Tighten was not applied.');
         return;
@@ -4506,11 +4661,10 @@ document.addEventListener('DOMContentLoaded', () => {
       );
       invalidateExportPlan();
     } catch (err) {
+      if (scan.cancelRequested) return;
       showErrorDialog(err.message, { title: 'Tighten failed' });
     } finally {
-      audioAnalysisBusy = false;
-      tightenBtn.textContent = originalLabel;
-      syncExportControlsForFormat();
+      endAudioScan(scan);
     }
   });
 
@@ -4521,6 +4675,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // is an ordinary undoable edit, and Tighten keeps its existing behavior.
   const removeDeadAirBtn = document.getElementById('remove-dead-air-btn');
   removeDeadAirBtn?.addEventListener('click', async () => {
+    if (activeAudioScan && activeAudioScan.button === removeDeadAirBtn) {
+      await cancelActiveAudioScan();
+      return;
+    }
     if (!currentMediaInfo || !timeline || !currentMediaInfo.filePath || audioAnalysisBusy) return;
     if (exportInProgress()) {
       toast('Wait for the current export to finish before removing dead air.');
@@ -4540,11 +4698,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // belongs to, then reject it if the user opens another clip, switches mode,
     // changes format, or moves the trim before it lands.
     const source = captureAudioEdit();
-
-    audioAnalysisBusy = true;
-    syncExportControlsForFormat();
-    const originalLabel = removeDeadAirBtn.textContent;
-    removeDeadAirBtn.textContent = 'Finding gaps...';
+    const scan = beginAudioScan(removeDeadAirBtn, 'Finding gaps...', 'dead-air');
     try {
       const res = await window.clipSend.detectDeadAir(
         source.info.filePath,
@@ -4555,9 +4709,11 @@ document.addEventListener('DOMContentLoaded', () => {
           startSec: source.trimIn,
           endSec: source.trimOut,
           audioStartSec: source.audioStartSec,
-          audioDurationSec: source.audioDurationSec
+          audioDurationSec: source.audioDurationSec,
+          scanId: scan.id
         }
       );
+      if (scan.cancelRequested || (res && res.cancelled)) return;
 
       // The scan is async. If an export claimed this edit while it ran, the
       // renderer is deliberately not recording undo snapshots. Applying now
@@ -4598,13 +4754,12 @@ document.addEventListener('DOMContentLoaded', () => {
       // edit is checked again then in case a shortcut or mode switch moved it.
       showDeadAirReview({ source, result, mode: 'trim' });
     } catch (err) {
+      if (scan.cancelRequested) return;
       showErrorDialog(err.message, { title: 'Remove Dead Air failed' });
     } finally {
-      audioAnalysisBusy = false;
-      removeDeadAirBtn.textContent = originalLabel;
       // Re-apply format rules instead of blanket-enabling: GIF must stay
       // disabled if the user changed format during analysis.
-      syncExportControlsForFormat();
+      endAudioScan(scan);
     }
   });
 

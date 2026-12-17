@@ -14,8 +14,10 @@ const path = require('path');
 
 // Stub the preload bridge with the surface app.js uses during startup.
 let openFilesHandler = null;
+let scanProgressHandler = null;
 function makeClipSendStub() {
   openFilesHandler = null;
+  scanProgressHandler = null;
   const fn = () => Promise.resolve({});
   return {
     getVersion: jest.fn(async () => '1.8.18'),
@@ -38,6 +40,8 @@ function makeClipSendStub() {
     clearMergeSession: jest.fn(async () => true),
     detectSilence: jest.fn(async () => ({})),
     detectDeadAir: jest.fn(async () => ({})),
+    cancelScan: jest.fn(async () => true),
+    onScanProgress: jest.fn((callback) => { scanProgressHandler = callback; return () => {}; }),
     generatePreviewRemux: jest.fn(fn),
     cleanupPreviewRemux: fn,
     openFile: fn,
@@ -983,7 +987,9 @@ describe('built renderer bundle (smoke)', () => {
     deadAir.click();
     await flushAsync();
 
-    expect(deadAir.disabled).toBe(true);
+    // The active button stays enabled as Cancel; the other scan is locked.
+    expect(deadAir.disabled).toBe(false);
+    expect(deadAir.textContent).toBe('Finding gaps...');
     expect(tighten.disabled).toBe(true);
     resolveDetection({
       success: true,
@@ -991,6 +997,7 @@ describe('built renderer bundle (smoke)', () => {
     });
     await flushAsync();
     expect(tighten.disabled).toBe(false);
+    expect(deadAir.textContent).toBe('Remove Dead Air');
   });
 
   test('Tighten and Remove Dead Air cannot run at the same time', async () => {
@@ -1005,13 +1012,20 @@ describe('built renderer bundle (smoke)', () => {
     tighten.click();
     await flushAsync();
 
-    expect(tighten.disabled).toBe(true);
+    expect(tighten.disabled).toBe(false);
+    expect(tighten.textContent).toBe('Tightening...');
     expect(deadAir.disabled).toBe(true);
     expect(window.clipSend.detectSilence).toHaveBeenCalledWith(
       'dead-air-source.mp4',
       0,
       10,
-      { audioStartSec: 0, audioDurationSec: 10, preset: 'natural', paddingSec: 0.08 }
+      expect.objectContaining({
+        audioStartSec: 0,
+        audioDurationSec: 10,
+        preset: 'natural',
+        paddingSec: 0.08,
+        scanId: expect.any(String)
+      })
     );
     deadAir.click();
     expect(window.clipSend.detectDeadAir).not.toHaveBeenCalled();
@@ -1033,7 +1047,8 @@ describe('built renderer bundle (smoke)', () => {
     const format = document.getElementById('format-select');
     button.click();
     await flushAsync();
-    expect(button.disabled).toBe(true);
+    // The active scan button is the Cancel affordance, not disabled mid-run.
+    expect(button.disabled).toBe(false);
 
     format.value = 'gif';
     format.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1052,6 +1067,88 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('multi-trim-enable').checked).toBe(false);
     expect(document.getElementById('trim-segment-indicator').style.display).toBe('none');
     expect(button.disabled).toBe(true);
+  });
+
+  test('Remove Dead Air scan shows progress and cancels from its button', async () => {
+    await loadTrimForDeadAir();
+    let resolveDetection;
+    window.clipSend.detectDeadAir.mockReturnValue(new Promise((resolve) => {
+      resolveDetection = resolve;
+    }));
+
+    const tighten = document.getElementById('tighten-btn');
+    const deadAir = document.getElementById('remove-dead-air-btn');
+    deadAir.click();
+    await flushAsync();
+
+    const options = window.clipSend.detectDeadAir.mock.calls.at(-1)[3];
+    expect(typeof options.scanId).toBe('string');
+    scanProgressHandler({ scanId: options.scanId, percent: 42 });
+    expect(deadAir.textContent).toBe('Gaps 42%');
+    scanProgressHandler({ scanId: 'some-other-scan', percent: 99 });
+    expect(deadAir.textContent).toBe('Gaps 42%');
+
+    deadAir.click();
+    await flushAsync();
+    expect(window.clipSend.cancelScan).toHaveBeenCalledWith(options.scanId);
+    expect(deadAir.textContent).toBe('Cancelling...');
+    expect(deadAir.disabled).toBe(true);
+
+    resolveDetection({ success: false, cancelled: true });
+    await flushAsync();
+    expect(deadAir.textContent).toBe('Remove Dead Air');
+    expect(deadAir.disabled).toBe(false);
+    expect(tighten.disabled).toBe(false);
+  });
+
+  test('Tighten scan reports progress on its button', async () => {
+    await loadTrimForDeadAir();
+    let resolveTighten;
+    window.clipSend.detectSilence.mockReturnValue(new Promise((resolve) => {
+      resolveTighten = resolve;
+    }));
+
+    const tighten = document.getElementById('tighten-btn');
+    tighten.click();
+    await flushAsync();
+
+    const options = window.clipSend.detectSilence.mock.calls.at(-1)[3];
+    scanProgressHandler({ scanId: options.scanId, percent: 50 });
+    expect(tighten.textContent).toBe('Tighten 50%');
+
+    resolveTighten({ success: true, bounds: { hasSilence: false } });
+    await flushAsync();
+    expect(tighten.textContent).toBe('Tighten');
+  });
+
+  test('waveform loading shows progress and can be cancelled from the overlay', async () => {
+    let resolveWaveform;
+    window.clipSend.getWaveformData = jest.fn(() => new Promise((resolve) => {
+      resolveWaveform = resolve;
+    }));
+    await loadTrimForDeadAir();
+
+    const overlay = document.getElementById('waveform-loading-overlay');
+    const cancelBtn = document.getElementById('waveform-cancel-btn');
+    const loadingText = document.getElementById('waveform-loading-text');
+    expect(overlay.style.display).toBe('flex');
+    const options = window.clipSend.getWaveformData.mock.calls.at(-1)[2];
+    expect(typeof options.scanId).toBe('string');
+    expect(options.durationSec).toBe(10);
+
+    scanProgressHandler({ scanId: options.scanId, percent: 35 });
+    expect(loadingText.textContent).toBe('Extracting waveform... 35%');
+    cancelBtn.click();
+    await flushAsync();
+    expect(window.clipSend.cancelScan).toHaveBeenCalledWith(options.scanId);
+    expect(loadingText.textContent).toBe('Cancelling...');
+    expect(cancelBtn.disabled).toBe(true);
+
+    resolveWaveform(null);
+    await flushAsync();
+    expect(overlay.style.display).toBe('none');
+    expect(loadingText.textContent).toBe('Extracting waveform...');
+    expect(cancelBtn.disabled).toBe(false);
   });
 
   test('onboarding tour renders from Settings replay and completes once', () => {

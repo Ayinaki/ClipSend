@@ -507,6 +507,8 @@ function rememberAllowedImagePath(filePath) {
 // Export handlers still running. `before-quit` cancels them and waits for
 // their own cleanup so FFmpeg cannot outlive the window.
 const activeExportPromises = new Set();
+// Long audio scans (waveform, Tighten, Remove Dead Air) keyed by sender + scanId.
+const activeAudioScans = new Map();
 let handlersShuttingDown = false;
 
 function trackExport(promise) {
@@ -548,13 +550,20 @@ function hasActiveExports() {
 
 async function cancelActiveExports() {
   handlersShuttingDown = true;
+  const pendingScans = [];
+  for (const scan of activeAudioScans.values()) {
+    try {
+      scan.controller.abort();
+    } catch (e) {}
+    pendingScans.push(scan.done);
+  }
   // shutdown(), not cancel(): a handler still waiting on a save dialog or a
   // disk check would clear a plain cancel when it reaches the encoder. The
   // shutdown flag survives that handoff and stops the new child at the door.
   if (typeof encoder.shutdown === 'function') encoder.shutdown(); else encoder.cancel();
   if (typeof merger.shutdown === 'function') merger.shutdown(); else merger.cancel();
   if (typeof gifExporter.shutdown === 'function') gifExporter.shutdown(); else gifExporter.cancel();
-  const pending = Array.from(activeExportPromises);
+  const pending = Array.from(activeExportPromises).concat(pendingScans);
   if (pending.length === 0) return;
   // A child that ignores SIGKILL must not hold the quit forever.
   await Promise.race([
@@ -973,10 +982,76 @@ async function registerIpcHandlers() {
     }
   });
 
-  // --- Waveform ---
-  ipcMain.handle('waveform:get', async (event, { filePath, audioIndex }) => {
+  // --- Waveform and audio scans ---
+  // A scanId from the renderer enables progress events from main
+  // (audio:scanProgress) and cancellation through audio:cancelScan. Callers
+  // that omit scanId keep the original quiet request/response behavior.
+  const audioScanKey = (event, scanId) => {
+    const senderId = event && event.sender && event.sender.id !== undefined && event.sender.id !== null
+      ? event.sender.id
+      : 'local';
+    return `${senderId}:${scanId}`;
+  };
+
+  async function runAudioScan(event, scanId, run) {
+    const validId = typeof scanId === 'string' && scanId.length > 0 && scanId.length <= 200;
+    if (!validId) return { cancelled: false, value: await run(null) };
+    const controller = new AbortController();
+    const key = audioScanKey(event, scanId);
+    const previous = activeAudioScans.get(key);
+    if (previous) previous.controller.abort();
+    let settleScan;
+    const done = new Promise((resolve) => { settleScan = resolve; });
+    activeAudioScans.set(key, { controller, done });
+    const scanOptions = { signal: controller.signal };
+    const sender = event && event.sender;
+    if (sender && typeof sender.send === 'function') {
+      scanOptions.onProgress = (percent) => {
+        try {
+          if (typeof sender.isDestroyed !== 'function' || !sender.isDestroyed()) {
+            sender.send('audio:scanProgress', { scanId, percent });
+          }
+        } catch (e) { /* window closed mid-scan */ }
+      };
+    }
     try {
-      return await extractWaveform(filePath, audioIndex);
+      const value = await run(scanOptions);
+      if (controller.signal.aborted) return { cancelled: true, value: null };
+      return { cancelled: false, value };
+    } catch (error) {
+      if ((error && (error.name === 'AbortError' || error.code === 'ABORT_ERR')) || controller.signal.aborted) {
+        return { cancelled: true, value: null };
+      }
+      throw error;
+    } finally {
+      if (activeAudioScans.get(key) && activeAudioScans.get(key).controller === controller) {
+        activeAudioScans.delete(key);
+      }
+      settleScan();
+    }
+  }
+
+  ipcMain.handle('audio:cancelScan', (event, payload = {}) => {
+    const scanId = payload && payload.scanId;
+    if (typeof scanId !== 'string' || !scanId) return false;
+    const key = audioScanKey(event, scanId);
+    const scan = activeAudioScans.get(key);
+    if (!scan) return false;
+    scan.controller.abort();
+    return true;
+  });
+
+  ipcMain.handle('waveform:get', async (event, { filePath, audioIndex, scanId, durationSec } = {}) => {
+    try {
+      const { cancelled, value } = await runAudioScan(event, scanId, async (scanOptions) => {
+        if (!scanOptions) return extractWaveform(filePath, audioIndex);
+        const options = { ...scanOptions };
+        const total = Number(durationSec);
+        if (Number.isFinite(total) && total > 0) options.totalDurationSec = total;
+        return extractWaveform(filePath, audioIndex, 2000, options);
+      });
+      if (cancelled) return null;
+      return value;
     } catch (err) {
       console.error('Waveform extraction failed:', err);
       return null;
@@ -987,7 +1062,7 @@ async function registerIpcHandlers() {
   // Reuses the waveform extraction's PCM analysis, so finding the first and
   // last audible moment costs no extra FFmpeg pass and shares the peaks cache.
   // `bounds` is null when there is nothing worth trimming.
-  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec, threshold, minSilenceSec, preset, adaptive }) => {
+  ipcMain.handle('trim:detectSilence', async (event, { filePath, audioIndex, clipDuration, audioStartSec, audioDurationSec, threshold, minSilenceSec, preset, adaptive, scanId }) => {
     try {
       const options = {};
       if (Number.isFinite(audioStartSec)) options.audioStartSec = audioStartSec;
@@ -996,7 +1071,10 @@ async function registerIpcHandlers() {
       if (Number.isFinite(minSilenceSec)) options.minSilenceSec = minSilenceSec;
       if (typeof preset === 'string' && preset) options.preset = preset;
       if (adaptive === true) options.adaptive = true;
-      const bounds = await detectSilence(filePath, audioIndex, clipDuration, options);
+      const { cancelled, value: bounds } = await runAudioScan(event, scanId, (scanOptions) =>
+        detectSilence(filePath, audioIndex, clipDuration, scanOptions ? { ...options, ...scanOptions } : options)
+      );
+      if (cancelled) return { success: false, cancelled: true };
       if (!bounds || !bounds.hasSilence) return { success: true, bounds: null };
       return { success: true, bounds };
     } catch (error) {
@@ -1008,7 +1086,7 @@ async function registerIpcHandlers() {
   // returns the audible spans between them, so the renderer can replace that
   // trim with multi-trim segments. The 0.8s floor keeps natural pauses between
   // sentences from being treated as dead air.
-  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec, threshold, minSilenceSec, paddingSec, preset, adaptive }) => {
+  ipcMain.handle('trim:detectDeadAir', async (event, { filePath, audioIndex, clipDuration, startSec, endSec, audioStartSec, audioDurationSec, threshold, minSilenceSec, paddingSec, preset, adaptive, scanId }) => {
     try {
       // Optional In/Out range keeps the scan inside the current edit. Older
       // callers that omit it still get a whole-clip scan. Presets and explicit
@@ -1024,7 +1102,10 @@ async function registerIpcHandlers() {
       if (Number.isFinite(paddingSec)) options.paddingSec = paddingSec;
       if (typeof preset === 'string' && preset) options.preset = preset;
       if (adaptive === true) options.adaptive = true;
-      const result = await detectDeadAir(filePath, audioIndex, clipDuration, options);
+      const { cancelled, value: result } = await runAudioScan(event, scanId, (scanOptions) =>
+        detectDeadAir(filePath, audioIndex, clipDuration, scanOptions ? { ...options, ...scanOptions } : options)
+      );
+      if (cancelled) return { success: false, cancelled: true };
       return { success: true, result };
     } catch (error) {
       return { success: false, error: error.message };

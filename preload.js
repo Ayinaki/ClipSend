@@ -92,7 +92,22 @@ contextBridge.exposeInMainWorld('clipSend', {
   getTempPath: () => ipcRenderer.invoke('util:getTempPath'),
 
   // Waveform
-  getWaveformData: (filePath, audioIndex) => ipcRenderer.invoke('waveform:get', { filePath, audioIndex }),
+  getWaveformData: (filePath, audioIndex, options = {}) => ipcRenderer.invoke('waveform:get', {
+    filePath,
+    audioIndex,
+    scanId: options.scanId,
+    durationSec: options.durationSec
+  }),
+
+  // Long audio scans report progress and can be aborted from the renderer.
+  cancelScan: (scanId) => ipcRenderer.invoke('audio:cancelScan', { scanId }),
+  onScanProgress: (callback) => {
+    const listener = (_event, data) => {
+      if (typeof callback === 'function') callback(data);
+    };
+    ipcRenderer.on('audio:scanProgress', listener);
+    return () => ipcRenderer.removeListener('audio:scanProgress', listener);
+  },
 
   // Tighten: find the leading/trailing silence so the renderer can trim it in
   // one click. Resolves { success, bounds } where bounds is null when there is
@@ -102,7 +117,12 @@ contextBridge.exposeInMainWorld('clipSend', {
     audioIndex,
     clipDuration,
     audioStartSec: range.audioStartSec,
-    audioDurationSec: range.audioDurationSec
+    audioDurationSec: range.audioDurationSec,
+    threshold: range.threshold,
+    minSilenceSec: range.minSilenceSec,
+    preset: range.preset,
+    adaptive: range.adaptive,
+    scanId: range.scanId
   }),
 
   // Remove Dead Air: finds silent gaps in the current In/Out range and returns
@@ -115,7 +135,13 @@ contextBridge.exposeInMainWorld('clipSend', {
     startSec: range.startSec,
     endSec: range.endSec,
     audioStartSec: range.audioStartSec,
-    audioDurationSec: range.audioDurationSec
+    audioDurationSec: range.audioDurationSec,
+    threshold: range.threshold,
+    minSilenceSec: range.minSilenceSec,
+    paddingSec: range.paddingSec,
+    preset: range.preset,
+    adaptive: range.adaptive,
+    scanId: range.scanId
   }),
 
   // Support bundle: writes a plain-text diagnostics report and returns its path.

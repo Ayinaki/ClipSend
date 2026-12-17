@@ -31,6 +31,8 @@ const { Merger } = require('../main/merger');
 const { createMergeConverter, planMergePostConvert } = require('../main/merge-export');
 const gifExporter = require('../main/gif-exporter');
 const { isExportLeftover } = require('../main/output-path');
+const { extractWaveform, clearCache: clearWaveformCache } = require('../main/waveform-service');
+const { detectDeadAir } = require('../main/silence-service');
 
 const MB = 1024 * 1024;
 
@@ -98,6 +100,32 @@ function toneWav(seconds, freq, rate = 44100) {
   const samples = Math.floor(seconds * rate);
   const data = Buffer.alloc(samples * 2);
   for (let i = 0; i < samples; i++) {
+    data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 12000), i * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+/** Minimal WAV with tone outside the listed silent [start,end] spans. */
+function gappedToneWav(seconds, silences, freq, rate = 44100) {
+  const samples = Math.floor(seconds * rate);
+  const data = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    const time = i / rate;
+    if (silences.some(([start, end]) => time >= start && time < end)) continue;
     data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 12000), i * 2);
   }
   const header = Buffer.alloc(44);
@@ -871,6 +899,70 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     expect(outInfo.videoDuration).toBeGreaterThan(1.8);
     expect(outInfo.videoDuration).toBeLessThan(4.5);
     expect(leftoverEncodeFiles(dir)).toEqual([]);
+  });
+
+  test('dead-air scan decodes only the selected range and reports progress', async () => {
+    const frame = path.join(dir, 'gap-frame.png');
+    if (!fs.existsSync(frame)) fs.writeFileSync(frame, solidPng(320, 240, [20, 80, 160]));
+    const wav = path.join(dir, 'gap-audio.wav');
+    fs.writeFileSync(wav, gappedToneWav(12, [[2, 5]], 440));
+    const gappedClip = path.join(dir, 'gapped.mp4');
+    run([
+      '-hide_banner', '-y',
+      '-loop', '1', '-i', frame,
+      '-i', wav,
+      '-t', '12', '-r', '30',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '64k', '-shortest',
+      gappedClip
+    ]);
+
+    clearWaveformCache();
+    const progress = [];
+    const result = await detectDeadAir(gappedClip, 0, 12, {
+      startSec: 4,
+      endSec: 12,
+      onProgress: (pct) => progress.push(pct)
+    });
+    expect(result).not.toBeNull();
+    expect(result.gaps.length).toBe(1);
+    expect(result.gaps[0].startSec).toBeGreaterThan(3.9);
+    expect(result.gaps[0].startSec).toBeLessThan(4.1);
+    expect(result.gaps[0].endSec).toBeGreaterThan(4.9);
+    expect(result.gaps[0].endSec).toBeLessThan(5.1);
+    expect(result.segments.length).toBe(1);
+    expect(result.segments[0].startSec).toBeGreaterThan(4.7);
+    expect(result.segments[0].endSec).toBe(12);
+    expect(progress.length).toBeGreaterThan(0);
+    expect(progress[progress.length - 1]).toBe(100);
+
+    clearWaveformCache();
+    const rangePeaks = await extractWaveform(gappedClip, 0, 160, {
+      startSec: 4,
+      durationSec: 8,
+      totalDurationSec: 8
+    });
+    expect(rangePeaks).toBeInstanceOf(Float32Array);
+    expect(rangePeaks.length).toBe(160);
+    const fullPeaks = await extractWaveform(gappedClip, 0, 250, {});
+    expect(fullPeaks.length).toBe(250);
+    // The 4s..12s range opens on the 4s..5s silence then tone for 5s..12s.
+    const rangeGap = Math.max(...rangePeaks.slice(2, 17));
+    const rangeLoud = Math.max(...rangePeaks.slice(30, 60));
+    expect(rangeGap).toBeLessThan(0.05);
+    expect(rangeLoud).toBeGreaterThan(0.2);
+    // Whole-file peaks (250 points over 12s) see tone, then silence at 2s..5s.
+    const fullLoud = Math.max(...fullPeaks.slice(5, 30));
+    const fullGap = Math.max(...fullPeaks.slice(60, 95));
+    expect(fullLoud).toBeGreaterThan(0.2);
+    expect(fullGap).toBeLessThan(0.05);
+
+    // Aborting before extraction starts rejects as AbortError, without peaks.
+    clearWaveformCache();
+    const controller = new AbortController();
+    const pending = extractWaveform(gappedClip, 0, 2000, { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   test('a merge runs from a directory with spaces and non-ASCII characters', async () => {

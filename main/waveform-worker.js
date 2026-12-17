@@ -3,23 +3,27 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const { toInt16Samples } = require('./pcm');
 
-const { ffmpegPath, filePath, trackIndex, numPoints } = workerData;
+const { ffmpegPath, filePath, trackIndex, numPoints, startSec, durationSec, totalDurationSec } = workerData;
 
 if (!fs.existsSync(ffmpegPath)) {
   parentPort.postMessage({ error: `ffmpeg not found at ${ffmpegPath}` });
   process.exit(0);
 }
 
-const args = [
-  '-nostdin',
-  '-y',
-  '-i', filePath,
-  '-map', `0:a:${trackIndex}`,
-  '-ac', '1',
-  '-ar', '8000',
-  '-f', 's16le',
-  '-'
-];
+const hasRange = Number.isFinite(startSec) && startSec >= 0 && Number.isFinite(durationSec) && durationSec > 0;
+const totalSec = Number.isFinite(totalDurationSec) && totalDurationSec > 0
+  ? totalDurationSec
+  : (hasRange ? durationSec : 0);
+
+const args = ['-nostdin', '-y'];
+if (hasRange) {
+  args.push('-ss', String(startSec));
+}
+args.push('-i', filePath);
+if (hasRange) {
+  args.push('-t', String(durationSec));
+}
+args.push('-map', `0:a:${trackIndex}`, '-ac', '1', '-ar', '8000', '-f', 's16le', '-');
 
 const child = spawn(ffmpegPath, args, { windowsHide: true });
 const CHUNK_BUCKET_SIZE = 100;
@@ -27,6 +31,30 @@ const intermediatePeaks = [];
 let leftoverBuffer = null;
 let currentBucketMax = 0;
 let currentBucketSamples = 0;
+let totalSamplesRead = 0;
+let lastProgressAt = 0;
+let lastProgressPct = -1;
+let cancelled = false;
+
+function reportProgress() {
+  if (!(totalSec > 0) || cancelled) return;
+  const secondsRead = totalSamplesRead / 8000;
+  const pct = Math.max(0, Math.min(100, (secondsRead / totalSec) * 100));
+  const now = Date.now();
+  if (pct >= 100 || now - lastProgressAt >= 200 || pct - lastProgressPct >= 1) {
+    lastProgressAt = now;
+    lastProgressPct = pct;
+    parentPort.postMessage({ progress: pct });
+  }
+}
+
+parentPort.on('message', (msg) => {
+  if (!msg || msg.type !== 'cancel' || cancelled) return;
+  cancelled = true;
+  try {
+    child.kill('SIGKILL');
+  } catch (e) {}
+});
 
 child.stdout.on('data', (chunk) => {
   let data = chunk;
@@ -42,6 +70,7 @@ child.stdout.on('data', (chunk) => {
   }
 
   const samples = toInt16Samples(data);
+  totalSamplesRead += samples.length;
 
   for (let i = 0; i < samples.length; i++) {
     const val = Math.abs(samples[i]);
@@ -56,6 +85,7 @@ child.stdout.on('data', (chunk) => {
       currentBucketSamples = 0;
     }
   }
+  reportProgress();
 });
 
 let stderrOutput = '';
@@ -67,6 +97,11 @@ child.stderr.on('data', (chunk) => {
 });
 
 child.on('close', (code) => {
+  if (cancelled) {
+    parentPort.postMessage({ cancelled: true });
+    return;
+  }
+
   if (code !== 0 && intermediatePeaks.length === 0) {
     const tail = stderrOutput.split('\n').slice(-5).join('\n').trim();
     parentPort.postMessage({
@@ -103,9 +138,16 @@ child.on('close', (code) => {
     peaks[i] = max;
   }
 
+  if (totalSec > 0) {
+    parentPort.postMessage({ progress: 100 });
+  }
   parentPort.postMessage({ peaksBuffer: peaks.buffer }, [peaks.buffer]);
 });
 
 child.on('error', (err) => {
+  if (cancelled) {
+    parentPort.postMessage({ cancelled: true });
+    return;
+  }
   parentPort.postMessage({ error: err.message });
 });
