@@ -11,6 +11,10 @@ contextBridge.exposeInMainWorld('clipSend', {
   // resumes where you left off. Only updates an entry already in the list.
   saveRecentState: (filePath, state) => ipcRenderer.invoke('recent:saveState', { filePath, state }),
   clearRecentFiles: () => ipcRenderer.invoke('recent:clear'),
+  // Last merge clip list and trims, offered back at startup after a real exit.
+  loadMergeSession: () => ipcRenderer.invoke('merge:loadSession'),
+  saveMergeSession: (session) => ipcRenderer.invoke('merge:saveSession', session),
+  clearMergeSession: () => ipcRenderer.invoke('merge:clearSession'),
   writeTempImage: (base64Png) => ipcRenderer.invoke('util:writeTempImage', base64Png),
   readImage: (filePath) => ipcRenderer.invoke('util:readImage', filePath),
   openSpecificFile: (filePath) => ipcRenderer.invoke('dialog:openSpecificFile', filePath),

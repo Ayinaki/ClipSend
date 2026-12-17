@@ -50,7 +50,8 @@ jest.mock('../main/store', () => ({
   getSettingsStore: () => ({
     store: mockStoreData,
     get: (key) => mockStoreData[key],
-    set: (key, value) => { mockStoreData[key] = value; }
+    set: (key, value) => { mockStoreData[key] = value; },
+    delete: (key) => { delete mockStoreData[key]; }
   }),
   getWindowStateStore: () => ({ get: () => null, set: () => {} })
 }));
@@ -185,6 +186,7 @@ beforeEach(() => {
   delete mockStoreData.defaultExportDirectory;
   delete mockStoreData.recentFiles;
   delete mockStoreData.lastExportDirectory;
+  delete mockStoreData.mergeSession;
   delete mockStoreData.maxQuality;
 });
 
@@ -217,6 +219,7 @@ describe('isValidSetting', () => {
     expect(isValidSetting('hasOwnProperty', {})).toBe(false);
     expect(isValidSetting('recentFiles', [])).toBe(false);
     expect(isValidSetting('lastExportDirectory', 'C:\\clips')).toBe(false);
+    expect(isValidSetting('mergeSession', { clips: [] })).toBe(false);
     expect(isValidSetting('maxQuality', 'yes')).toBe(false);
     expect(isValidSetting('playbackVolume', 2)).toBe(false);
     expect(isValidSetting('hwAccel', 'cuda')).toBe(false);
@@ -238,6 +241,46 @@ describe('settings:set', () => {
     expect(handler('settings:set')(null, 'maxQuality', 'yes')).toBe(false);
     expect(mockStoreData.recentFiles).toBeUndefined();
     expect(mockStoreData.maxQuality).toBeUndefined();
+  });
+});
+
+describe('merge session storage', () => {
+  const validSession = () => ({
+    version: 1,
+    clips: [{ filePath: 'C:\\clips\\a.mp4', trimIn: 0, trimOut: 10, audioOrdinal: 0 }],
+    currentClipIndex: 0,
+    exportSettings: { format: 'mp4' }
+  });
+
+  test('saves a sanitized session and loads it back', () => {
+    expect(handler('merge:saveSession')(null, validSession())).toBe(true);
+    const stored = mockStoreData.mergeSession;
+    expect(stored.clips).toHaveLength(1);
+    expect(typeof stored.savedAt).toBe('number');
+    expect(handler('merge:loadSession')()).toEqual({
+      version: 1,
+      clips: [stored.clips[0]],
+      currentClipIndex: 0,
+      exportSettings: { format: 'mp4' }
+    });
+  });
+
+  test('refuses an invalid session without touching the stored one', () => {
+    expect(handler('merge:saveSession')(null, { clips: [] })).toBe(false);
+    expect(handler('merge:saveSession')(null, { clips: [{ filePath: 'relative.mp4', trimIn: 0, trimOut: 5 }] })).toBe(false);
+    expect(mockStoreData.mergeSession).toBeUndefined();
+  });
+
+  test('load clears a corrupt stored value instead of restoring it', () => {
+    mockStoreData.mergeSession = { clips: [{ filePath: 'C:\\clips\\a.mp4', trimIn: 9, trimOut: 2 }] };
+    expect(handler('merge:loadSession')()).toBeNull();
+    expect(mockStoreData.mergeSession).toBeUndefined();
+  });
+
+  test('clear removes the stored session', () => {
+    handler('merge:saveSession')(null, validSession());
+    expect(handler('merge:clearSession')()).toBe(true);
+    expect(mockStoreData.mergeSession).toBeUndefined();
   });
 });
 

@@ -36,6 +36,7 @@ Merge Mode takes several clips, arranges them in order, and stitches them into o
 - **Per-Clip Trimming:** Trim each clip in the merge timeline independently. Drag the amber handles on a block, or select a clip and use the Set In / Set Out / Jump transport buttons. Cut-away regions are dimmed, blocks scale to their trimmed length, and the preview player honors the trims during playback and scrubbing.
 - **Continuous Playback:** The video source swaps as the playhead crosses clip boundaries. Volume and mute states carry over from clip to clip.
 - **Playback Speed:** The merge transport has its own speed dropdown, sharing one value with the Trim transport. It previews the merge at that speed and retimes the export to match. The lossless `concat` copy path cannot retime or overlay, so any speed other than 1x re-encodes (the export modal names the reason).
+- **Session Restore:** ClipSend saves the clip list, order, per-clip trims, audio track picks, dead-air cleanup, and the target size, format, resolution, and speed after each change. After a real exit, Windows shutdown, or crash, the next launch offers to restore the last merge. Each file is checked again and missing files are left out with a notice. A watermark is not part of the saved merge.
 
 ### Mode Switching
 - Switch between Trim Mode and Merge Mode without losing any state.

@@ -132,6 +132,12 @@ function redactSettings(settings) {
       return { name: name || '(unknown)' };
     });
   }
+  if (copy.mergeSession && typeof copy.mergeSession === 'object') {
+    // Report the size of the remembered merge, never its clip names or paths.
+    copy.mergeSession = {
+      clips: Array.isArray(copy.mergeSession.clips) ? copy.mergeSession.clips.length : 0
+    };
+  }
   if (typeof copy.defaultExportDirectory === 'string' && copy.defaultExportDirectory.trim()) {
     copy.defaultExportDirectory = redactPath(copy.defaultExportDirectory);
   }

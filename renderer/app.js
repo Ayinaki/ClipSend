@@ -37,6 +37,7 @@ import { createOnboardingController } from './onboarding.js';
 import { createUndoManager } from './utils/undo-manager.js';
 import { enhanceAllSelects, refreshSelect, placePopupMenu, attachPopupDismiss } from './utils/dropdown.js';
 import { audioTracksForClip, normalizeClipAudioOrdinal, audioTrackLabel } from './merge-audio.js';
+import { reconcileSavedMerge } from './utils/merge-session.js';
 import { normalizeWatermarkText, wrapWatermarkText } from './utils/watermark-text.js';
 import { ALLOWED_EXTENSIONS } from './video-extensions.js';
 import { DEFAULT_BINDINGS, matchAction, bindingLabel, valueToBinding } from './utils/keymap.js';
@@ -873,11 +874,13 @@ document.addEventListener('DOMContentLoaded', () => {
     invalidateExportPlan();
     syncExportControlsForFormat();
     updateMergeEstimate();
+    scheduleMergeSessionSave();
   });
 
   customSizeInput?.addEventListener('input', () => {
     invalidateExportPlan();
     updateMergeEstimate();
+    scheduleMergeSessionSave();
   });
 
   function clearExportPlan() {
@@ -973,6 +976,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   resolutionSelect.addEventListener('change', invalidateExportPlan);
+  resolutionSelect.addEventListener('change', scheduleMergeSessionSave);
 
   function showWarnings(warnings) {
     lastWarnings = warnings || [];
@@ -1029,6 +1033,7 @@ document.addEventListener('DOMContentLoaded', () => {
       invalidateExportPlan();
       syncExportControlsForFormat();
       updateMergeEstimate();
+      scheduleMergeSessionSave();
     });
   }
 
@@ -2789,6 +2794,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Escape used to hide the review modal without clearing pendingDeadAir,
       // leaving stale red bands and an Apply that could still fire later.
       if (pendingDeadAir) closeDeadAirReview();
+      if (pendingRestoreSession) closeRestorePrompt(true);
       closeAllModals();
     }
   });
@@ -3566,6 +3572,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mergePlayer.setClips(mergeClips);
     updateMergeAudioPicker(mergePlayer.currentClipIndex);
     updateMergeTrimDisplay();
+    scheduleMergeSessionSave();
   }
 
   /** Select a merge clip and open the shared audio picker on it. */
@@ -4268,6 +4275,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (mergeSpeedSelect && mergeSpeedSelect.value !== asText) mergeSpeedSelect.value = asText;
     if (speedSelect && speedSelect.value !== asText) speedSelect.value = asText;
     updateMergeEstimate(); // the merged size follows the sped-up duration
+    scheduleMergeSessionSave();
   }
   speedSelect?.addEventListener('change', (e) => {
     setPlaybackSpeed(e.target.value);
@@ -4939,8 +4947,177 @@ document.addEventListener('DOMContentLoaded', () => {
     await handleSystemOpenPaths(paths);
   });
 
+  // --- Merge session autosave and recovery ---
+  // Setting up a multi-clip merge takes real time, so the clip list and its
+  // trims are saved after each edit. On launch, offer to restore the last one:
+  // closing the window hides to the tray, so this only appears after a real
+  // exit, a Windows shutdown, or a crash.
+  const restoreMergeModal = document.getElementById('restore-merge-modal');
+  const restoreMergeSummary = document.getElementById('restore-merge-summary');
+  const restoreMergeYesBtn = document.getElementById('restore-merge-yes-btn');
+  const restoreMergeFreshBtn = document.getElementById('restore-merge-fresh-btn');
+  const closeRestoreMergeBtn = document.getElementById('close-restore-merge-btn');
+  let mergeSessionReady = false;
+  let mergeSessionSaveTimer = null;
+  let pendingRestoreSession = null;
+
+  function captureMergeSessionState() {
+    const exportSettings = {};
+    if (presetSelect && presetSelect.value) exportSettings.presetId = presetSelect.value;
+    if (formatSelect && formatSelect.value) exportSettings.format = formatSelect.value;
+    if (resolutionSelect && resolutionSelect.value) exportSettings.resolution = resolutionSelect.value;
+    if (exportState && Number.isFinite(exportState.playbackSpeed)) exportSettings.speed = exportState.playbackSpeed;
+    if (customSizeInput && customSizeInput.value !== '' && Number.isFinite(Number(customSizeInput.value))) {
+      exportSettings.customSize = Number(customSizeInput.value);
+    }
+    return {
+      clips: mergeClips.map(clip => {
+        const saved = {
+          filePath: clip.filePath,
+          trimIn: typeof clip.trimIn === 'number' ? clip.trimIn : 0,
+          trimOut: typeof clip.trimOut === 'number' ? clip.trimOut : ((clip.mediaInfo && clip.mediaInfo.duration) || 0),
+          audioOrdinal: normalizeClipAudioOrdinal(clip)
+        };
+        if (Array.isArray(clip.segments) && clip.segments.length > 0) {
+          saved.segments = clip.segments.map(segment => {
+            const copy = { startSec: segment.startSec, endSec: segment.endSec };
+            if (Number.isFinite(Number(segment.fadeInSec))) copy.fadeInSec = Number(segment.fadeInSec);
+            if (Number.isFinite(Number(segment.fadeOutSec))) copy.fadeOutSec = Number(segment.fadeOutSec);
+            return copy;
+          });
+        }
+        if (clip.deadAirRemoved) saved.deadAirRemoved = true;
+        if (typeof clip.deadAirPaddingSec === 'number') saved.deadAirPaddingSec = clip.deadAirPaddingSec;
+        return saved;
+      }),
+      currentClipIndex: mergePlayer ? mergePlayer.currentClipIndex : 0,
+      exportSettings
+    };
+  }
+
+  /** Debounced: clip edits fire on every drag frame, the store write should not. */
+  function scheduleMergeSessionSave() {
+    if (!mergeSessionReady) return;
+    if (mergeSessionSaveTimer) clearTimeout(mergeSessionSaveTimer);
+    mergeSessionSaveTimer = setTimeout(() => {
+      mergeSessionSaveTimer = null;
+      if (!mergeSessionReady) return;
+      if (mergeClips.length === 0) {
+        if (window.clipSend.clearMergeSession) window.clipSend.clearMergeSession();
+      } else if (window.clipSend.saveMergeSession) {
+        window.clipSend.saveMergeSession(captureMergeSessionState());
+      }
+    }, 600);
+  }
+
+  async function restoreMergeSession(saved) {
+    if (!saved || !Array.isArray(saved.clips) || saved.clips.length === 0) return;
+    const paths = saved.clips.map(clip => clip.filePath);
+    beginClipProbe();
+    let result = null;
+    try {
+      result = await window.clipSend.openSpecificMultipleFiles(paths);
+    } catch (err) {
+      result = { success: false, error: err.message };
+    } finally {
+      endClipProbe();
+    }
+    if (!result || !result.success || !Array.isArray(result.clips)) {
+      showErrorDialog(
+        (result && result.error) || 'The files from your last merge could not be opened, so there is nothing to restore.',
+        { title: 'Merge not restored' }
+      );
+      if (window.clipSend.clearMergeSession) window.clipSend.clearMergeSession();
+      return;
+    }
+
+    const reconciled = reconcileSavedMerge(saved, result.clips);
+    if (reconciled.clips.length === 0) {
+      showErrorDialog('The files from your last merge could not be found, so there was nothing to restore.', { title: 'Merge not restored' });
+      if (window.clipSend.clearMergeSession) window.clipSend.clearMergeSession();
+      return;
+    }
+
+    if (!currentMergeMode) modeMergeBtn?.click();
+    const settings = saved.exportSettings && typeof saved.exportSettings === 'object' ? saved.exportSettings : {};
+    const hasOption = (select, value) => !!select && Array.from(select.options).some(option => option.value === value);
+    if (hasOption(formatSelect, settings.format)) formatSelect.value = settings.format;
+    if (hasOption(presetSelect, settings.presetId)) presetSelect.value = settings.presetId;
+    if (Number.isFinite(Number(settings.customSize)) && customSizeInput) {
+      customSizeInput.value = String(Number(settings.customSize));
+    }
+    if (Number.isFinite(Number(settings.speed))) setPlaybackSpeed(Number(settings.speed));
+
+    mergeClips = reconciled.clips;
+    if (mergePlayer) {
+      const savedIndex = Number(saved.currentClipIndex);
+      mergePlayer.currentClipIndex = Number.isInteger(savedIndex)
+        ? Math.max(0, Math.min(savedIndex, mergeClips.length - 1))
+        : 0;
+    }
+    updateMergeUI();
+    // The resolution list is rebuilt from the first restored clip inside
+    // updateMergeUI, so the saved pick goes on afterwards.
+    if (hasOption(resolutionSelect, settings.resolution)) resolutionSelect.value = settings.resolution;
+    syncExportControlsForFormat();
+    updateMergeEstimate();
+
+    if (reconciled.missing > 0) {
+      const label = reconciled.missing === 1 ? 'file' : 'files';
+      toast(`Restored last merge. ${reconciled.missing} ${label} could not be found and was left out.`, 'info');
+    } else {
+      toast('Last merge restored', 'success');
+    }
+  }
+
+  function closeRestorePrompt(clearSaved) {
+    pendingRestoreSession = null;
+    closeModal(restoreMergeModal);
+    if (clearSaved && window.clipSend.clearMergeSession) window.clipSend.clearMergeSession();
+    mergeSessionReady = true;
+  }
+
+  async function offerMergeRestore() {
+    let saved = null;
+    try {
+      if (window.clipSend.loadMergeSession) saved = await window.clipSend.loadMergeSession();
+    } catch (err) {
+      saved = null;
+    }
+    if (!saved || !Array.isArray(saved.clips) || saved.clips.length === 0 || mergeClips.length > 0) {
+      mergeSessionReady = true;
+      return;
+    }
+    pendingRestoreSession = saved;
+    const count = saved.clips.length;
+    if (restoreMergeSummary) {
+      restoreMergeSummary.textContent = `ClipSend still has your last merge of ${count} clip${count === 1 ? '' : 's'}. Restore it to pick up where you left off.`;
+    }
+    openModal(restoreMergeModal);
+    restoreMergeYesBtn?.focus();
+  }
+
+  restoreMergeYesBtn?.addEventListener('click', async () => {
+    const saved = pendingRestoreSession;
+    restoreMergeYesBtn.disabled = true;
+    restoreMergeFreshBtn.disabled = true;
+    try {
+      closeRestorePrompt(false);
+      if (saved) await restoreMergeSession(saved);
+    } finally {
+      restoreMergeYesBtn.disabled = false;
+      restoreMergeFreshBtn.disabled = false;
+    }
+  });
+  restoreMergeFreshBtn?.addEventListener('click', () => closeRestorePrompt(true));
+  closeRestoreMergeBtn?.addEventListener('click', () => closeRestorePrompt(true));
+  restoreMergeModal?.addEventListener('click', (e) => {
+    if (e.target === restoreMergeModal) closeRestorePrompt(true);
+  });
+
   // Initial call to set empty states correctly
   updateMergeUI();
+  offerMergeRestore();
 
   // --- Auto Updater UI ---
   const updateBadgeBtn = document.getElementById('update-badge-btn');

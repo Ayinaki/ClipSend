@@ -71,6 +71,22 @@ describe('buildDiagnosticsReport', () => {
     expect(_internals.redactSettings({ recentFiles: [{ path: 'C:\\' }] }).recentFiles).toEqual([{ name: '[set]' }]);
   });
 
+  test('summarizes a saved merge session without clip paths or names', () => {
+    const settings = {
+      mergeSession: {
+        version: 1,
+        savedAt: 123,
+        clips: [{ filePath: 'C:\\Users\\ayin\\secret.mp4', trimIn: 0, trimOut: 5 }],
+        currentClipIndex: 0
+      }
+    };
+    const redacted = _internals.redactSettings(settings);
+    expect(redacted.mergeSession).toEqual({ clips: 1 });
+    expect(JSON.stringify(redacted)).not.toContain('secret.mp4');
+    expect(JSON.stringify(redacted)).not.toContain('ayin');
+    expect(settings.mergeSession.clips[0].filePath).toBe('C:\\Users\\ayin\\secret.mp4');
+  });
+
   test('truncates an over-long block and says how much was dropped', () => {
     const encoders = Array.from({ length: 250 }, (_, i) => `V..... encoder_${i}`).join('\n');
     const report = buildDiagnosticsReport({ ffmpegEncoders: encoders });
