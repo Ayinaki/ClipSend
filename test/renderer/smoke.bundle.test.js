@@ -2072,6 +2072,8 @@ describe('built renderer bundle (smoke)', () => {
       return false;
     });
     document.getElementById('setting-export-dir').value = 'C:\\Exports';
+    document.dispatchEvent(new window.CustomEvent('exportdirchange'));
+    expect(document.getElementById('batch-queue-destination').textContent).toBe('Jobs save to: C:\\Exports');
     document.querySelector('#batch-queue-panel .collapsible-header').click();
     await flushAsync();
     expect(document.getElementById('batch-queue-panel').classList.contains('collapsed')).toBe(false);
@@ -2128,6 +2130,90 @@ describe('built renderer bundle (smoke)', () => {
     document.getElementById('batch-clear-btn').click();
     expect(document.querySelectorAll('#batch-queue-list .batch-queue-item')).toHaveLength(0);
     expect(document.getElementById('batch-queue-empty')).toBeTruthy();
+  });
+
+  test('Export Queue retries a CPU fallback and restarts cleanly after Cancel Current', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.getSetting.mockImplementation(async (key) => {
+      if (key === 'hasSeenOnboarding') return true;
+      if (key === 'defaultExportDirectory') return 'C:\\Exports';
+      return false;
+    });
+    window.clipSend.calculatePlan = jest.fn(async ({ settings }) => ({
+      success: true,
+      plan: {
+        outputFormat: settings.outputFormat || 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: settings.targetSizeMB,
+        clipDuration: 10, estimatedSizeMB: 1
+      }
+    }));
+    const exportCalls = [];
+    let firstJobAttempts = 0;
+    let releaseSecondJob = null;
+    window.clipSend.startExport = jest.fn(async ({ settings }) => {
+      exportCalls.push({ target: settings.targetSizeMB, hwAccel: settings.hwAccel });
+      if (settings.targetSizeMB === 20) {
+        if (firstJobAttempts++ === 0) return { success: false, fallbackToCpu: true, error: 'Hardware encoder failed.' };
+        return { success: true, filePath: 'C:\\Exports\\clip-20.mp4', finalSizeMB: '1.0' };
+      }
+      if (settings.targetSizeMB === 50) {
+        return new Promise(resolve => { releaseSecondJob = resolve; });
+      }
+      return { success: true, filePath: `C:\\Exports\\clip-${settings.targetSizeMB}.mp4`, finalSizeMB: '1.0' };
+    });
+    window.clipSend.cancelExport = jest.fn(() => {
+      if (releaseSecondJob) {
+        const resolve = releaseSecondJob;
+        releaseSecondJob = null;
+        resolve({ success: false, cancelled: true });
+      }
+    });
+
+    await flushAsync();
+    expect(document.getElementById('batch-add-btn').disabled).toBe(false);
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 1; i++) {
+      await flushAsync();
+    }
+    const preset = document.getElementById('preset-select');
+    for (const value of ['discord-nitro-basic', 'discord-nitro']) {
+      const countBefore = document.querySelectorAll('#batch-queue-list .batch-queue-item').length;
+      preset.value = value;
+      preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+      document.getElementById('batch-add-btn').click();
+      for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < countBefore + 1; i++) {
+        await flushAsync();
+      }
+    }
+    let rows = Array.from(document.querySelectorAll('#batch-queue-list .batch-queue-item'));
+    expect(rows).toHaveLength(3);
+    expect(rows[2].querySelector('.batch-queue-item-label').textContent).toBe('dead-air-source.mp4 - MP4 - 1000 MB');
+
+    document.getElementById('batch-start-btn').click();
+    for (let i = 0; i < 40 && exportCalls.length < 3; i++) await flushAsync();
+    expect(exportCalls).toHaveLength(3);
+    expect(exportCalls[0].target).toBe(20);
+    expect(exportCalls[1]).toMatchObject({ target: 20, hwAccel: 'cpu' });
+    expect(exportCalls[2].target).toBe(50);
+    expect(document.getElementById('batch-cancel-btn').style.display).not.toBe('none');
+
+    document.getElementById('batch-cancel-btn').click();
+    for (let i = 0; i < 40 && document.getElementById('batch-start-btn').disabled; i++) await flushAsync();
+    expect(window.clipSend.cancelExport).toHaveBeenCalledTimes(1);
+    const rowState = (row) => row.className.replace('batch-queue-item', '').trim();
+    rows = Array.from(document.querySelectorAll('#batch-queue-list .batch-queue-item'));
+    expect(rows.map(rowState)).toEqual(['done', 'cancelled', 'queued']);
+    expect(Array.from(document.querySelectorAll('.toast-container .toast')).pop().textContent).toBe('Queue stopped.');
+
+    expect(document.getElementById('batch-start-btn').disabled).toBe(false);
+    document.getElementById('batch-start-btn').click();
+    const thirdRow = () => document.querySelectorAll('#batch-queue-list .batch-queue-item')[2];
+    for (let i = 0; i < 40 && thirdRow() && !thirdRow().classList.contains('done'); i++) await flushAsync();
+    expect(exportCalls.map(call => call.target)).toEqual([20, 20, 50, 1000]);
+    rows = Array.from(document.querySelectorAll('#batch-queue-list .batch-queue-item'));
+    expect(rows[2].classList.contains('done')).toBe(true);
+    expect(Array.from(document.querySelectorAll('.toast-container .toast')).pop().textContent).toBe('Queue finished: 1 exported.');
+    expect(document.getElementById('export-saved-to').textContent).toContain('clip-1000.mp4');
   });
 
   test('Start Queue asks for a default export folder instead of prompting per file', async () => {

@@ -112,7 +112,7 @@ describe('batch queue', () => {
     expect(queue.cancelCurrent()).toBe(true);
     finishCurrent();
     const summary = await run;
-    expect(summary).toMatchObject({ total: 2, cancelled: 1, queued: 1, done: 0 });
+    expect(summary).toMatchObject({ total: 1, cancelled: 1, queued: 0, done: 0 });
     expect(queue.getJobs().map(job => job.status)).toEqual(['cancelled', 'queued']);
     expect(queue.isRunning()).toBe(false);
     cancelled.push(...queue.getJobs());
@@ -128,7 +128,32 @@ describe('batch queue', () => {
     queue.add({ label: 'two' });
     const summary = await queue.start();
     expect(calls).toEqual(['one']);
-    expect(summary).toMatchObject({ cancelled: 1, queued: 1 });
+    expect(summary).toMatchObject({ cancelled: 1, queued: 0 });
+    expect(summarizeQueueJobs(queue.getJobs())).toMatchObject({ cancelled: 1, queued: 1 });
+  });
+
+  test('a restarted run summarizes only the jobs it ran', async () => {
+    let finishCurrent;
+    const queue = createBatchQueue({
+      runJob: (job, ctx) => {
+        if (job.label === 'one') {
+          return new Promise(resolve => { finishCurrent = () => resolve({ status: 'cancelled' }); });
+        }
+        return Promise.resolve({ status: 'done', filePath: 'C:\\out\\two.mp4' });
+      }
+    });
+    queue.add({ label: 'one' });
+    queue.add({ label: 'two' });
+    const firstRun = queue.start();
+    await flush();
+    queue.cancelCurrent();
+    finishCurrent();
+    const firstSummary = await firstRun;
+    expect(firstSummary).toMatchObject({ total: 1, cancelled: 1, done: 0, failed: 0, queued: 0 });
+
+    const secondSummary = await queue.start();
+    expect(secondSummary).toMatchObject({ total: 1, done: 1, failed: 0, cancelled: 0, queued: 0 });
+    expect(queue.getJobs().map(job => job.status)).toEqual(['cancelled', 'done']);
   });
 
   test('caps the queue, removes finished jobs, and returns snapshots', async () => {

@@ -121,6 +121,7 @@ export function createBatchQueue({ runJob, onChange } = {}) {
   }
 
   async function runLoop() {
+    const runSummary = { total: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
     try {
       while (!cancelRequested) {
         const job = jobs.find(j => j.status === 'queued');
@@ -153,6 +154,8 @@ export function createBatchQueue({ runJob, onChange } = {}) {
           job.error = 'Export failed.';
         }
 
+        runSummary.total++;
+        runSummary[job.status]++;
         emit();
         // A cancelled job stops the queue; remaining queued jobs stay queued
         // so the user can start the rest later. Failed jobs do not stop it.
@@ -164,7 +167,7 @@ export function createBatchQueue({ runJob, onChange } = {}) {
       cancelRequested = false;
       emit();
     }
-    return summarizeQueueJobs(jobs);
+    return runSummary;
   }
 
   /** Start the next queued job sequence. Returns a summary promise, or null. */
