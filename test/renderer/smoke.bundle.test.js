@@ -2321,5 +2321,160 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.startExport).not.toHaveBeenCalled();
     expect(document.querySelector('#batch-queue-list .batch-queue-item').classList.contains('queued')).toBe(true);
   });
+
+  test('Export Queue joins a multi-range Trim job through merge:export', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.getSetting.mockImplementation(async (key) => {
+      if (key === 'hasSeenOnboarding') return true;
+      if (key === 'defaultExportDirectory') return 'C:\\Exports';
+      return false;
+    });
+    document.getElementById('setting-export-dir').value = 'C:\\Exports';
+    window.clipSend.detectDeadAir.mockResolvedValue({
+      success: true,
+      result: {
+        segments: [{ startSec: 2, endSec: 5 }, { startSec: 7, endSec: 9 }],
+        gaps: [{ startSec: 5, endSec: 7 }],
+        removedSec: 2,
+        hasSilence: true,
+        allSilent: false
+      }
+    });
+    document.getElementById('remove-dead-air-btn').click();
+    await flushAsync();
+    document.getElementById('dead-air-apply-btn').click();
+    await flushAsync();
+    expect(document.getElementById('multi-trim-enable').checked).toBe(true);
+
+    window.clipSend.calculatePlan = jest.fn(async ({ settings, trimIn, trimOut }) => ({
+      success: true,
+      plan: {
+        outputFormat: settings.outputFormat || 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: settings.targetSizeMB,
+        audioBitrateKbps: 128, clipDuration: (trimOut - trimIn) || 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.getTempPath = jest.fn(async () => 'C:\\Temp');
+    window.clipSend.resolveMergeDestination = jest.fn(async () => 'C:\\out-merged.mp4');
+    window.clipSend.startExport = jest.fn(async ({ outputPath }) => ({
+      success: true, filePath: outputPath, finalSizeMB: '0.1'
+    }));
+    window.clipSend.startMerge = jest.fn(async () => ({
+      success: true, filePath: 'C:\\out-merged.mp4', finalSizeMB: '0.2', strategy: 'concat_demuxer'
+    }));
+    window.clipSend.cleanupFiles = jest.fn(async () => ({}));
+
+    expect(document.getElementById('batch-add-btn').disabled).toBe(false);
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 1; i++) {
+      await flushAsync();
+    }
+    expect(document.querySelector('.batch-queue-item-label').textContent)
+      .toBe('dead-air-source.mp4 (2 ranges) - MP4 - 20 MB');
+
+    document.getElementById('batch-start-btn').click();
+    for (let i = 0; i < 40 && document.getElementById('export-modal').style.display !== 'flex'; i++) {
+      await flushAsync();
+    }
+
+    expect(window.clipSend.startExport).toHaveBeenCalledTimes(2);
+    const segmentPaths = window.clipSend.startExport.mock.calls.map(call => call[0].outputPath);
+    for (const segmentPath of segmentPaths) {
+      expect(segmentPath.startsWith('C:\\Temp\\clipsend-seg-')).toBe(true);
+    }
+    expect(window.clipSend.startMerge).toHaveBeenCalledTimes(1);
+    const [mergePaths, mergeDest, mergeTrims, mergeOptions] = window.clipSend.startMerge.mock.calls[0];
+    expect(mergePaths).toEqual(segmentPaths);
+    expect(mergeDest).toBe('C:\\out-merged.mp4');
+    expect(mergeTrims).toEqual([]);
+    expect(mergeOptions).toMatchObject({ skipConvert: true, format: 'mp4' });
+    expect(window.clipSend.cleanupFiles).toHaveBeenCalledWith(segmentPaths);
+    expect(document.querySelector('.batch-queue-item').classList.contains('done')).toBe(true);
+    expect(document.getElementById('export-saved-to').textContent).toContain('out-merged.mp4');
+  });
+
+  test('Export Queue runs jobs from two clips and a Merge job in one queue', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.getSetting.mockImplementation(async (key) => {
+      if (key === 'hasSeenOnboarding') return true;
+      if (key === 'defaultExportDirectory') return 'C:\\Exports';
+      return false;
+    });
+    document.getElementById('setting-export-dir').value = 'C:\\Exports';
+    window.clipSend.calculatePlan = jest.fn(async ({ settings, trimIn, trimOut }) => ({
+      success: true,
+      plan: {
+        outputFormat: settings.outputFormat || 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: settings.targetSizeMB,
+        audioBitrateKbps: 128, clipDuration: (trimOut - trimIn) || 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.startExport = jest.fn(async ({ mediaInfo }) => ({
+      success: true, filePath: `C:\\Exports\\${mediaInfo.filePath.replace('.mp4', '-out.mp4')}`, finalSizeMB: '0.5'
+    }));
+    window.clipSend.startMerge = jest.fn(async () => ({
+      success: true, filePath: 'C:\\Exports\\merged-out.mp4', finalSizeMB: '1.2', strategy: 'concat_demuxer'
+    }));
+
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 1; i++) {
+      await flushAsync();
+    }
+
+    window.clipSend.openFile = jest.fn(async () => ({
+      success: true,
+      mediaInfo: {
+        filePath: 'second-clip.mp4',
+        width: 1280,
+        height: 720,
+        duration: 8,
+        frameRate: 30,
+        videoDuration: 8,
+        audioTracks: [{ audioOrdinal: 0, codec: 'aac', channels: 2, language: 'und', title: '', startSec: 0, durationSec: 8 }]
+      }
+    }));
+    document.getElementById('open-file-btn').click();
+    await flushAsync();
+    const video = document.getElementById('main-video');
+    Object.defineProperty(video, 'duration', { value: 8, configurable: true });
+    video.dispatchEvent(new window.Event('loadedmetadata'));
+    await flushAsync();
+
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 2; i++) {
+      await flushAsync();
+    }
+
+    await loadMergeClips();
+    expect(document.getElementById('batch-add-btn').textContent).toBe('Add Merge to Queue');
+    expect(document.getElementById('batch-add-btn').disabled).toBe(false);
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 3; i++) {
+      await flushAsync();
+    }
+
+    const labels = Array.from(document.querySelectorAll('.batch-queue-item-label')).map(el => el.textContent);
+    expect(labels).toEqual([
+      'dead-air-source.mp4 - MP4 - 20 MB',
+      'second-clip.mp4 - MP4 - 20 MB',
+      'Merge of 2 clips - MP4 - 20 MB'
+    ]);
+
+    document.getElementById('batch-start-btn').click();
+    for (let i = 0; i < 40 && document.getElementById('export-modal').style.display !== 'flex'; i++) {
+      await flushAsync();
+    }
+
+    expect(window.clipSend.startExport.mock.calls.map(call => call[0].mediaInfo.filePath))
+      .toEqual(['dead-air-source.mp4', 'second-clip.mp4']);
+    expect(window.clipSend.startMerge).toHaveBeenCalledTimes(1);
+    const [filePaths, outputPath, trims, options] = window.clipSend.startMerge.mock.calls[0];
+    expect(filePaths).toEqual(['C:\\replay-a.mp4', 'C:\\replay-b.mp4']);
+    expect(outputPath).toBeUndefined();
+    expect(trims).toHaveLength(2);
+    expect(options).toMatchObject({ format: 'mp4', targetSizeMB: 20, totalDurationSec: 90 });
+    expect(Array.from(document.querySelectorAll('.batch-queue-item')).every(row => row.classList.contains('done'))).toBe(true);
+    expect(document.getElementById('export-saved-to').textContent).toContain('merged-out.mp4');
+  });
 });
 

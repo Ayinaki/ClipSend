@@ -18,6 +18,7 @@ import {
   buildMergeDestination,
   buildMergeTrims,
   buildMergeOptions,
+  buildMergeModeOptions,
   summarizeResults,
   describeMergeStrategy,
   trimPlanWindow,
@@ -122,6 +123,9 @@ document.addEventListener('DOMContentLoaded', () => {
     trim: createUndoManager(50),
     merge: createUndoManager(50)
   };
+  // Assigned once the queue panel is wired below. Kept here so startup UI sync
+  // (updateMergeUI calls refreshBatchQueueControls) can bail out safely.
+  let batchQueue = null;
   const activeUndo = () => undoHistory[currentMergeMode ? 'merge' : 'trim'];
   const captureCurrentState = () => (currentMergeMode ? captureMergeState() : captureTrimState());
 
@@ -1908,7 +1912,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.clipSend.onExportProgress((data) => {
     let { percent, status } = data;
-    if (batchQueue.isRunning()) batchQueue.reportProgress(percent);
+    if (batchQueue && batchQueue.isRunning()) batchQueue.reportProgress(percent);
 
     if (exportProgressState.isActive && exportProgressState.totalSegments > 1) {
       const segDur = exportProgressState.durations[exportProgressState.segmentIndex];
@@ -3665,6 +3669,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateMergeAudioPicker(mergePlayer.currentClipIndex);
     updateMergeTrimDisplay();
     scheduleMergeSessionSave();
+    refreshBatchQueueControls();
   }
 
   /** Select a merge clip and open the shared audio picker on it. */
@@ -4909,11 +4914,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return sum + keptDurationForClip(c, tin, tout);
       }, 0);
 
-      const result = await window.clipSend.startMerge(filePaths, undefined, trims, {
-        format: exportFormat,
+      const result = await window.clipSend.startMerge(filePaths, undefined, trims, buildMergeModeOptions({
+        outputFormat: exportFormat,
         resolution: exportResolution,
-        // A merged GIF cannot honor a byte cap, so do not send one.
-        targetSizeMB: exportFormat === 'gif' ? null : exportTargetSizeMB,
+        targetSizeMB: exportTargetSizeMB,
         totalDurationSec: keptDurationSec,
         // The transport speed applies to the merged export too: the merge
         // retimes the joined output (setpts/atempo) instead of taking the
@@ -4926,7 +4930,7 @@ document.addEventListener('DOMContentLoaded', () => {
         volume: playbackVolume(),
         // Cleaned merge clips get short edge ramps on every kept range.
         audioEdgeFadeSec: mergeEdgeFadeSec()
-      });
+      }));
       
       if (!result) {
         // Cancelled via save dialog
@@ -4968,6 +4972,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.clipSend.onMergeProgress((data) => {
     const { percent, status } = data;
+    if (batchQueue && batchQueue.isRunning()) batchQueue.reportProgress(percent);
     // Drive the shared titlebar progress cluster (same as trim exports).
     progressUI.setPercent(percent, status);
     progressUI.enableCancel();
@@ -5494,29 +5499,243 @@ document.addEventListener('DOMContentLoaded', () => {
   let addingToQueue = false;
   let queueStarting = false;
 
-  async function runQueuedTrimJob(job, ctx) {
+  function trimQueueJobSegments(job) {
+    if (Array.isArray(job.segments) && job.segments.length > 0) {
+      return job.segments.map(seg => ({
+        in: seg.in,
+        out: seg.out,
+        ...(seg.fadeInSec != null ? { fadeInSec: seg.fadeInSec } : {}),
+        ...(seg.fadeOutSec != null ? { fadeOutSec: seg.fadeOutSec } : {})
+      }));
+    }
+    return [{ in: job.trimIn, out: job.trimOut }];
+  }
+
+  async function runQueuedTrimJob(job, ctx, fallback = false) {
     if (!job || !job.mediaInfo || !job.settings) {
       return { status: 'failed', error: 'This queued job is missing its export data.' };
     }
-    const args = {
-      mediaInfo: job.mediaInfo,
-      trimIn: job.trimIn,
-      trimOut: job.trimOut,
-      settings: job.settings
-    };
-    let result = await window.clipSend.startExport(args);
-    let outcome = classifyExportResult(result);
-    if (outcome === 'cpu-fallback') {
-      if (ctx && ctx.isCancelled()) return { status: 'cancelled' };
-      // Same fallback as a normal trim export, rebuilt from the snapshot
-      // instead of the live controls so the queue job keeps its own settings.
-      result = await window.clipSend.startExport({
-        ...args,
-        settings: { ...job.settings, hwAccel: 'cpu' }
-      });
-      outcome = classifyExportResult(result);
+    if (ctx && ctx.isCancelled()) return { status: 'cancelled' };
+
+    const segments = trimQueueJobSegments(job);
+    const settings = job.settings;
+    const outputFormat = settings.outputFormat || 'mp4';
+    const isMulti = segments.length > 1;
+
+    // Single-range jobs keep the original path: main recomputes the plan from
+    // the snapshot settings, and a hardware failure retries with CPU.
+    if (!isMulti && !fallback) {
+      const args = {
+        mediaInfo: job.mediaInfo,
+        trimIn: segments[0].in,
+        trimOut: segments[0].out,
+        settings
+      };
+      let result = await window.clipSend.startExport(args);
+      let outcome = classifyExportResult(result);
+      if (outcome === 'cpu-fallback') {
+        if (ctx && ctx.isCancelled()) return { status: 'cancelled' };
+        result = await window.clipSend.startExport({
+          ...args,
+          settings: { ...settings, hwAccel: 'cpu' }
+        });
+        outcome = classifyExportResult(result);
+      }
+      if (outcome === 'success') {
+        return {
+          status: 'done',
+          filePath: result.filePath,
+          sizeMB: result.finalSizeMB,
+          warning: result.warning || null
+        };
+      }
+      if (outcome === 'cancelled' || outcome === 'dismissed') return { status: 'cancelled' };
+      return { status: 'failed', error: (result && result.error) || 'Export failed.' };
     }
-    if (outcome === 'success') {
+
+    // Multi-range and CPU-fallback jobs follow the same loop as the
+    // interactive multi-trim export: plan each range from the snapshot, join
+    // temp segments for merged/MP3 output, or write one file per range for a
+    // separate export. Base plan was captured when the job was added.
+    const basePlan = job.basePlan;
+    if (!basePlan) {
+      return { status: 'failed', error: 'This queued job is missing its export plan. Remove it and add it again.' };
+    }
+    const { isMp3, exportMode, isMerged } = resolveExportMode({
+      outputFormat,
+      isMultiTrim: isMulti,
+      selectedMode: job.exportMode || 'separate'
+    });
+    const preset = {
+
+      mode: basePlan.crfValue !== undefined ? 'auto' : 'size-limit',
+      sizeMB: basePlan.targetSizeMB,
+      crfValue: basePlan.crfValue,
+      isCustom: false
+    };
+    let generatedTempFiles = [];
+    let mergedFinalDest = null;
+    const cleanupTemps = async () => {
+      if (generatedTempFiles.length === 0) return;
+      try { await window.clipSend.cleanupFiles(generatedTempFiles); } catch (e) { /* best effort */ }
+      generatedTempFiles = [];
+    };
+    const releaseDest = async () => {
+      if (!mergedFinalDest) return;
+      try { await window.clipSend.releaseMergeDestination(mergedFinalDest); } catch (e) { /* best effort */ }
+      mergedFinalDest = null;
+    };
+
+    try {
+      if (isMerged) {
+        mergedFinalDest = await window.clipSend.resolveMergeDestination(
+          buildMergeDestination({ mediaInfo: job.mediaInfo, plan: basePlan })
+        );
+        if (!mergedFinalDest) return { status: 'cancelled' };
+      }
+
+      const segmentResults = [];
+      let segPlan = null;
+      let totalSegmentDurationSec = 0;
+      for (let i = 0; i < segments.length; i++) {
+        if (ctx && ctx.isCancelled()) {
+          await cleanupTemps();
+          await releaseDest();
+          return { status: 'cancelled' };
+        }
+        const seg = segments[i];
+        const edgeFades = cleanupSegmentEdgeFades(seg, job.deadAirPaddingSec);
+        const segSettings = buildSegmentSettings({
+          basePlan,
+          preset,
+          isMp3,
+          exportMode,
+          fallback,
+          context: {
+            ...settings,
+            hwAccel: fallback ? 'cpu' : settings.hwAccel,
+            outputFormat
+          }
+        });
+        segSettings.audioEdgeFadeInSec = edgeFades.inSec;
+        segSettings.audioEdgeFadeOutSec = edgeFades.outSec;
+        const planResult = await window.clipSend.calculatePlan({
+          mediaInfo: job.mediaInfo,
+          trimIn: seg.in,
+          trimOut: seg.out,
+          settings: segSettings
+        });
+        if (!planResult || !planResult.success) {
+          throw new Error(`Plan generation failed for range ${i + 1}: ${(planResult && planResult.error) || 'unknown error'}`);
+        }
+        segPlan = planResult.plan;
+        let segOutputPath = null;
+        if (isMerged) {
+          const tempDir = await window.clipSend.getTempPath();
+          segOutputPath = segmentOutputPath({ tempDir, index: i, outputFormat: segPlan.outputFormat });
+          generatedTempFiles.push(segOutputPath);
+        }
+        const result = await window.clipSend.startExport({
+          mediaInfo: job.mediaInfo,
+          trimIn: seg.in,
+          trimOut: seg.out,
+          settings: segSettings,
+          outputPath: segOutputPath
+        });
+        const outcome = classifyExportResult(result);
+        if (outcome === 'dismissed' || outcome === 'cancelled') {
+          await cleanupTemps();
+          await releaseDest();
+          return { status: 'cancelled' };
+        }
+        if (outcome === 'cpu-fallback') {
+          await cleanupTemps();
+          await releaseDest();
+          if (fallback) return { status: 'failed', error: 'Hardware encoding failed again on the CPU retry.' };
+          if (ctx && ctx.isCancelled()) return { status: 'cancelled' };
+          return runQueuedTrimJob(job, ctx, true);
+        }
+        if (outcome === 'failed') {
+          await cleanupTemps();
+          await releaseDest();
+          throw new Error((result && result.error) || 'Export failed.');
+        }
+        totalSegmentDurationSec += Number(segPlan && segPlan.clipDuration) || 0;
+        segmentResults.push(result);
+      }
+
+      const summary = summarizeResults(segmentResults);
+      if (isMerged) {
+        progressUI.setPercent(0, 'Merging...');
+        // Route the titlebar cancel to the merge pipeline while joining.
+        mergeExportActive = true;
+        let mergeResult;
+        try {
+          mergeResult = await window.clipSend.startMerge(generatedTempFiles, mergedFinalDest, [], buildMergeOptions({
+            outputFormat: segPlan.outputFormat,
+            codec: segPlan.codec,
+            targetSizeMB: basePlan.targetSizeMB,
+            totalDurationSec: totalSegmentDurationSec,
+            hasAudio: Number(segPlan.audioBitrateKbps) > 0
+          }));
+        } finally {
+          mergeExportActive = false;
+        }
+        await cleanupTemps();
+        if (!mergeResult || mergeResult.cancelled) {
+          await releaseDest();
+          return { status: 'cancelled' };
+        }
+        if (!mergeResult.success) {
+          await releaseDest();
+          throw new Error(mergeResult.error || 'Merge failed.');
+        }
+        await releaseDest();
+        const warnings = [
+          ...summary.warnings,
+          ...(mergeResult.warning ? [mergeResult.warning] : [])
+        ];
+        return {
+          status: 'done',
+          filePath: mergeResult.filePath,
+          sizeMB: mergeResult.finalSizeMB,
+          warning: warnings.length > 0 ? warnings.join(' ') : null
+        };
+      }
+
+      const warnings = [...summary.warnings];
+      if (segments.length > 1) {
+        warnings.push(separateExportNote({ count: segments.length, totalFinalSizeMB: summary.totalFinalSizeMB }));
+      }
+      return {
+        status: 'done',
+        filePath: summary.finalFilePath,
+        sizeMB: summary.lastFileSizeMB,
+        warning: warnings.length > 0 ? warnings.join(' ') : null
+      };
+    } catch (error) {
+      await cleanupTemps();
+      await releaseDest();
+      return { status: 'failed', error: (error && error.message) || 'Export failed.' };
+    }
+  }
+
+  async function runQueuedMergeJob(job, ctx) {
+    if (!job || !Array.isArray(job.filePaths) || job.filePaths.length < 2 || !job.options) {
+      return { status: 'failed', error: 'This queued merge job is missing its clip list.' };
+    }
+    if (ctx && ctx.isCancelled()) return { status: 'cancelled' };
+    mergeExportActive = true;
+    refreshBatchQueueControls();
+    let result;
+    try {
+      result = await window.clipSend.startMerge(job.filePaths, undefined, job.trims || [], job.options);
+    } finally {
+      mergeExportActive = false;
+      refreshBatchQueueControls();
+    }
+    if (!result) return { status: 'cancelled' };
+    if (result.success) {
       return {
         status: 'done',
         filePath: result.filePath,
@@ -5524,13 +5743,15 @@ document.addEventListener('DOMContentLoaded', () => {
         warning: result.warning || null
       };
     }
-    if (outcome === 'cancelled' || outcome === 'dismissed') return { status: 'cancelled' };
-    return { status: 'failed', error: (result && result.error) || 'Export failed.' };
+    if (result.cancelled) return { status: 'cancelled' };
+    return { status: 'failed', error: result.error || 'Merge failed.' };
   }
 
-  const batchQueue = createBatchQueue({
+  batchQueue = createBatchQueue({
     runJob: async (job, ctx) => {
-      const outcome = await runQueuedTrimJob(job, ctx);
+      const outcome = job && job.kind === 'merge'
+        ? await runQueuedMergeJob(job, ctx)
+        : await runQueuedTrimJob(job, ctx);
       if (outcome.status === 'done') lastQueueResult = outcome;
       return outcome;
     },
@@ -5548,12 +5769,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function refreshBatchQueueControls() {
-    if (!batchAddBtn) return;
+    if (!batchQueue) return;
     const running = batchQueue.isRunning();
     const jobs = batchQueue.getJobs();
     const summary = summarizeQueueJobs(jobs);
     const segments = timeline && timeline.getSegments ? timeline.getSegments() : [];
     const hasClip = !!(currentMediaInfo && currentMediaInfo.filePath);
+    const isMerge = currentMergeMode;
     let addBlockedReason = '';
     if (running) {
       addBlockedReason = 'Wait for the queue to finish before adding more jobs.';
@@ -5561,15 +5783,20 @@ document.addEventListener('DOMContentLoaded', () => {
       addBlockedReason = 'Wait for the queue to start.';
     } else if (exportInProgress() || mergeExportActive) {
       addBlockedReason = 'Wait for the current export to finish before adding to the queue.';
-    } else if (currentMergeMode || currentTimelapseMode) {
-      addBlockedReason = 'Switch to Trim to add a job from the current clip.';
+    } else if (currentTimelapseMode) {
+      addBlockedReason = 'Switch to Trim or Merge to add a job from the current clip.';
+    } else if (isMerge) {
+      if (mergeClips.length < 2) addBlockedReason = 'Add at least two clips in Merge mode first.';
     } else if (!hasClip) {
       addBlockedReason = 'Open a clip in Trim mode first.';
-    } else if (segments.length > 1) {
-      addBlockedReason = 'Turn off multi-trim to queue the current trim. Multi-range queue jobs come later.';
     }
+    batchAddBtn.textContent = isMerge ? 'Add Merge to Queue' : 'Add Current Trim to Queue';
     batchAddBtn.disabled = !!addBlockedReason || addingToQueue;
-    batchAddBtn.title = addBlockedReason || 'Add the current Trim range and settings as one queued job';
+    batchAddBtn.title = addBlockedReason || (isMerge
+      ? 'Add the current merge clip list and settings as one queued job'
+      : segments.length > 1
+        ? 'Add the current multi-range trim and settings as one queued job'
+        : 'Add the current Trim range and settings as one queued job');
 
     const exportBusy = running || queueStarting || exportInProgress() || mergeExportActive;
     if (batchStartBtn) {
@@ -5640,76 +5867,178 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshBatchQueueControls();
   }
 
-  batchAddBtn?.addEventListener('click', async () => {
-    if (addingToQueue || queueStarting || batchAddBtn.disabled) return;
-    if (batchQueue.isRunning() || exportInProgress() || mergeExportActive) return;
-    if (currentMergeMode || currentTimelapseMode || !currentMediaInfo || !timeline) return;
+  async function addTrimJobToQueue() {
+    if (currentTimelapseMode || !currentMediaInfo || !timeline) return;
     const capturedMediaInfo = currentMediaInfo;
     const capturedTimeline = timeline;
     const segments = capturedTimeline.getSegments().sort((a, b) => a.in - b.in);
-    if (segments.length > 1) return;
-    const seg = segments[0];
-    const trimIn = seg ? seg.in : capturedTimeline.getTrimIn();
-    const trimOut = seg ? seg.out : capturedTimeline.getTrimOut();
-    const clipChanged = () => (
-      currentMediaInfo !== capturedMediaInfo ||
-      timeline !== capturedTimeline ||
-      currentMergeMode ||
-      currentTimelapseMode
-    );
+    const segmentsKey = (list) => list.map(seg => `${seg.in}:${seg.out}`).join('|');
+    const capturedSegmentsKey = segmentsKey(segments);
+    const currentExportMode = () => {
+      const select = document.getElementById('export-mode-select');
+      return select ? select.value : 'separate';
+    };
+    const capturedExportMode = currentExportMode();
+    const clipChanged = () => {
+      if (currentMediaInfo !== capturedMediaInfo || timeline !== capturedTimeline) return true;
+      if (currentMergeMode || currentTimelapseMode) return true;
+      if (currentExportMode() !== capturedExportMode) return true;
+      const live = timeline && timeline.getSegments ? timeline.getSegments().sort((a, b) => a.in - b.in) : [];
+      return segmentsKey(live) !== capturedSegmentsKey;
+    };
 
+    const request = await buildTrimPlanRequest();
+    if (!request) return;
+    if (clipChanged()) {
+      toast('The clip or mode changed, so the job was not added.');
+      return;
+    }
+    if (request.invalid) {
+      showErrorDialog(request.invalid, { title: 'Cannot add to queue' });
+      return;
+    }
+    const trimIn = request.calcTrimIn != null ? request.calcTrimIn : (segments[0] ? segments[0].in : capturedTimeline.getTrimIn());
+    const trimOut = request.calcTrimOut != null ? request.calcTrimOut : (segments[0] ? segments[0].out : capturedTimeline.getTrimOut());
+    const planResult = await window.clipSend.calculatePlan({
+      mediaInfo: capturedMediaInfo,
+      trimIn,
+      trimOut,
+      settings: request.settings
+    });
+    if (clipChanged()) {
+      toast('The clip or mode changed, so the job was not added.');
+      return;
+    }
+    if (!planResult || !planResult.success) {
+      showErrorDialog(
+        (planResult && planResult.error) || 'Could not plan this export, so it was not added to the queue.',
+        { title: 'Cannot add to queue' }
+      );
+      return;
+    }
+    const fileName = String(capturedMediaInfo.filePath || '').split(/[\\/]/).pop() || 'Current clip';
+    const savedSegments = segments.map(seg => ({
+      in: seg.in,
+      out: seg.out,
+      ...(seg.fadeInSec != null ? { fadeInSec: seg.fadeInSec } : {}),
+      ...(seg.fadeOutSec != null ? { fadeOutSec: seg.fadeOutSec } : {})
+    }));
+    const label = formatQueueJobLabel({
+      fileName,
+      format: request.settings.outputFormat,
+      mode: request.settings.mode,
+      targetSizeMB: request.settings.targetSizeMB,
+      crfValue: request.settings.crfValue,
+      rangeCount: savedSegments.length
+    });
+    const added = batchQueue.add({
+      kind: 'trim',
+      label,
+      mediaInfo: capturedMediaInfo,
+      trimIn,
+      trimOut,
+      segments: savedSegments,
+      settings: request.settings,
+      exportMode: capturedExportMode,
+      deadAirPaddingSec: capturedTimeline.deadAirPaddingSec,
+      basePlan: planResult.plan
+    });
+    if (!added.ok) {
+      toast(added.error);
+      return;
+    }
+    refreshQueueDestinationNote();
+    renderQueue();
+    toast('Added to queue', 'success');
+  }
+
+  async function addMergeJobToQueue() {
+    if (!currentMergeMode || mergeClips.length < 2) return;
+    const capturedClips = mergeClips.slice();
+    const clipsChanged = () =>
+      !currentMergeMode ||
+      mergeClips.length !== capturedClips.length ||
+      capturedClips.some((clip, index) => mergeClips[index] !== clip);
+
+    const noVideoClips = capturedClips.filter(c => {
+      const info = c.mediaInfo || {};
+      return isTrimPastVideoEnd(typeof c.trimIn === 'number' ? c.trimIn : 0, info.videoDuration, info.duration);
+    });
+    if (noVideoClips.length > 0) {
+      showErrorDialog(
+        'One or more clips are trimmed to start after their video track ends, so the merge would contain no video. Move each clip\'s trim In earlier and try again.',
+        { title: 'Merge has no video frames' }
+      );
+      return;
+    }
+
+    const exportFormat = formatSelect ? formatSelect.value : 'mp4';
+    const exportResolution = resolutionSelect ? resolutionSelect.value : 'native';
+    const exportPreset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
+    const exportTargetSizeMB = exportPreset && (exportPreset.isCustom || exportPreset.mode === 'size-limit')
+      ? presetTargetSizeMB(exportPreset)
+      : null;
+    if (exportPreset && exportPreset.isCustom && exportFormat !== 'gif' && !(exportTargetSizeMB > 0)) {
+      showErrorDialog('Please enter a valid target size in MB (greater than 0).', { title: 'Cannot add to queue' });
+      return;
+    }
+
+    const watermark = await watermarkForExport();
+    if (clipsChanged()) {
+      toast('The clip or mode changed, so the job was not added.');
+      return;
+    }
+    const trims = buildMergeTrims(capturedClips);
+    const filePaths = capturedClips.map(c => c.filePath);
+    const keptDurationSec = capturedClips.reduce((sum, c) => {
+      const clipDur = (c.mediaInfo && c.mediaInfo.duration) || 0;
+      const tin = typeof c.trimIn === 'number' ? c.trimIn : 0;
+      const tout = typeof c.trimOut === 'number' ? c.trimOut : clipDur;
+      return sum + keptDurationForClip(c, tin, tout);
+    }, 0);
+    const label = formatQueueJobLabel({
+      kind: 'merge',
+      clipCount: capturedClips.length,
+      format: exportFormat,
+      mode: exportPreset ? (exportPreset.mode || 'size-limit') : 'size-limit',
+      targetSizeMB: exportTargetSizeMB,
+      crfValue: exportPreset ? exportPreset.crfValue : undefined
+    });
+    const added = batchQueue.add({
+      kind: 'merge',
+      label,
+      clipCount: capturedClips.length,
+      filePaths,
+      trims,
+      options: buildMergeModeOptions({
+        outputFormat: exportFormat,
+        resolution: exportResolution,
+        targetSizeMB: exportTargetSizeMB,
+        totalDurationSec: keptDurationSec,
+        speed: exportState.playbackSpeed,
+        watermark,
+        muted: playbackMuted(),
+        volume: playbackVolume(),
+        audioEdgeFadeSec: mergeEdgeFadeSec()
+      })
+    });
+    if (!added.ok) {
+      toast(added.error);
+      return;
+    }
+    refreshQueueDestinationNote();
+    renderQueue();
+    toast('Added to queue', 'success');
+  }
+
+  batchAddBtn?.addEventListener('click', async () => {
+    if (addingToQueue || queueStarting || batchAddBtn.disabled) return;
+    if (batchQueue.isRunning() || exportInProgress() || mergeExportActive) return;
     addingToQueue = true;
     refreshBatchQueueControls();
     try {
-      const request = await buildTrimPlanRequest();
-      if (!request) return;
-      if (clipChanged()) {
-        toast('The clip or mode changed, so the job was not added.');
-        return;
-      }
-      if (request.invalid) {
-        showErrorDialog(request.invalid, { title: 'Cannot add to queue' });
-        return;
-      }
-      const planResult = await window.clipSend.calculatePlan({
-        mediaInfo: capturedMediaInfo,
-        trimIn,
-        trimOut,
-        settings: request.settings
-      });
-      if (clipChanged()) {
-        toast('The clip or mode changed, so the job was not added.');
-        return;
-      }
-      if (!planResult || !planResult.success) {
-        showErrorDialog(
-          (planResult && planResult.error) || 'Could not plan this export, so it was not added to the queue.',
-          { title: 'Cannot add to queue' }
-        );
-        return;
-      }
-      const fileName = String(capturedMediaInfo.filePath || '').split(/[\\/]/).pop() || 'Current clip';
-      const label = formatQueueJobLabel({
-        fileName,
-        format: request.settings.outputFormat,
-        mode: request.settings.mode,
-        targetSizeMB: request.settings.targetSizeMB,
-        crfValue: request.settings.crfValue
-      });
-      const added = batchQueue.add({
-        label,
-        mediaInfo: capturedMediaInfo,
-        trimIn,
-        trimOut,
-        settings: request.settings
-      });
-      if (!added.ok) {
-        toast(added.error);
-        return;
-      }
-      refreshQueueDestinationNote();
-      renderQueue();
-      toast('Added to queue', 'success');
+      if (currentMergeMode) await addMergeJobToQueue();
+      else await addTrimJobToQueue();
     } catch (err) {
       showErrorDialog(err.message, { title: 'Cannot add to queue' });
     } finally {

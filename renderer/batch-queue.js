@@ -19,12 +19,23 @@ function formatTarget({ mode, targetSizeMB, crfValue } = {}) {
 }
 
 /** One row label for a queued job, built from values already in the snapshot. */
-export function formatQueueJobLabel({ fileName, format, mode, targetSizeMB, crfValue } = {}) {
-  const name = typeof fileName === 'string' && fileName.trim() ? fileName.trim() : 'Current clip';
+export function formatQueueJobLabel({ fileName, format, mode, targetSizeMB, crfValue, kind, clipCount, rangeCount } = {}) {
   const formatKey = typeof format === 'string' ? format.toLowerCase() : 'mp4';
   const formatLabel = FORMAT_LABELS[formatKey] || formatKey.toUpperCase();
-  if (formatKey === 'mp3') return `${name} - ${formatLabel}`;
-  return `${name} - ${formatLabel} - ${formatTarget({ mode, targetSizeMB, crfValue })}`;
+  const target = formatTarget({ mode, targetSizeMB, crfValue });
+  if (kind === 'merge') {
+    const clips = Number(clipCount);
+    const name = Number.isFinite(clips) && clips > 0
+      ? `Merge of ${Math.round(clips)} ${Math.round(clips) === 1 ? 'clip' : 'clips'}`
+      : 'Merged video';
+    if (formatKey === 'mp3') return `${name} - ${formatLabel}`;
+    return `${name} - ${formatLabel} - ${target}`;
+  }
+  const name = typeof fileName === 'string' && fileName.trim() ? fileName.trim() : 'Current clip';
+  const ranges = Number(rangeCount);
+  const rangeNote = Number.isFinite(ranges) && ranges > 1 ? ` (${Math.round(ranges)} ranges)` : '';
+  if (formatKey === 'mp3') return `${name}${rangeNote} - ${formatLabel}`;
+  return `${name}${rangeNote} - ${formatLabel} - ${target}`;
 }
 
 /** Counts per status for a job list, used by the panel and the finish notice. */

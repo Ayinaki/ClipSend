@@ -7,6 +7,7 @@ const {
   buildMergeDestination,
   buildMergeTrims,
   buildMergeOptions,
+  buildMergeModeOptions,
   describeMergeStrategy,
   trimPlanWindow,
   summarizeResults,
@@ -371,6 +372,28 @@ describe('buildMergeTrims', () => {
     ]);
     expect(trims[0].segments).toHaveLength(2);
     expect(trims[1]).toEqual({ trimIn: 2, trimOut: 5 });
+  });
+});
+
+describe('buildMergeModeOptions', () => {
+  test('keeps format, target, speed and audio settings for a queued merge', () => {
+    expect(buildMergeModeOptions({
+      outputFormat: 'webm', resolution: '1280x720', targetSizeMB: 50,
+      totalDurationSec: 12.5, speed: 2, watermark: { x: 1 }, muted: false,
+      volume: 0.5, audioEdgeFadeSec: 0.06
+    })).toEqual({
+      format: 'webm', resolution: '1280x720', targetSizeMB: 50,
+      totalDurationSec: 12.5, speed: 2, watermark: { x: 1 }, muted: false,
+      volume: 0.5, audioEdgeFadeSec: 0.06
+    });
+  });
+
+  test('drops the size target for GIF and fills safe defaults', () => {
+    expect(buildMergeModeOptions({ outputFormat: 'gif', targetSizeMB: 20, speed: 0 })).toEqual({
+      format: 'gif', resolution: 'native', targetSizeMB: null,
+      totalDurationSec: null, speed: 1, watermark: null, muted: false,
+      volume: 1, audioEdgeFadeSec: 0
+    });
   });
 });
 
