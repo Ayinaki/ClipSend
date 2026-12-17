@@ -190,6 +190,38 @@ export function buildMergeTrims(clips = []) {
   });
 }
 
+/**
+ * Options for an interactive merge export (not the pre-encoded segment join).
+ * The Merge button and the queue share this shape so a queued merge keeps the
+ * exact format, resolution, target, speed, watermark, and audio settings it
+ * was added with. GIF has no size target, so its cap is dropped here.
+ */
+export function buildMergeModeOptions({
+  outputFormat,
+  resolution,
+  targetSizeMB,
+  totalDurationSec,
+  speed,
+  watermark,
+  muted,
+  volume,
+  audioEdgeFadeSec
+} = {}) {
+  const format = outputFormat === 'webm' || outputFormat === 'gif' || outputFormat === 'mp3' ? outputFormat : 'mp4';
+  const target = Number(targetSizeMB);
+  return {
+    format,
+    resolution: resolution || 'native',
+    targetSizeMB: format === 'gif' ? null : (Number.isFinite(target) && target > 0 ? target : null),
+    totalDurationSec: Number(totalDurationSec) > 0 ? Number(totalDurationSec) : null,
+    speed: Number.isFinite(Number(speed)) && Number(speed) > 0 ? Number(speed) : 1,
+    watermark: watermark || null,
+    muted: muted === true,
+    volume: typeof volume === 'number' && Number.isFinite(volume) ? volume : 1,
+    audioEdgeFadeSec: Number.isFinite(Number(audioEdgeFadeSec)) ? Number(audioEdgeFadeSec) : 0
+  };
+}
+
 /** Options for the merge: segments are already final, so never reconvert. */
 export function buildMergeOptions({ outputFormat, codec, targetSizeMB, totalDurationSec, hasAudio } = {}) {
   return {

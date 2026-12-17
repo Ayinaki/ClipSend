@@ -18,6 +18,14 @@ describe('batch queue', () => {
     expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp3', mode: 'size-limit', targetSizeMB: 20 }))
       .toBe('clip.mp4 - MP3');
     expect(formatQueueJobLabel({})).toBe('Current clip - MP4 - Default target');
+    expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp4', mode: 'size-limit', targetSizeMB: 20, rangeCount: 3 }))
+      .toBe('clip.mp4 (3 ranges) - MP4 - 20 MB');
+    expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp3', rangeCount: 2 }))
+      .toBe('clip.mp4 (2 ranges) - MP3');
+    expect(formatQueueJobLabel({ kind: 'merge', clipCount: 2, format: 'mp4', mode: 'size-limit', targetSizeMB: 50 }))
+      .toBe('Merge of 2 clips - MP4 - 50 MB');
+    expect(formatQueueJobLabel({ kind: 'merge', clipCount: 3, format: 'mp3' }))
+      .toBe('Merge of 3 clips - MP3');
   });
 
   test('summarizes counts per status', () => {
