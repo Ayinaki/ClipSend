@@ -180,6 +180,21 @@ describe('built renderer bundle (smoke)', () => {
     expect(window.clipSend.setSetting).toHaveBeenCalledWith('theme', 'auto');
   });
 
+  test('dead-air preset and padding changes persist from the Trim sidebar', () => {
+    const preset = document.getElementById('silence-preset-select');
+    const padding = document.getElementById('silence-padding');
+    preset.value = 'aggressive';
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(padding.value).toBe('0.04');
+    expect(window.clipSend.setSetting).toHaveBeenCalledWith('silencePreset', 'aggressive');
+    expect(window.clipSend.setSetting).toHaveBeenCalledWith('silencePaddingSec', 0.04);
+
+    padding.value = '0.5';
+    padding.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(padding.value).toBe('0.25');
+    expect(window.clipSend.setSetting).toHaveBeenCalledWith('silencePaddingSec', 0.25);
+  });
+
   test('only one modal is visible at a time (no stacking)', () => {
     const modalIds = ['settings-modal', 'changelog-modal', 'feedback-modal', 'export-modal', 'warnings-modal', 'update-modal', 'shortcuts-modal', 'error-modal'];
 

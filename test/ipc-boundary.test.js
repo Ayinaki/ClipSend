@@ -188,6 +188,8 @@ beforeEach(() => {
   delete mockStoreData.lastExportDirectory;
   delete mockStoreData.mergeSession;
   delete mockStoreData.maxQuality;
+  delete mockStoreData.silencePreset;
+  delete mockStoreData.silencePaddingSec;
 });
 
 afterAll(() => {
@@ -210,6 +212,8 @@ describe('isValidSetting', () => {
     expect(isValidSetting('defaultExportDirectory', '')).toBe(true);
     expect(isValidSetting('shortcuts', { undo: 'ctrl+KeyZ' })).toBe(true);
     expect(isValidSetting('hasSeenOnboarding', true)).toBe(true);
+    expect(isValidSetting('silencePreset', 'podcast')).toBe(true);
+    expect(isValidSetting('silencePaddingSec', 0.12)).toBe(true);
   });
 
   test('rejects unknown keys and wrong types', () => {
@@ -227,6 +231,10 @@ describe('isValidSetting', () => {
     expect(isValidSetting('filenameTemplateTrim', 'x'.repeat(201))).toBe(false);
     expect(isValidSetting('shortcuts', { undo: 1 })).toBe(false);
     expect(isValidSetting('defaultExportDirectory', null)).toBe(false);
+    expect(isValidSetting('silencePreset', 'rock')).toBe(false);
+    expect(isValidSetting('silencePaddingSec', 0.3)).toBe(false);
+    expect(isValidSetting('silencePaddingSec', -0.01)).toBe(false);
+    expect(isValidSetting('silencePaddingSec', NaN)).toBe(false);
   });
 });
 
@@ -234,6 +242,10 @@ describe('settings:set', () => {
   test('writes a valid setting', () => {
     expect(handler('settings:set')(null, 'maxQuality', false)).toBe(true);
     expect(mockStoreData.maxQuality).toBe(false);
+    expect(handler('settings:set')(null, 'silencePreset', 'auto')).toBe(true);
+    expect(mockStoreData.silencePreset).toBe('auto');
+    expect(handler('settings:set')(null, 'silencePaddingSec', 0.04)).toBe(true);
+    expect(mockStoreData.silencePaddingSec).toBe(0.04);
   });
 
   test('refuses an unknown key or a wrong type without throwing', () => {

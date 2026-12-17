@@ -583,7 +583,9 @@ const SETTING_RULES = {
     Object.values(v).every((value) => typeof value === 'string' && value.length <= 80),
   hasSeenOnboarding: (v) => typeof v === 'boolean',
   timelapseSpeed: (v) => Number.isInteger(v) && v >= 2 && v <= 1000,
-  timelapseKeepAudio: (v) => typeof v === 'boolean'
+  timelapseKeepAudio: (v) => typeof v === 'boolean',
+  silencePreset: (v) => ['natural', 'podcast', 'aggressive', 'auto'].includes(v),
+  silencePaddingSec: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.25
 };
 
 function isValidSetting(key, value) {
