@@ -7,7 +7,8 @@ export const MAX_QUEUE_JOBS = 20;
 
 const FORMAT_LABELS = { mp4: 'MP4', webm: 'WebM', gif: 'GIF', mp3: 'MP3' };
 
-function formatTarget({ mode, targetSizeMB, crfValue } = {}) {
+function formatTarget({ mode, targetSizeMB, crfValue, streamCopy } = {}) {
+  if (streamCopy) return 'Fast cut (keyframe)';
   if (mode === 'auto') {
     return crfValue != null ? `Auto (CRF ${crfValue})` : 'Auto';
   }
@@ -19,10 +20,10 @@ function formatTarget({ mode, targetSizeMB, crfValue } = {}) {
 }
 
 /** One row label for a queued job, built from values already in the snapshot. */
-export function formatQueueJobLabel({ fileName, format, mode, targetSizeMB, crfValue, kind, clipCount, rangeCount } = {}) {
+export function formatQueueJobLabel({ fileName, format, mode, targetSizeMB, crfValue, streamCopy, kind, clipCount, rangeCount } = {}) {
   const formatKey = typeof format === 'string' ? format.toLowerCase() : 'mp4';
   const formatLabel = FORMAT_LABELS[formatKey] || formatKey.toUpperCase();
-  const target = formatTarget({ mode, targetSizeMB, crfValue });
+  const target = formatTarget({ mode, targetSizeMB, crfValue, streamCopy });
   if (kind === 'merge') {
     const clips = Number(clipCount);
     const name = Number.isFinite(clips) && clips > 0

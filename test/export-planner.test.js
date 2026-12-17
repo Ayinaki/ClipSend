@@ -1968,3 +1968,143 @@ describe('deep-color sources', () => {
     });
   });
 });
+
+describe('calculatePlan: fast cut (stream copy)', () => {
+  const fastInfo = {
+    filePath: 'C:\\clips\\fast.mp4',
+    width: 1920,
+    height: 1080,
+    duration: 10,
+    fileSize: 20 * 1024 * 1024,
+    videoCodec: 'h264',
+    audioTracks: [{ audioOrdinal: 0, streamIndex: 1, codec: 'aac' }],
+    colorTransfer: 'smpte2084',
+    colorPrimaries: 'bt2020',
+    pixFmt: 'yuv420p10le'
+  };
+  const fastSettings = (overrides = {}) => ({
+    mode: 'auto',
+    crfValue: 19,
+    outputFormat: 'mp4',
+    audioBitrateKbps: 128,
+    hwAccel: 'cpu',
+    encoders: { libx264: true, vpx9: true, atempo: true, volume: true, overlay: true },
+    fastCut: true,
+    ...overrides
+  });
+  const flagValue = (args, flag) => args[args.indexOf(flag) + 1];
+
+  test('MP4 copies h264/aac without filters, size target, or a re-encode', () => {
+    const plan = calculatePlan(fastInfo, 1.5, 3.5, fastSettings());
+    const args = plan.singlePassArgs;
+
+    expect(plan.streamCopy).toBe(true);
+    expect(plan.isSinglePass).toBe(true);
+    expect(plan.encoder).toBe('copy');
+    expect(plan.codec).toBe('h264');
+    expect(plan.container).toBe('mp4');
+    expect(plan.targetSizeMB).toBeUndefined();
+    expect(plan.width).toBe(1920);
+    expect(plan.height).toBe(1080);
+    expect(plan.estimatedSizeMB).toBe(4);
+    expect(flagValue(args, '-ss')).toBe('1.5');
+    expect(flagValue(args, '-t')).toBe('2.000');
+    expect(args).toContain('-c');
+    expect(flagValue(args, '-c')).toBe('copy');
+    expect(args.filter(a => a === '-map')).toHaveLength(2);
+    expect(args).toContain('0:v:0');
+    expect(args).toContain('0:a:0');
+    expect(flagValue(args, '-movflags')).toBe('+faststart');
+    expect(args).toContain('-map_metadata');
+    expect(args).toContain('-map_chapters');
+    expect(args).not.toContain('-c:v');
+    expect(args).not.toContain('-vf');
+    expect(args).not.toContain('-pix_fmt');
+    expect(args).not.toContain('-r');
+    // A copied HDR source is not flattened, so no SDR warning is emitted.
+    expect(plan.warnings.map(w => w.id)).toEqual(['fast-cut-keyframes']);
+    expect(plan.warnings[0].title).toContain('nearest keyframe');
+    expect(plan.warnings[0].body).toContain('not the exact frame');
+  });
+
+  test('maps the selected audio track and drops audio when muted', () => {
+    const info = {
+      ...fastInfo,
+      audioTracks: [
+        { audioOrdinal: 0, streamIndex: 1, codec: 'aac' },
+        { audioOrdinal: 1, streamIndex: 2, codec: 'aac' }
+      ]
+    };
+    const withTrack = calculatePlan(info, 0, 2, fastSettings({ selectedAudioTrackIndex: 1 }));
+    expect(withTrack.singlePassArgs).toContain('0:a:1');
+
+    const muted = calculatePlan(
+      { ...fastInfo, audioTracks: [{ audioOrdinal: 0, streamIndex: 1, codec: 'opus' }] },
+      0, 2,
+      fastSettings({ audio: { muted: true, volume: 1 } })
+    );
+    expect(muted.singlePassArgs).toContain('-an');
+    expect(muted.singlePassArgs).not.toContain('0:a:0');
+    expect(muted.audioBitrateKbps).toBe(0);
+  });
+
+  test('allows video-only sources and AV1 in MP4', () => {
+    const silent = calculatePlan(
+      { ...fastInfo, audioTracks: [], videoCodec: 'av1' },
+      0, 2,
+      fastSettings()
+    );
+    expect(silent.codec).toBe('av1');
+    expect(silent.singlePassArgs).toContain('-an');
+  });
+
+  test('WebM copies VP9/Opus or AV1/Opus without faststart', () => {
+    const vp9 = calculatePlan(
+      { ...fastInfo, videoCodec: 'vp9', audioTracks: [{ audioOrdinal: 0, codec: 'opus' }] },
+      0, 2,
+      fastSettings({ outputFormat: 'webm' })
+    );
+    expect(vp9.streamCopy).toBe(true);
+    expect(vp9.container).toBe('webm');
+    expect(vp9.singlePassArgs).not.toContain('-movflags');
+    expect(vp9.singlePassArgs).toContain('0:a:0');
+
+    const av1 = calculatePlan(
+      { ...fastInfo, videoCodec: 'av1', audioTracks: [{ audioOrdinal: 0, codec: 'opus' }] },
+      0, 2,
+      fastSettings({ outputFormat: 'webm' })
+    );
+    expect(av1.streamCopy).toBe(true);
+    expect(av1.codec).toBe('av1');
+  });
+
+  test.each([
+    ['HEVC in MP4', { videoCodec: 'hevc' }, {}, /H\.264 or AV1 source video/],
+    ['Opus in MP4', { audioCodec: 'opus' }, {}, /AAC source audio/],
+    ['H.264 in WebM', { videoCodec: 'h264', audioCodec: 'opus' }, { outputFormat: 'webm' }, /VP9 or AV1 source video/],
+    ['AAC in WebM', { videoCodec: 'vp9', audioCodec: 'aac' }, { outputFormat: 'webm' }, /Opus source audio/],
+    ['GIF output', {}, { outputFormat: 'gif' }, /MP4 or WebM only/],
+    ['MP3 output', {}, { outputFormat: 'mp3' }, /MP4 or WebM only/]
+  ])('rejects a container/codec mismatch: %s', (label, infoOverrides, settingsOverrides, message) => {
+    const audioCodec = infoOverrides.audioCodec || (settingsOverrides.outputFormat === 'webm' ? 'opus' : 'aac');
+    const info = {
+      ...fastInfo,
+      ...infoOverrides,
+      audioTracks: [{ audioOrdinal: 0, streamIndex: 1, codec: audioCodec }]
+    };
+    expect(() => calculatePlan(info, 0, 2, fastSettings(settingsOverrides))).toThrow(message);
+  });
+
+  test.each([
+    ['a size target', { mode: 'size-limit', targetSizeMB: 20 }, /cannot hit a target size/],
+    ['a custom bitrate', { mode: 'custom', customBitrateKbps: 2000 }, /cannot hit a target size/],
+    ['a manual resolution', { manualResolution: { width: 1280, height: 720 } }, /source resolution/],
+    ['a crop', { crop: { enable: true, x: 0, y: 0, w: 1280, h: 720 } }, /cannot crop/],
+    ['a watermark', { watermark: { path: 'logo.png' } }, /watermark/],
+    ['a speed change', { playbackSpeed: 2 }, /speed/],
+    ['edge fades', { audioEdgeFadeSec: 0.05 }, /audio fades/],
+    ['audio gain', { audio: { volume: 0.5, muted: false } }, /volume/]
+  ])('rejects an export that needs a real encode: %s', (label, overrides, message) => {
+    expect(() => calculatePlan(fastInfo, 0, 2, fastSettings(overrides))).toThrow(message);
+  });
+});

@@ -382,6 +382,16 @@
               <label for="custom-size-input">Custom target size (MB)</label>
               <input type="number" id="custom-size-input" class="form-input full-width" placeholder="e.g. 25" min="1" max="5000" step="1" value="25">
             </div>
+            <div class="input-group">
+              <label class="custom-checkbox-label">
+                <input type="checkbox" id="fast-cut-toggle" class="custom-checkbox-input" aria-describedby="fast-cut-hint">
+                <span class="custom-checkbox-box"></span>
+                Fast cut (stream copy)
+              </label>
+              <div id="fast-cut-hint" style="font-size: 12px; color: var(--text-muted); margin-left: 24px; margin-top: 2px;">
+                Copies video and audio without re-encoding. The cut lands on the nearest keyframe, not the exact frame.
+              </div>
+            </div>
             <button id="calculate-btn" class="secondary-btn full-width">Recalculate</button>
           </div>
         </div>

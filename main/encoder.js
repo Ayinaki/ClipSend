@@ -248,7 +248,9 @@ class Encoder {
     // Refuse a source codec the running bundle cannot decode before the
     // export starts. Detection is cached, and plans without source codec
     // metadata (older persisted plans, direct encoder tests) skip this gate.
-    if (plan.sourceVideoCodec) {
+    // Stream copy (fast cut) moves packets without decoding, so it must not
+    // fail just because a decoder for the copied codec is absent.
+    if (plan.sourceVideoCodec && !plan.streamCopy) {
       const availableDecoders = await detectAvailableDecoders();
       assertCodecsDecodable({
         video: plan.outputFormat === 'mp3' ? null : plan.sourceVideoCodec,
@@ -286,7 +288,9 @@ class Encoder {
 
       // --- PASS 2 or SINGLE PASS ---
       if (plan.isSinglePass) {
-        const singlePassLabel = plan.outputFormat === 'mp3' ? 'Encoding Audio...' : 'Encoding (CRF Mode)...';
+        const singlePassLabel = plan.streamCopy
+          ? 'Copying (fast cut)...'
+          : (plan.outputFormat === 'mp3' ? 'Encoding Audio...' : 'Encoding (CRF Mode)...');
         if (onProgress) onProgress(0, singlePassLabel);
         const passArgs = [...plan.singlePassArgs, workPath];
         
