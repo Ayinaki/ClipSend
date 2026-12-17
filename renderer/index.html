@@ -326,6 +326,26 @@
           </div>
         </div>
 
+        <!-- Batch export queue: snapshots of the current Trim clip, run in order -->
+        <div class="panel collapsed collapsible" id="batch-queue-panel">
+          <div class="panel-header collapsible-header">
+            Export Queue
+            <span class="chevron">&#xE70E;</span>
+          </div>
+          <div class="panel-content" id="batch-queue-panel-content" style="display: none;">
+            <div id="batch-queue-destination" class="batch-queue-note"></div>
+            <button id="batch-add-btn" class="secondary-btn full-width" disabled>Add Current Trim to Queue</button>
+            <div id="batch-queue-list" class="batch-queue-list">
+              <div id="batch-queue-empty" class="batch-queue-empty">No queued jobs</div>
+            </div>
+            <div class="batch-queue-actions">
+              <button id="batch-start-btn" class="primary-btn full-width" disabled>Start Queue</button>
+              <button id="batch-cancel-btn" class="secondary-btn full-width" style="display: none;" disabled>Cancel Current</button>
+              <button id="batch-clear-btn" class="secondary-btn full-width" disabled>Clear Finished</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Shared Export Settings (visible in both Trim and Merge modes) -->
         <div class="panel" id="export-settings-panel">
           <div class="panel-header">Export Settings</div>

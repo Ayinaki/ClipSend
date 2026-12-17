@@ -838,6 +838,78 @@ select option:disabled {
   background: var(--hover-bg-soft);
 }
 
+/* Batch export queue: compact rows in the shared sidebar panel. */
+.batch-queue-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+.batch-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 148px;
+  overflow-y: auto;
+}
+.batch-queue-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.batch-queue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: var(--surface-1);
+}
+.batch-queue-item.running {
+  border-color: var(--focus-ring);
+}
+.batch-queue-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.batch-queue-item-label {
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.batch-queue-item-status {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.batch-queue-item.failed .batch-queue-item-status {
+  color: var(--error-color);
+}
+.batch-queue-remove {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.batch-queue-remove:hover {
+  background: transparent;
+  color: var(--error-color);
+}
+.batch-queue-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* --- Custom dropdown (replaces native <select> popups) ---
    Windows draws the open <select> popup as an OS widget that CSS can't
    reach, so utils/dropdown.js swaps each select for a styled button + a
