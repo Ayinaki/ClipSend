@@ -969,6 +969,8 @@ describe('built renderer bundle (smoke)', () => {
     expect(panel.classList.contains('collapsed')).toBe(true);
     expect(document.getElementById('watermark-choose-btn')).toBeTruthy();
     expect(document.getElementById('watermark-remove-btn')).toBeTruthy();
+    expect(document.getElementById('watermark-text-input').getAttribute('maxlength')).toBe('40');
+    expect(document.getElementById('watermark-text-btn').disabled).toBe(true);
     expect(document.getElementById('watermark-size').value).toBe('15');
     expect(document.getElementById('watermark-opacity').value).toBe('85');
 
@@ -1039,6 +1041,60 @@ describe('built renderer bundle (smoke)', () => {
     document.querySelectorAll('.merge-clip-remove').forEach(btn => btn.click());
     await new Promise(resolve => setTimeout(resolve, 650));
     expect(window.clipSend.clearMergeSession).toHaveBeenCalled();
+  });
+
+  test('a typed handle becomes a text watermark and can be removed', () => {
+    const fakeCtx = new Proxy({}, {
+      get(target, prop) {
+        if (prop === 'canvas') return target.canvas;
+        if (prop === 'measureText') return (text) => ({ width: String(text).length * 60 });
+        if (typeof prop === 'string' && !(prop in target)) target[prop] = () => {};
+        return target[prop];
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      }
+    });
+    const originalGetContext = window.HTMLCanvasElement.prototype.getContext;
+    const originalToDataURL = window.HTMLCanvasElement.prototype.toDataURL;
+    window.HTMLCanvasElement.prototype.getContext = () => fakeCtx;
+    window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,AAA';
+    try {
+      const input = document.getElementById('watermark-text-input');
+      const btn = document.getElementById('watermark-text-btn');
+      const name = document.getElementById('watermark-file-name');
+
+      // Whitespace-only text never enables the button.
+      input.value = '   ';
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      expect(btn.disabled).toBe(true);
+
+      input.value = '  @clip_send  ';
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      expect(btn.disabled).toBe(false);
+      btn.click();
+
+      expect(document.getElementById('watermark-controls').style.display).toBe('');
+      expect(name.textContent).toBe('@clip_send');
+      expect(btn.textContent).toBe('Update Text');
+      expect(document.getElementById('watermark-preview').getAttribute('src')).toContain('data:image/png');
+
+      // Enter in the field updates the same watermark instead of adding a second.
+      input.value = 'fresh handle';
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      expect(name.textContent).toBe('fresh handle');
+
+      document.getElementById('watermark-remove-btn').click();
+      expect(document.getElementById('watermark-controls').style.display).toBe('none');
+      expect(input.value).toBe('');
+      expect(btn.disabled).toBe(true);
+      expect(btn.textContent).toBe('Use Text');
+    } finally {
+      window.HTMLCanvasElement.prototype.getContext = originalGetContext;
+      window.HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
+    }
   });
 
   test('sidebar collapsible panels act as an accordion (Cropping closes Audio Settings)', () => {

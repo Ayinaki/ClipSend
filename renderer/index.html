@@ -262,6 +262,11 @@
           </div>
           <div class="panel-content" id="watermark-panel-content" style="display: none;">
             <button id="watermark-choose-btn" class="secondary-btn full-width">Choose Image...</button>
+            <div class="watermark-field watermark-text-field">
+              <label class="watermark-label" for="watermark-text-input">Or type text</label>
+              <input type="text" id="watermark-text-input" class="form-input full-width" maxlength="40" placeholder="Handle or channel name" autocomplete="off" spellcheck="false">
+              <button id="watermark-text-btn" class="secondary-btn full-width" type="button" disabled>Use Text</button>
+            </div>
             <div id="watermark-controls" style="display: none;">
               <!-- The picked image reads as one chip: glyph, name, remove. -->
               <div class="watermark-file-row">
