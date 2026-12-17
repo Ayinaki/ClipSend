@@ -42,6 +42,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Smoke test installer (silent install and uninstall)
+        shell: pwsh
+        run: ./scripts/installer-smoke.ps1
+
       - name: Build release notes from the in-app changelog
         shell: bash
         run: node scripts/release-notes.js > release-notes.md
