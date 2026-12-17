@@ -15,6 +15,10 @@ describe('batch queue', () => {
       .toBe('clip.mov - WebM - 12.5 MB');
     expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp4', mode: 'auto', crfValue: 19 }))
       .toBe('clip.mp4 - MP4 - Auto (CRF 19)');
+    expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp4', mode: 'auto', streamCopy: true }))
+      .toBe('clip.mp4 - MP4 - Fast cut (keyframe)');
+    expect(formatQueueJobLabel({ fileName: 'clip.webm', format: 'webm', mode: 'auto', streamCopy: true }))
+      .toBe('clip.webm - WebM - Fast cut (keyframe)');
     expect(formatQueueJobLabel({ fileName: 'clip.mp4', format: 'mp3', mode: 'size-limit', targetSizeMB: 20 }))
       .toBe('clip.mp4 - MP3');
     expect(formatQueueJobLabel({})).toBe('Current clip - MP4 - Default target');

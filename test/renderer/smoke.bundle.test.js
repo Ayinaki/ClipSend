@@ -432,6 +432,8 @@ describe('built renderer bundle (smoke)', () => {
         duration: 10,
         frameRate: 30,
         videoDuration: 10,
+        videoCodec: 'h264',
+        fileSize: 10 * 1024 * 1024,
         audioTracks: [{
           audioOrdinal: 0,
           streamIndex: 1,
@@ -2475,6 +2477,75 @@ describe('built renderer bundle (smoke)', () => {
     expect(options).toMatchObject({ format: 'mp4', targetSizeMB: 20, totalDurationSec: 90 });
     expect(Array.from(document.querySelectorAll('.batch-queue-item')).every(row => row.classList.contains('done'))).toBe(true);
     expect(document.getElementById('export-saved-to').textContent).toContain('merged-out.mp4');
+  });
+
+  test('Fast cut enables for a compatible Auto trim and queued job keeps stream copy', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async ({ settings, trimIn, trimOut }) => ({
+      success: true,
+      plan: {
+        streamCopy: settings.fastCut === true,
+        outputFormat: 'mp4',
+        encoder: settings.fastCut ? 'copy' : 'libx264',
+        codec: 'h264',
+        width: 1280,
+        height: 720,
+        targetSizeMB: settings.targetSizeMB,
+        audioBitrateKbps: 128,
+        clipDuration: (trimOut - trimIn) || 10,
+        estimatedSizeMB: 1
+      }
+    }));
+    const toggle = document.getElementById('fast-cut-toggle');
+    const hint = document.getElementById('fast-cut-hint');
+    const preset = document.getElementById('preset-select');
+    expect(toggle.disabled).toBe(true);
+    expect(hint.textContent).toContain('Auto (Best Quality)');
+
+    preset.value = 'auto-crf';
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(toggle.disabled).toBe(false);
+    expect(hint.textContent).toContain('nearest keyframe');
+    expect(hint.textContent).toContain('not the exact frame');
+
+    toggle.click();
+    expect(toggle.checked).toBe(true);
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 20; i++) await flushAsync();
+    expect(window.clipSend.calculatePlan.mock.calls.some(call => call[0].settings.fastCut === true)).toBe(true);
+
+    document.getElementById('batch-add-btn').click();
+    for (let i = 0; i < 20 && document.querySelectorAll('#batch-queue-list .batch-queue-item').length < 1; i++) {
+      await flushAsync();
+    }
+    expect(document.querySelector('.batch-queue-item-label').textContent)
+      .toBe('dead-air-source.mp4 - MP4 - Fast cut (keyframe)');
+
+    // Muting keeps Fast cut active but changes the copy request to drop audio,
+    // so the plan must be recomputed with the new audio setting.
+    const calcMock = window.clipSend.calculatePlan;
+    const beforeMute = calcMock.mock.calls.length;
+    document.getElementById('mute-btn').click();
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 20; i++) await flushAsync();
+    expect(calcMock.mock.calls.slice(beforeMute).some(call =>
+      call[0].settings.fastCut === true && call[0].settings.audio.muted === true
+    )).toBe(true);
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+
+    const beforeUnmute = calcMock.mock.calls.length;
+    document.getElementById('mute-btn').click();
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 20; i++) await flushAsync();
+    expect(calcMock.mock.calls.slice(beforeUnmute).some(call =>
+      call[0].settings.fastCut === true && call[0].settings.audio.muted === false
+    )).toBe(true);
+
+    preset.value = 'discord-free';
+    preset.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
   });
 });
 

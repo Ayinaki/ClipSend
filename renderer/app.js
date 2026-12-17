@@ -7,7 +7,7 @@ import CropManager from './crop-manager.js';
 import { formatTimecode } from './utils/timecode.js';
 import { createEstimateBar, createProgressUI, createWarningsUI, initWindowControls, initTitlebarActions, initTitlebarTooltips } from './titlebar.js';
 import { createSettingsController } from './settings.js';
-import { buildPlanWarnings, isTrimPastVideoEnd } from './export-flow.js';
+import { buildPlanWarnings, fastCutBlockedReason, isTrimPastVideoEnd } from './export-flow.js';
 import { createBatchQueue, formatQueueJobLabel, summarizeQueueJobs } from './batch-queue.js';
 import {
   resolveExportMode,
@@ -114,6 +114,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // so every existing planner call already carries it.
     watermark: null
   };
+  // Watermark state is declared here, not beside the watermark controls, so
+  // the early export-plan sync hooks can read it without a TDZ error.
+  let watermarkState = null;
 
   // --- Undo/redo history (trim trims, multi-trim segments, crop, merge ops) ---
   // One undo history per editor mode: Trim and Merge are separate projects,
@@ -417,6 +420,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const resolutionSelect = document.getElementById('resolution-select');
   const calculateBtn = document.getElementById('calculate-btn');
   const exportBtn = document.getElementById('export-btn');
+  const fastCutToggle = document.getElementById('fast-cut-toggle');
+  const fastCutHint = document.getElementById('fast-cut-hint');
 
   const estimateBar = createEstimateBar({
     bar: document.getElementById('export-estimate-bar'),
@@ -757,6 +762,43 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   /**
+   * Enable or disable Fast cut from the current edit, and keep its helper text
+   * honest about why it is unavailable or what it changes about the cut.
+   */
+  function syncFastCutControl() {
+    if (!fastCutToggle) return;
+    const format = formatSelect ? formatSelect.value : 'mp4';
+    const preset = presets.find(p => p.id === (presetSelect ? presetSelect.value : ''));
+    const segments = timeline && timeline.getSegments ? timeline.getSegments() : [];
+    const isMultiTrim = !!(timeline && timeline.isMultiTrim && segments.length > 1);
+    const paddingSec = timeline ? timeline.deadAirPaddingSec : null;
+    const edgeFadeSec = timeline && timeline.isMultiTrim ? exportEdgeFadeSec(paddingSec) : 0;
+    const firstEdgeFades = cleanupSegmentEdgeFades(segments[0], paddingSec);
+    const reason = fastCutBlockedReason({
+      mediaInfo: currentMediaInfo,
+      format,
+      presetMode: preset ? (preset.mode || 'size-limit') : 'size-limit',
+      isCustom: !!(preset && preset.isCustom),
+      isMerge: currentMergeMode,
+      isMultiTrim,
+      resolution: resolutionSelect ? resolutionSelect.value : 'native',
+      cropEnabled: !!(cropManager && cropManager.getCropSettings && cropManager.getCropSettings().enable),
+      hasWatermark: !!watermarkState,
+      playbackSpeed: exportState.playbackSpeed,
+      audioVolume: playbackVolume(),
+      audioMuted: playbackMuted(),
+      edgeFadeSec: Math.max(edgeFadeSec, firstEdgeFades.inSec || 0, firstEdgeFades.outSec || 0),
+      selectedAudioTrackIndex: exportState.selectedAudioTrackIndex
+    });
+    fastCutToggle.disabled = !!reason;
+    fastCutToggle.title = reason || 'Copies video and audio without re-encoding; the cut lands on the nearest keyframe.';
+    if (fastCutHint) {
+      fastCutHint.textContent = reason || 'Copies video and audio without re-encoding. The cut lands on the nearest keyframe, not the exact frame.';
+    }
+    if (reason && fastCutToggle.checked) fastCutToggle.checked = false;
+  }
+
+  /**
    * Reconcile the shared Export Settings controls with the current format and
    * mode. This used to be three partial copies (format change, trim display,
    * mode switch) that drifted: GIF showed a "Merged" output option its export
@@ -828,6 +870,7 @@ document.addEventListener('DOMContentLoaded', () => {
       multiExportModeContainer.style.display =
         (!isMerge && !isMp3 && !isGif && currentSegments.length > 1) ? 'block' : 'none';
     }
+    syncFastCutControl();
   }
 
   /**
@@ -904,6 +947,10 @@ document.addEventListener('DOMContentLoaded', () => {
     syncExportControlsForFormat();
     updateMergeEstimate();
     scheduleMergeSessionSave();
+  });
+
+  fastCutToggle?.addEventListener('change', () => {
+    invalidateExportPlan();
   });
 
   customSizeInput?.addEventListener('input', () => {
@@ -1080,6 +1127,7 @@ document.addEventListener('DOMContentLoaded', () => {
    * crop, watermark, audio track).
    */
   function invalidateExportPlan() {
+    syncFastCutControl();
     currentPlan = null;
     currentPlanSettings = null;
     estimateBar.hide();
@@ -1138,10 +1186,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const edgeFadeSec = timeline.isMultiTrim ? exportEdgeFadeSec(cleanupPaddingSec) : 0;
     const firstEdgeFades = cleanupSegmentEdgeFades(segments[0], cleanupPaddingSec);
 
+    const fastCut = !!(fastCutToggle && fastCutToggle.checked && !fastCutToggle.disabled);
     const settings = {
       mode: mode,
-      targetSizeMB: targetSizeMB,
+      targetSizeMB: fastCut ? undefined : targetSizeMB,
       crfValue: preset ? preset.crfValue : undefined,
+      fastCut,
       selectedAudioTrackIndex: exportState.selectedAudioTrackIndex,
       hwAccel: document.getElementById('setting-hw-accel').value,
       videoCodec: currentVideoCodec(),
@@ -1368,7 +1418,8 @@ document.addEventListener('DOMContentLoaded', () => {
               playbackSpeed: exportState.playbackSpeed,
               watermark: await watermarkForExport(),
               audioEdgeFadeSec: timeline && timeline.isMultiTrim ? exportEdgeFadeSec(timeline.deadAirPaddingSec) : 0,
-              audio: { volume: playbackVolume(), muted: playbackMuted() }
+              audio: { volume: playbackVolume(), muted: playbackMuted() },
+              fastCut: !!(!isMulti && fastCutToggle && fastCutToggle.checked && !fastCutToggle.disabled)
             }
           });
 
@@ -2657,6 +2708,12 @@ document.addEventListener('DOMContentLoaded', () => {
         mergePlayer.setVolume(volume);
         mergePlayer.setMuted(muted);
       }
+      // Fast cut stays valid when only muting, but the copy request changes
+      // (audio mapped or dropped), so the shown plan and currentPlanSettings
+      // must be rebuilt on any volume/mute change while it is active.
+      const wasFastCut = !!(fastCutToggle && fastCutToggle.checked);
+      syncFastCutControl();
+      if (wasFastCut) invalidateExportPlan();
     }
   });
 
@@ -4001,7 +4058,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // position, sizePct, opacity, bakedPath } plus `path` for an image or `text`
   // for a typed handle. `bakedPath` caches the opacity-baked temp PNG so
   // re-planning or a hardware retry reuses the file instead of re-baking it.
-  let watermarkState = null;
 
   /** Load a data URL into an <img> so its natural size is known. */
   function loadWatermarkImage(dataUrl) {
@@ -5929,6 +5985,7 @@ document.addEventListener('DOMContentLoaded', () => {
       mode: request.settings.mode,
       targetSizeMB: request.settings.targetSizeMB,
       crfValue: request.settings.crfValue,
+      streamCopy: !!planResult.plan.streamCopy,
       rangeCount: savedSegments.length
     });
     const added = batchQueue.add({

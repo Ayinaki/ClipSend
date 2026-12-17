@@ -153,6 +153,7 @@ whenBundled('real export pipeline (bundled binaries)', () => {
   let sarSquare;
   let oddA;
   let oddB;
+  let fastCutClip;
 
   const run = (args) => execFileSync(FFMPEG, args, { stdio: ['ignore', 'ignore', 'pipe'] });
 
@@ -248,6 +249,9 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     });
     oddA = makeClip('odd-a.mp4', { w: 321, h: 241, seconds: 1, freq: 720, pixFmt: 'yuv444p' });
     oddB = makeClip('odd-b.mp4', { w: 321, h: 241, seconds: 1, freq: 780, pixFmt: 'yuv444p' });
+    fastCutClip = makeClip('fast-cut.mp4', {
+      w: 640, h: 360, seconds: 6, freq: 440, outputArgs: ['-g', '30', '-keyint_min', '30']
+    });
 
     const caps = await detectAvailableEncoders(FFMPEG);
     if (!caps) throw new Error('encoder detection failed');
@@ -840,6 +844,34 @@ whenBundled('real export pipeline (bundled binaries)', () => {
       }
     }
   );
+
+  test('fast cut stream-copies video and audio into a playable MP4', async () => {
+    const info = await probeFile(fastCutClip);
+    const plan = calculatePlan(info, 1.5, 3.5, baseSettings({
+      mode: 'auto', targetSizeMB: undefined, fastCut: true, outputFormat: 'mp4'
+    }));
+    expect(plan.streamCopy).toBe(true);
+    expect(plan.singlePassArgs).toContain('copy');
+
+    const outputPath = path.join(dir, 'fast-cut-out.mp4');
+    const statuses = [];
+    const result = await new Encoder().runEncodeWithSizeRetry(
+      plan, outputPath, (pct, status) => statuses.push(status)
+    );
+
+    expect(result.success).toBe(true);
+    expect(fs.existsSync(outputPath)).toBe(true);
+    expect(statuses).toContain('Copying (fast cut)...');
+    const outInfo = await probeFile(outputPath);
+    expect(outInfo.videoCodec).toBe('h264');
+    expect(outInfo.audioTracks.length).toBe(1);
+    expect(outInfo.audioTracks[0].codec).toBe('aac');
+    // The source is 6s; the requested 2s cut lands near the keyframes and
+    // must be much shorter than the full clip.
+    expect(outInfo.videoDuration).toBeGreaterThan(1.8);
+    expect(outInfo.videoDuration).toBeLessThan(4.5);
+    expect(leftoverEncodeFiles(dir)).toEqual([]);
+  });
 
   test('a merge runs from a directory with spaces and non-ASCII characters', async () => {
     // Spaces and non-ASCII characters in a path are what break FFmpeg argument

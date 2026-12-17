@@ -401,7 +401,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   // the bundled build. Gate on the runtime capability map when it's known
   // (same pattern as the atempo check below) so an old FFmpeg build fails
   // with a clear message instead of a cryptic "unknown encoder" error.
-  if (isWebm && videoCodec === 'vp9') {
+  if (isWebm && videoCodec === 'vp9' && settings.fastCut !== true) {
     const capsKnown = !!(settings.encoders &&
       typeof settings.encoders === 'object' &&
       Object.keys(settings.encoders).length > 0);
@@ -669,6 +669,105 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
         'Update ClipSend to a build with the latest bundled FFmpeg, or remove the watermark.'
       );
     }
+  }
+
+  // ------ Fast cut (stream copy) ------
+  // Copies the source video/audio packets instead of re-encoding, so the cut
+  // can only land on the nearest keyframe, not the exact frame. Only allow it
+  // when nothing in the export needs a filter or a target-size encode, and
+  // when the source codecs can legally live in the chosen container.
+  if (settings.fastCut === true) {
+    if (settings.outputFormat !== 'mp4' && settings.outputFormat !== 'webm') {
+      throw new Error('Fast cut works with MP4 or WebM only.');
+    }
+    if (settings.mode !== 'auto') {
+      throw new Error('Fast cut copies the source streams and cannot hit a target size. Choose Auto (Best Quality) or turn off Fast cut.');
+    }
+    if (settings.manualResolution) {
+      throw new Error('Fast cut keeps the source resolution. Pick Native resolution or turn off Fast cut.');
+    }
+    if (isCropped) {
+      throw new Error('Fast cut cannot crop. Turn off Crop or turn off Fast cut.');
+    }
+    if (watermark) {
+      throw new Error('Fast cut cannot burn a watermark. Remove the watermark or turn off Fast cut.');
+    }
+    if (speed !== 1) {
+      throw new Error('Fast cut cannot change speed. Set speed to 1x or turn off Fast cut.');
+    }
+    if (edgeFadeSec > 0) {
+      throw new Error('Fast cut cannot add audio fades. Turn off Fast cut.');
+    }
+    if (!audioMuted && audioGain < 1) {
+      throw new Error('Fast cut cannot change volume. Set volume to 100%, mute the audio, or turn off Fast cut.');
+    }
+    const sourceVideo = String(mediaInfo.videoCodec || '').toLowerCase();
+    const sourceAudio = String(sourceAudioCodec || '').toLowerCase();
+    const container = containerForFormat(settings.outputFormat);
+    if (container === 'mp4') {
+      if (sourceVideo !== 'h264' && sourceVideo !== 'av1') {
+        throw new Error('Fast cut in MP4 needs H.264 or AV1 source video. Choose a re-encode or select WebM for a VP9 source.');
+      }
+      if (encodeAudio && sourceAudio !== 'aac') {
+        throw new Error('Fast cut in MP4 needs AAC source audio. Mute the audio, choose a re-encode, or select WebM for an Opus source.');
+      }
+    } else {
+      if (sourceVideo !== 'vp9' && sourceVideo !== 'av1') {
+        throw new Error('Fast cut in WebM needs VP9 or AV1 source video. Choose a re-encode or select MP4 for an H.264 source.');
+      }
+      if (encodeAudio && sourceAudio !== 'opus') {
+        throw new Error('Fast cut in WebM needs Opus source audio. Mute the audio, choose a re-encode, or select MP4 for an AAC source.');
+      }
+    }
+
+    const seekTimes = computeSeekTimes(trimIn, trimOut);
+    const singlePassArgs = [
+      '-y',
+      '-ss', String(seekTimes.inputSeek),
+      '-i', mediaInfo.filePath,
+      '-t', clipDuration.toFixed(3),
+      '-map', '0:v:0',
+      ...(encodeAudio ? ['-map', `0:a:${selectedAudioTrackIndex}`] : []),
+      '-c', 'copy',
+      ...STRIP_METADATA_ARGS,
+      ...(encodeAudio ? [] : ['-an']),
+      ...(container === 'mp4' ? ['-movflags', '+faststart'] : [])
+    ];
+    const sourceSizeMB = Number(mediaInfo.fileSize) > 0 ? Number(mediaInfo.fileSize) / (1024 * 1024) : 0;
+    const fullSourceDuration = Number(mediaInfo.duration) > 0 ? Number(mediaInfo.duration) : clipDuration;
+    const estimatedSizeMB = sourceSizeMB > 0
+      ? sourceSizeMB * Math.min(1, clipDuration / fullSourceDuration)
+      : 0;
+
+    return {
+      clipDuration,
+      width: displaySource.width,
+      height: displaySource.height,
+      isSinglePass: true,
+      streamCopy: true,
+      crfValue: undefined,
+      singlePassArgs,
+      warnings: [{
+        id: 'fast-cut-keyframes',
+        title: 'Fast cut lands on the nearest keyframe',
+        body: 'Fast cut copies the existing video and audio without re-encoding, so the cut lands on the nearest keyframe, not the exact frame. The clip can start a little before your In point. Use the normal export when frame accuracy matters.'
+      }],
+      audioTracks: mediaInfo.audioTracks,
+      selectedAudioOrdinal: selectedAudioTrackIndex,
+      sourceVideoCodec: mediaInfo.videoCodec || null,
+      sourceAudioCodec,
+      encoder: 'copy',
+      codec: sourceVideo,
+      container,
+      playbackSpeed: speed,
+      targetSizeMB: undefined,
+      estimatedSizeMB: parseFloat(estimatedSizeMB.toFixed(2)),
+      videoBitrateKbps: 0,
+      totalBitrateKbps: 0,
+      audioBitrateKbps: 0,
+      outputFormat: settings.outputFormat,
+      downscaled: false
+    };
   }
 
   // ------ MP3 audio-only export ------

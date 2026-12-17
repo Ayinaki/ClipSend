@@ -1,4 +1,4 @@
-const { formatPlanDisplay, buildPlanWarnings, isTrimPastVideoEnd } = require('../../renderer/export-flow.js');
+const { formatPlanDisplay, fastCutBlockedReason, buildPlanWarnings, isTrimPastVideoEnd } = require('../../renderer/export-flow.js');
 
 const PLAN = {
   width: 854,
@@ -67,6 +67,66 @@ describe('formatPlanDisplay', () => {
     const d = formatPlanDisplay(null, {});
     expect(d.resVisible).toBe(false);
     expect(d.vbrText).toBe('');
+  });
+
+  test('stream copy plan shows Stream copy and approximate source size', () => {
+    const d = formatPlanDisplay(
+      { ...PLAN, streamCopy: true, estimatedSizeMB: 4.2 },
+      { isMp3: false, outputFormat: 'mp4', mode: 'auto' }
+    );
+    expect(d.vbrText).toBe('Stream copy');
+    expect(d.sizeText).toBe('≈ 4.2 MB (source copy)');
+
+    const unknown = formatPlanDisplay(
+      { ...PLAN, streamCopy: true, estimatedSizeMB: 0 },
+      { isMp3: false, outputFormat: 'mp4', mode: 'auto' }
+    );
+    expect(unknown.sizeText).toBe('Source size');
+  });
+});
+
+describe('fastCutBlockedReason', () => {
+  const media = {
+    filePath: 'clip.mp4',
+    videoCodec: 'h264',
+    audioTracks: [{ audioOrdinal: 0, codec: 'aac' }]
+  };
+  const base = { mediaInfo: media, format: 'mp4', presetMode: 'auto' };
+
+  test('allows a compatible Auto single trim with no filters', () => {
+    expect(fastCutBlockedReason(base)).toBe('');
+    expect(fastCutBlockedReason({ ...base, resolution: 'native', playbackSpeed: 1 })).toBe('');
+    expect(fastCutBlockedReason({
+      ...base,
+      mediaInfo: { filePath: 'clip.webm', videoCodec: 'vp9', audioTracks: [{ audioOrdinal: 0, codec: 'opus' }] },
+      format: 'webm'
+    })).toBe('');
+    expect(fastCutBlockedReason({
+      ...base,
+      mediaInfo: { ...media, audioTracks: [{ audioOrdinal: 0, codec: 'opus' }] },
+      audioMuted: true
+    })).toBe('');
+  });
+
+  test.each([
+    ['merge mode', { isMerge: true }, /Trim mode only/],
+    ['missing clip', { mediaInfo: null }, /Load a clip/],
+    ['GIF format', { format: 'gif' }, /MP4 or WebM only/],
+    ['size target preset', { presetMode: 'size-limit' }, /Auto \(Best Quality\)/],
+    ['custom size preset', { isCustom: true }, /Auto \(Best Quality\)/],
+    ['multi-trim', { isMultiTrim: true }, /Multi-Trim/],
+    ['manual resolution', { resolution: '1280x720' }, /Native resolution/],
+    ['crop', { cropEnabled: true }, /Crop/],
+    ['watermark', { hasWatermark: true }, /watermark/],
+    ['speed', { playbackSpeed: 2 }, /1x/],
+    ['edge fade', { edgeFadeSec: 0.05 }, /audio fades/],
+    ['volume', { audioVolume: 0.5 }, /100% or mute/],
+    ['HEVC in MP4', { mediaInfo: { ...media, videoCodec: 'hevc' } }, /H\.264 or AV1/],
+    ['Opus in MP4', { mediaInfo: { ...media, audioTracks: [{ audioOrdinal: 0, codec: 'opus' }] } }, /AAC source audio/],
+    ['H.264 in WebM', { format: 'webm' }, /VP9 or AV1/],
+    ['AAC in WebM', { format: 'webm', mediaInfo: { ...media, videoCodec: 'vp9' } }, /Opus source audio/]
+  ])('explains why %s is blocked', (label, overrides, message) => {
+    expect(fastCutBlockedReason({ ...base, ...overrides })).toMatch(message);
   });
 });
 

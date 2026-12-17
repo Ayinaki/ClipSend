@@ -40,10 +40,80 @@ export function formatPlanDisplay(plan, { isMp3, outputFormat, mode } = {}) {
     const capMB = Number(plan.targetSizeMB) > 0 ? plan.targetSizeMB : null;
     return { ...base, vbrText: 'GIF', sizeText: capMB ? `Up to ${capMB} MB` : 'No size limit' };
   }
+  if (plan.streamCopy) {
+    return {
+      ...base,
+      vbrText: 'Stream copy',
+      sizeText: plan.estimatedSizeMB > 0 ? `≈ ${plan.estimatedSizeMB} MB (source copy)` : 'Source size'
+    };
+  }
   if (mode === 'auto') {
     return { ...base, vbrText: `CRF ${plan.crfValue}`, sizeText: 'Variable (quality-based)' };
   }
   return { ...base, vbrText: `${plan.videoBitrateKbps} kbps`, sizeText: `${plan.estimatedSizeMB} MB` };
+}
+
+/**
+ * Why Fast cut (stream copy) cannot run for the current trim setup, or '' when
+ * it can. Mirrors the planner's validation so the checkbox disables with the
+ * same reason the main process would report.
+ */
+export function fastCutBlockedReason({
+  mediaInfo,
+  format = 'mp4',
+  presetMode = 'size-limit',
+  isCustom = false,
+  isMerge = false,
+  isMultiTrim = false,
+  resolution = 'native',
+  cropEnabled = false,
+  hasWatermark = false,
+  playbackSpeed = 1,
+  audioVolume = 1,
+  audioMuted = false,
+  edgeFadeSec = 0,
+  selectedAudioTrackIndex = 0
+} = {}) {
+  if (isMerge) return 'Fast cut is available in Trim mode only.';
+  if (!mediaInfo || !mediaInfo.filePath) return 'Load a clip to use Fast cut.';
+  if (format !== 'mp4' && format !== 'webm') return 'Fast cut works with MP4 or WebM only.';
+  if (isCustom || presetMode !== 'auto') return 'Pick Auto (Best Quality) to use Fast cut. It cannot hit a target size.';
+  if (isMultiTrim) return 'Turn off Multi-Trim to use Fast cut.';
+  if (resolution !== 'native') return 'Pick Native resolution to use Fast cut.';
+  if (cropEnabled) return 'Turn off Crop to use Fast cut.';
+  if (hasWatermark) return 'Remove the watermark to use Fast cut.';
+  if (Number(playbackSpeed) !== 1) return 'Set speed to 1x to use Fast cut.';
+  if (Number(edgeFadeSec) > 0) return 'Fast cut cannot add audio fades.';
+  const volume = Number(audioVolume);
+  const muted = audioMuted || volume === 0;
+  if (!muted && volume < 1) return 'Set volume to 100% or mute the audio to use Fast cut.';
+
+  const tracks = Array.isArray(mediaInfo.audioTracks) ? mediaInfo.audioTracks : [];
+  const rawIndex = selectedAudioTrackIndex;
+  const wanted = (rawIndex === '' || rawIndex == null) && tracks.length > 0
+    ? tracks[0].audioOrdinal
+    : rawIndex;
+  const track = tracks.find(t => String(t.audioOrdinal) === String(wanted)) || null;
+  const encodeAudio = tracks.length > 0 && !muted;
+  if (encodeAudio && !track) return 'Pick a source audio track to use Fast cut.';
+  const videoCodec = String(mediaInfo.videoCodec || '').toLowerCase();
+  const audioCodec = track ? String(track.codec || '').toLowerCase() : '';
+  if (format === 'mp4') {
+    if (videoCodec !== 'h264' && videoCodec !== 'av1') {
+      return 'Fast cut in MP4 needs H.264 or AV1 source video.';
+    }
+    if (encodeAudio && audioCodec !== 'aac') {
+      return 'Fast cut in MP4 needs AAC source audio (or mute the audio).';
+    }
+  } else {
+    if (videoCodec !== 'vp9' && videoCodec !== 'av1') {
+      return 'Fast cut in WebM needs VP9 or AV1 source video.';
+    }
+    if (encodeAudio && audioCodec !== 'opus') {
+      return 'Fast cut in WebM needs Opus source audio (or mute the audio).';
+    }
+  }
+  return '';
 }
 
 /**
