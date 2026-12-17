@@ -37,6 +37,7 @@ import { createOnboardingController } from './onboarding.js';
 import { createUndoManager } from './utils/undo-manager.js';
 import { enhanceAllSelects, refreshSelect, placePopupMenu, attachPopupDismiss } from './utils/dropdown.js';
 import { audioTracksForClip, normalizeClipAudioOrdinal, audioTrackLabel } from './merge-audio.js';
+import { normalizeWatermarkText, wrapWatermarkText } from './utils/watermark-text.js';
 import { ALLOWED_EXTENSIONS } from './video-extensions.js';
 import { DEFAULT_BINDINGS, matchAction, bindingLabel, valueToBinding } from './utils/keymap.js';
 import { sanitizeReleaseNotes } from './utils/release-notes.js';
@@ -3879,6 +3880,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // preview uses CSS opacity instead: visually identical, and no temp file is
   // written until you actually export.
   const wmChooseBtn = document.getElementById('watermark-choose-btn');
+  const wmTextInput = document.getElementById('watermark-text-input');
+  const wmTextBtn = document.getElementById('watermark-text-btn');
   const wmRemoveBtn = document.getElementById('watermark-remove-btn');
   const wmControls = document.getElementById('watermark-controls');
   const wmFileName = document.getElementById('watermark-file-name');
@@ -3890,10 +3893,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const wmPreviewTrim = document.getElementById('watermark-preview');
   const wmPreviewMerge = document.getElementById('watermark-preview-merge');
 
-  // Single source of truth: { path, name, dataUrl, naturalWidth, naturalHeight,
-  // position, sizePct, opacity, bakedPath }. `bakedPath` caches the
-  // opacity-baked temp PNG so re-planning or a hardware retry reuses the file
-  // instead of re-baking and re-writing it.
+  // Single source of truth: { kind, name, dataUrl, naturalWidth, naturalHeight,
+  // position, sizePct, opacity, bakedPath } plus `path` for an image or `text`
+  // for a typed handle. `bakedPath` caches the opacity-baked temp PNG so
+  // re-planning or a hardware retry reuses the file instead of re-baking it.
   let watermarkState = null;
 
   /** Load a data URL into an <img> so its natural size is known. */
@@ -3920,15 +3923,19 @@ document.addEventListener('DOMContentLoaded', () => {
       if (wmSizeInput) wmSizeInput.value = String(watermarkState.sizePct);
       if (wmOpacityInput) wmOpacityInput.value = String(Math.round(watermarkState.opacity * 100));
     }
+    if (wmTextInput) wmTextInput.value = watermarkState && watermarkState.kind === 'text' ? watermarkState.text : '';
     updateWatermarkUI();
   }
 
   /** Push watermarkState into the panel (name, sliders, pills, previews). */
   function updateWatermarkUI() {
     const has = !!watermarkState;
+    const isText = has && watermarkState.kind === 'text';
     if (wmControls) wmControls.style.display = has ? '' : 'none';
-    if (wmChooseBtn) wmChooseBtn.textContent = has ? 'Change Image...' : 'Choose Image...';
-    if (wmFileName) wmFileName.textContent = has ? watermarkState.name : '';
+    if (wmChooseBtn) wmChooseBtn.textContent = has && !isText ? 'Change Image...' : 'Choose Image...';
+    if (wmTextBtn) wmTextBtn.textContent = isText ? 'Update Text' : 'Use Text';
+    if (wmTextBtn) wmTextBtn.disabled = !normalizeWatermarkText(wmTextInput ? wmTextInput.value : '');
+    if (wmFileName) wmFileName.textContent = has ? (isText ? watermarkState.text : watermarkState.name) : '';
     if (wmSizeValue && has) wmSizeValue.textContent = watermarkState.sizePct + '%';
     if (wmOpacityValue && has) wmOpacityValue.textContent = Math.round(watermarkState.opacity * 100) + '%';
     if (wmPositionPills && has) {
@@ -4036,7 +4043,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const wm = watermarkState;
     if (!wm) return null;
     let wmPath = wm.path;
-    if (wm.opacity < 1) {
+    // A text watermark has no source image: its canvas PNG is always written
+    // through the same opacity bake, at full opacity included.
+    if (wm.kind === 'text' || wm.opacity < 1) {
       if (!wm.bakedPath) {
         try {
           const img = await loadWatermarkImage(wm.dataUrl);
@@ -4065,11 +4074,13 @@ document.addEventListener('DOMContentLoaded', () => {
     watermarkState = null;
     if (wmSizeInput) wmSizeInput.value = '15';
     if (wmOpacityInput) wmOpacityInput.value = '85';
+    if (wmTextInput) wmTextInput.value = '';
     updateWatermarkUI();
     invalidateExportPlan();
   }
 
-  wmChooseBtn?.addEventListener('click', async () => {
+  /** Shared runtime gate: a build without overlay cannot burn any watermark. */
+  function watermarkUnavailable() {
     // encoderCaps.overlay is the runtime probe of the bundled FFmpeg. Blocking
     // here means the user hears about a missing overlay filter before an
     // export starts, not from a cryptic "No such filter" mid-encode.
@@ -4078,8 +4089,54 @@ document.addEventListener('DOMContentLoaded', () => {
         'This FFmpeg build does not ship the overlay filter, so watermarks are unavailable.',
         { title: 'Watermark unavailable' }
       );
-      return;
+      return true;
     }
+    return false;
+  }
+
+  // Draw a typed handle onto a transparent PNG canvas. Export then reuses the
+  // image overlay path, so no drawtext filter or extra FFmpeg build is needed.
+  function renderTextWatermark(text) {
+    const lines = wrapWatermarkText(text);
+    const canvas = document.createElement('canvas');
+    let ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not create the text watermark image.');
+    const fontPx = 128;
+    const font = `700 ${fontPx}px "Segoe UI", Tahoma, Geneva, Verdana, sans-serif`;
+    const lineHeight = Math.round(fontPx * 1.15);
+    const pad = Math.round(fontPx * 0.22);
+    ctx.font = font;
+    const widths = lines.map(line => {
+      const metrics = ctx.measureText(line);
+      return metrics && typeof metrics.width === 'number' ? Math.ceil(metrics.width) : 0;
+    });
+    // Size the canvas before drawing: resizing resets the context state.
+    canvas.width = Math.max(1, Math.max(...widths)) + pad * 2;
+    canvas.height = lines.length * lineHeight + pad * 2;
+    ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not create the text watermark image.');
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(6, Math.round(fontPx * 0.09));
+    // A dark outline keeps white text readable over bright footage.
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, i) => {
+      const y = pad + lineHeight * i + lineHeight / 2;
+      ctx.strokeText(line, canvas.width / 2, y);
+      ctx.fillText(line, canvas.width / 2, y);
+    });
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      naturalWidth: canvas.width,
+      naturalHeight: canvas.height
+    };
+  }
+
+  wmChooseBtn?.addEventListener('click', async () => {
+    if (watermarkUnavailable()) return;
     try {
       const filePath = await window.clipSend.openImage();
       if (!filePath) return; // dialog cancelled
@@ -4090,6 +4147,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Replacing the image keeps the current look; the first one takes the
       // panel defaults (the sliders' markup values, parsed as numbers).
       watermarkState = {
+        kind: 'image',
         path: filePath,
         name: filePath.split('\\').pop().split('/').pop(),
         dataUrl: read.dataUrl,
@@ -4100,6 +4158,7 @@ document.addEventListener('DOMContentLoaded', () => {
         opacity: watermarkState ? watermarkState.opacity : (Number(wmOpacityInput && wmOpacityInput.value) || 85) / 100,
         bakedPath: null // a different image invalidates any baked copy
       };
+      if (wmTextInput) wmTextInput.value = '';
       updateWatermarkUI();
       invalidateExportPlan();
       toast('Watermark added', 'success');
@@ -4107,6 +4166,48 @@ document.addEventListener('DOMContentLoaded', () => {
       showErrorDialog(err.message, { title: 'Watermark failed' });
     }
   });
+
+  /** Turn the typed handle into the active watermark, reusing the shared controls. */
+  function applyTextWatermark() {
+    if (watermarkUnavailable()) return;
+    const text = normalizeWatermarkText(wmTextInput ? wmTextInput.value : '');
+    if (!text) return;
+    try {
+      const rendered = renderTextWatermark(text);
+      recordUndo(watermarkState ? 'Change watermark' : 'Add watermark');
+      // Replacing a watermark keeps its current look; the first one takes the
+      // panel defaults, exactly like picking an image.
+      watermarkState = {
+        kind: 'text',
+        text,
+        name: text,
+        dataUrl: rendered.dataUrl,
+        naturalWidth: rendered.naturalWidth,
+        naturalHeight: rendered.naturalHeight,
+        position: watermarkState ? watermarkState.position : 'br',
+        sizePct: watermarkState ? watermarkState.sizePct : (Number(wmSizeInput && wmSizeInput.value) || 15),
+        opacity: watermarkState ? watermarkState.opacity : (Number(wmOpacityInput && wmOpacityInput.value) || 85) / 100,
+        bakedPath: null
+      };
+      if (wmTextInput) wmTextInput.value = text;
+      updateWatermarkUI();
+      invalidateExportPlan();
+      toast('Text watermark added', 'success');
+    } catch (err) {
+      showErrorDialog(err.message, { title: 'Watermark failed' });
+    }
+  }
+
+  wmTextInput?.addEventListener('input', () => {
+    if (wmTextBtn) wmTextBtn.disabled = !normalizeWatermarkText(wmTextInput.value);
+  });
+  wmTextInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!wmTextBtn || !wmTextBtn.disabled) applyTextWatermark();
+    }
+  });
+  wmTextBtn?.addEventListener('click', applyTextWatermark);
 
   wmRemoveBtn?.addEventListener('click', () => {
     if (!watermarkState) return;

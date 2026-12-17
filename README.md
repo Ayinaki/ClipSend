@@ -43,7 +43,8 @@ Merge Mode takes several clips, arranges them in order, and stitches them into o
 
 ### Watermark
 A shared panel burns a logo into Trim and Merge exports.
-- **Placement:** Choose a PNG or JPG, then a corner, a size from 5% to 50% of the output width, and an opacity from 10% to 100%. The preview draws the logo in the corner it will occupy in the export, and follows the crop when cropping is on.
+- **Placement:** Choose a PNG or JPG, or type a handle or channel name (up to 40 characters). Then pick a corner, a size from 5% to 50% of the output width, and an opacity from 10% to 100%. The preview draws the logo in the corner it will occupy in the export, and follows the crop when cropping is on.
+- **Typed Text:** ClipSend draws typed text on a transparent PNG with a dark outline, then burns it through the same overlay path as a logo. It uses the same corner, size, and opacity controls and works in Trim and Merge exports.
 - **Opacity Is Baked Before Encoding:** The bundled FFmpeg is a minimal build that ships `overlay` but no alpha-scaling filter, so the renderer applies the opacity to the image on a canvas and writes a temp PNG before the encode starts. That baked copy is cached and reused across segments, retries, and re-plans. Changing the image or opacity invalidates it.
 - **Merge Exports:** The logo is overlaid after the clips are joined, so it lands on the final frame. As with playback speed, a watermark rules out the lossless merge fast path.
 - **Availability:** Watermarks are hidden if the bundled FFmpeg has no `overlay` filter. The app probes for it at startup alongside the encoders.
