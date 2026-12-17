@@ -8,6 +8,7 @@ import { formatTimecode } from './utils/timecode.js';
 import { createEstimateBar, createProgressUI, createWarningsUI, initWindowControls, initTitlebarActions, initTitlebarTooltips } from './titlebar.js';
 import { createSettingsController } from './settings.js';
 import { buildPlanWarnings, isTrimPastVideoEnd } from './export-flow.js';
+import { createBatchQueue, formatQueueJobLabel, summarizeQueueJobs } from './batch-queue.js';
 import {
   resolveExportMode,
   classifyExportResult,
@@ -1829,7 +1830,7 @@ document.addEventListener('DOMContentLoaded', () => {
     exportBtn,
     cancelBtn: document.getElementById('cancel-btn'),
     onStartExport: async () => {
-      if (!currentPlan) return;
+      if (batchQueue.isRunning() || !currentPlan) return;
 
       // Fail fast when the trim starts past the end of the video track: the
       // encode would produce zero video frames and die with a cryptic ffmpeg
@@ -1842,6 +1843,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       exportStarting = true;
+      refreshBatchQueueControls();
       exportBtn.disabled = true;
       calculateBtn.disabled = true;
       presetSelect.disabled = true;
@@ -1855,10 +1857,12 @@ document.addEventListener('DOMContentLoaded', () => {
         await executeExportWithRetry(currentPlan);
       } finally {
         exportStarting = false;
+        refreshBatchQueueControls();
       }
     },
     onCancel: () => {
       progressUI.disableCancel();
+      if (batchQueue.isRunning()) batchQueue.cancelCurrent();
       // A merge export is cancelled through the merge pipeline (which handles
       // per-clip trim temp files + concat), not the encoder cancel.
       if (mergeExportActive) {
@@ -1880,6 +1884,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   window.clipSend.onExportProgress((data) => {
     let { percent, status } = data;
+    if (batchQueue.isRunning()) batchQueue.reportProgress(percent);
 
     if (exportProgressState.isActive && exportProgressState.totalSegments > 1) {
       const segDur = exportProgressState.durations[exportProgressState.segmentIndex];
@@ -1911,6 +1916,8 @@ document.addEventListener('DOMContentLoaded', () => {
         ? `${formatTrimDur(total)} \u2022 Trimmed ${formatTrimDur(trimmed)}`
         : formatTrimDur(total);
     }
+
+    refreshBatchQueueControls();
 
     // Segment indicator (multi-trim only)
     const segIndicator = document.getElementById('trim-segment-indicator');
@@ -2906,7 +2913,7 @@ document.addEventListener('DOMContentLoaded', () => {
    * while it is open instead of showing trim options that do nothing there.
    */
   function updateSharedSidebarPanels() {
-    ['watermark-panel', 'silence-settings-panel', 'export-settings-panel'].forEach((id) => {
+    ['watermark-panel', 'silence-settings-panel', 'batch-queue-panel', 'export-settings-panel'].forEach((id) => {
       const panel = document.getElementById(id);
       if (panel) panel.style.display = currentTimelapseMode ? 'none' : '';
     });
@@ -2932,6 +2939,7 @@ document.addEventListener('DOMContentLoaded', () => {
     animateStage(trimStage);
     clearToasts(); // stale toasts from the other mode shouldn't linger
     updateExportPanelForMode();
+    refreshBatchQueueControls();
     // Force resize to ensure timeline canvas renders correctly now that it's visible
     window.dispatchEvent(new Event('resize'));
   });
@@ -2948,6 +2956,7 @@ document.addEventListener('DOMContentLoaded', () => {
     modeTimelapseBtn?.setAttribute('aria-pressed', 'false');
     updateSharedSidebarPanels();
     updateExportPanelForMode();
+    refreshBatchQueueControls();
     mergeSidebar.style.display = 'flex';
     mergeSidebar.style.flexDirection = 'column';
     trimSidebar.style.display = 'none';
@@ -2976,6 +2985,7 @@ document.addEventListener('DOMContentLoaded', () => {
     modeMergeBtn.setAttribute('aria-pressed', 'false');
     updateSharedSidebarPanels();
     updateExportPanelForMode();
+    refreshBatchQueueControls();
     if (timelapseSidebar) timelapseSidebar.style.display = 'block';
     trimSidebar.style.display = 'none';
     mergeSidebar.style.display = 'none';
@@ -4786,7 +4796,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   exportMergedBtn?.addEventListener('click', async () => {
-    if (mergeClips.length < 2) return;
+    if (mergeClips.length < 2 || batchQueue.isRunning()) return;
 
     exportMergedBtn.disabled = true;
     addClipsBtn.disabled = true;
@@ -4838,6 +4848,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // 2. Start Export: pass per-clip trims so each clip is trimmed before
       // merging. Progress uses the same titlebar cluster as trim exports.
       mergeExportActive = true;
+      refreshBatchQueueControls();
       progressUI.show();
       progressUI.setPercent(0, 'Merging...');
       progressUI.disableCancel();
@@ -4916,6 +4927,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Enable buttons again
       exportMergedBtn.disabled = mergeClips.length < 2;
       addClipsBtn.disabled = false;
+      refreshBatchQueueControls();
     }
   });
 
@@ -5435,6 +5447,298 @@ document.addEventListener('DOMContentLoaded', () => {
   shortcutsModal?.addEventListener('click', (e) => {
     if (e.target === shortcutsModal) closeModal(shortcutsModal);
   });
+
+  // --- Batch export queue (current Trim clip, multiple jobs) ---
+  const batchAddBtn = document.getElementById('batch-add-btn');
+  const batchStartBtn = document.getElementById('batch-start-btn');
+  const batchCancelBtn = document.getElementById('batch-cancel-btn');
+  const batchClearBtn = document.getElementById('batch-clear-btn');
+  const batchQueueList = document.getElementById('batch-queue-list');
+  const batchDestinationNote = document.getElementById('batch-queue-destination');
+  let lastQueueResult = null;
+  let addingToQueue = false;
+
+  async function runQueuedTrimJob(job) {
+    if (!job || !job.mediaInfo || !job.settings) {
+      return { status: 'failed', error: 'This queued job is missing its export data.' };
+    }
+    const args = {
+      mediaInfo: job.mediaInfo,
+      trimIn: job.trimIn,
+      trimOut: job.trimOut,
+      settings: job.settings
+    };
+    let result = await window.clipSend.startExport(args);
+    let outcome = classifyExportResult(result);
+    if (outcome === 'cpu-fallback') {
+      // Same fallback as a normal trim export, rebuilt from the snapshot
+      // instead of the live controls so the queue job keeps its own settings.
+      result = await window.clipSend.startExport({
+        ...args,
+        settings: { ...job.settings, hwAccel: 'cpu' }
+      });
+      outcome = classifyExportResult(result);
+    }
+    if (outcome === 'success') {
+      return {
+        status: 'done',
+        filePath: result.filePath,
+        sizeMB: result.finalSizeMB,
+        warning: result.warning || null
+      };
+    }
+    if (outcome === 'cancelled' || outcome === 'dismissed') return { status: 'cancelled' };
+    return { status: 'failed', error: (result && result.error) || 'Export failed.' };
+  }
+
+  const batchQueue = createBatchQueue({
+    runJob: async (job) => {
+      const outcome = await runQueuedTrimJob(job);
+      if (outcome.status === 'done') lastQueueResult = outcome;
+      return outcome;
+    },
+    onChange: () => renderQueue()
+  });
+
+  function refreshQueueDestinationNote() {
+    if (!batchDestinationNote) return;
+    const input = document.getElementById('setting-export-dir');
+    const dir = input && typeof input.value === 'string' ? input.value.trim() : '';
+    batchDestinationNote.textContent = dir
+      ? `Jobs save to: ${dir}`
+      : 'Set a default export directory in Settings before starting a queue.';
+    batchDestinationNote.title = batchDestinationNote.textContent;
+  }
+
+  function refreshBatchQueueControls() {
+    if (!batchAddBtn) return;
+    const running = batchQueue.isRunning();
+    const jobs = batchQueue.getJobs();
+    const summary = summarizeQueueJobs(jobs);
+    const segments = timeline && timeline.getSegments ? timeline.getSegments() : [];
+    const hasClip = !!(currentMediaInfo && currentMediaInfo.filePath);
+    let addBlockedReason = '';
+    if (running) {
+      addBlockedReason = 'Wait for the queue to finish before adding more jobs.';
+    } else if (exportInProgress() || mergeExportActive) {
+      addBlockedReason = 'Wait for the current export to finish before adding to the queue.';
+    } else if (currentMergeMode || currentTimelapseMode) {
+      addBlockedReason = 'Switch to Trim to add a job from the current clip.';
+    } else if (!hasClip) {
+      addBlockedReason = 'Open a clip in Trim mode first.';
+    } else if (segments.length > 1) {
+      addBlockedReason = 'Turn off multi-trim to queue the current trim. Multi-range queue jobs come later.';
+    }
+    batchAddBtn.disabled = !!addBlockedReason || addingToQueue;
+    batchAddBtn.title = addBlockedReason || 'Add the current Trim range and settings as one queued job';
+
+    const exportBusy = running || exportInProgress() || mergeExportActive;
+    if (batchStartBtn) {
+      batchStartBtn.disabled = exportBusy || summary.queued === 0;
+      batchStartBtn.title = exportBusy ? 'Wait for the current export or queue to finish.' : '';
+    }
+    if (batchCancelBtn) {
+      batchCancelBtn.style.display = running ? '' : 'none';
+      batchCancelBtn.disabled = !running;
+    }
+    if (batchClearBtn) {
+      batchClearBtn.disabled = running || (summary.done + summary.failed + summary.cancelled) === 0;
+    }
+  }
+
+  function renderQueue() {
+    if (!batchQueueList) return;
+    const jobs = batchQueue.getJobs();
+    batchQueueList.textContent = '';
+    if (jobs.length === 0) {
+      const empty = document.createElement('div');
+      empty.id = 'batch-queue-empty';
+      empty.className = 'batch-queue-empty';
+      empty.textContent = 'No queued jobs';
+      batchQueueList.appendChild(empty);
+    } else {
+      for (const job of jobs) {
+        const row = document.createElement('div');
+        row.className = `batch-queue-item ${job.status}`;
+        row.dataset.jobId = job.id;
+
+        const main = document.createElement('div');
+        main.className = 'batch-queue-item-main';
+        const label = document.createElement('span');
+        label.className = 'batch-queue-item-label';
+        label.textContent = job.label || 'Queued export';
+        const status = document.createElement('span');
+        status.className = 'batch-queue-item-status';
+        if (job.status === 'running') {
+          status.textContent = `Running... ${Math.round(job.progress || 0)}%`;
+        } else if (job.status === 'done') {
+          const savedName = job.filePath ? String(job.filePath).split(/[\\/]/).pop() : '';
+          status.textContent = savedName ? `Done: ${savedName}` : 'Done';
+        } else if (job.status === 'failed') {
+          status.textContent = `Failed: ${job.error || 'Export failed.'}`;
+        } else if (job.status === 'cancelled') {
+          status.textContent = 'Cancelled';
+        } else {
+          status.textContent = 'Queued';
+        }
+        main.appendChild(label);
+        main.appendChild(status);
+        row.appendChild(main);
+
+        if (job.status !== 'running') {
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'batch-queue-remove';
+          remove.textContent = '\u00d7';
+          remove.title = 'Remove from queue';
+          remove.setAttribute('aria-label', `Remove ${job.label || 'job'} from queue`);
+          remove.addEventListener('click', () => { batchQueue.remove(job.id); });
+          row.appendChild(remove);
+        }
+        batchQueueList.appendChild(row);
+      }
+    }
+    refreshBatchQueueControls();
+  }
+
+  batchAddBtn?.addEventListener('click', async () => {
+    if (addingToQueue || batchAddBtn.disabled) return;
+    if (batchQueue.isRunning() || exportInProgress() || mergeExportActive) return;
+    if (currentMergeMode || currentTimelapseMode || !currentMediaInfo || !timeline) return;
+    const segments = timeline.getSegments().sort((a, b) => a.in - b.in);
+    if (segments.length > 1) return;
+
+    addingToQueue = true;
+    refreshBatchQueueControls();
+    try {
+      const request = await buildTrimPlanRequest();
+      if (!request) return;
+      if (request.invalid) {
+        showErrorDialog(request.invalid, { title: 'Cannot add to queue' });
+        return;
+      }
+      const seg = segments[0];
+      const trimIn = seg ? seg.in : timeline.getTrimIn();
+      const trimOut = seg ? seg.out : timeline.getTrimOut();
+      const planResult = await window.clipSend.calculatePlan({
+        mediaInfo: currentMediaInfo,
+        trimIn,
+        trimOut,
+        settings: request.settings
+      });
+      if (!planResult || !planResult.success) {
+        showErrorDialog(
+          (planResult && planResult.error) || 'Could not plan this export, so it was not added to the queue.',
+          { title: 'Cannot add to queue' }
+        );
+        return;
+      }
+      const fileName = String(currentMediaInfo.filePath || '').split(/[\\/]/).pop() || 'Current clip';
+      const label = formatQueueJobLabel({
+        fileName,
+        format: request.settings.outputFormat,
+        mode: request.settings.mode,
+        targetSizeMB: request.settings.targetSizeMB,
+        crfValue: request.settings.crfValue
+      });
+      const added = batchQueue.add({
+        label,
+        mediaInfo: currentMediaInfo,
+        trimIn,
+        trimOut,
+        settings: request.settings
+      });
+      if (!added.ok) {
+        toast(added.error);
+        return;
+      }
+      refreshQueueDestinationNote();
+      renderQueue();
+      toast('Added to queue', 'success');
+    } catch (err) {
+      showErrorDialog(err.message, { title: 'Cannot add to queue' });
+    } finally {
+      addingToQueue = false;
+      refreshBatchQueueControls();
+    }
+  });
+
+  batchStartBtn?.addEventListener('click', async () => {
+    if (batchQueue.isRunning() || exportInProgress() || mergeExportActive) return;
+    let exportDir = '';
+    try {
+      exportDir = await window.clipSend.getSetting('defaultExportDirectory') || '';
+    } catch (err) {
+      exportDir = '';
+    }
+    if (!String(exportDir).trim()) {
+      showErrorDialog(
+        'Set a default export directory in Settings before starting a queue. Queued jobs save there without a save dialog for each file.',
+        { title: 'Set an export folder' }
+      );
+      return;
+    }
+
+    lastQueueResult = null;
+    exportBtn.disabled = true;
+    calculateBtn.disabled = true;
+    if (exportMergedBtn) exportMergedBtn.disabled = true;
+    estimateBar.hide();
+    progressUI.show();
+    progressUI.setPercent(0);
+    progressUI.disableCancel();
+
+    const run = batchQueue.start();
+    if (!run) {
+      progressUI.hide();
+      exportBtn.disabled = false;
+      calculateBtn.disabled = false;
+      if (exportMergedBtn) exportMergedBtn.disabled = mergeClips.length < 2;
+      return;
+    }
+    const summary = await run;
+    progressUI.hide();
+    exportBtn.disabled = false;
+    calculateBtn.disabled = false;
+    if (exportMergedBtn) exportMergedBtn.disabled = mergeClips.length < 2;
+    if (currentMediaInfo && !currentMergeMode && !currentTimelapseMode) invalidateExportPlan();
+
+    const finished = summary.done || 0;
+    const failed = summary.failed || 0;
+    if (lastQueueResult) {
+      showExportModal(
+        lastQueueResult.filePath,
+        lastQueueResult.sizeMB,
+        null,
+        true,
+        lastQueueResult.warning ? [lastQueueResult.warning] : []
+      );
+    }
+    if (failed > 0) {
+      toast(`Queue finished: ${finished} exported, ${failed} failed.`, finished > 0 ? 'info' : 'error');
+    } else if (summary.cancelled > 0) {
+      toast('Queue stopped.', 'info');
+    } else if (finished > 0) {
+      toast(`Queue finished: ${finished} exported.`, 'success');
+    }
+  });
+
+  batchCancelBtn?.addEventListener('click', () => {
+    if (!batchQueue.isRunning()) return;
+    batchQueue.cancelCurrent();
+    progressUI.disableCancel();
+    window.clipSend.cancelExport();
+  });
+
+  batchClearBtn?.addEventListener('click', () => {
+    batchQueue.clearFinished();
+  });
+
+  document.addEventListener('exportdirchange', refreshQueueDestinationNote);
+  document.getElementById('batch-queue-panel')?.querySelector('.collapsible-header')
+    ?.addEventListener('click', () => setTimeout(refreshQueueDestinationNote, 0));
+  refreshQueueDestinationNote();
+  renderQueue();
 
   // --- Keyboard shortcuts ---
   // No hardcoded switch here: keydown maps to an action via the remappable

@@ -227,6 +227,7 @@ export function createSettingsController(context) {
     const allSettings = await api.getAllSettings();
     if (allSettings) {
       if (exportDir) exportDir.value = allSettings.defaultExportDirectory || '';
+      document.dispatchEvent(new CustomEvent('exportdirchange'));
       if (hwAccel) hwAccel.value = allSettings.hwAccel || 'auto';
       if (videoCodec) videoCodec.value = allSettings.videoCodec === 'av1' ? 'av1' : 'h264';
       if (disableDownscale) disableDownscale.checked = allSettings.disableAutoDownscale === true;
@@ -288,6 +289,7 @@ export function createSettingsController(context) {
         if (dir) {
           exportDir.value = dir;
           api.setSetting('defaultExportDirectory', dir);
+          document.dispatchEvent(new CustomEvent('exportdirchange'));
         }
       });
     }
@@ -296,6 +298,7 @@ export function createSettingsController(context) {
       clearBtn.addEventListener('click', () => {
         exportDir.value = '';
         api.setSetting('defaultExportDirectory', '');
+        document.dispatchEvent(new CustomEvent('exportdirchange'));
       });
     }
 
