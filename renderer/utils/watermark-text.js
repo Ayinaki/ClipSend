@@ -26,11 +26,12 @@ export function normalizeWatermarkText(raw) {
  */
 export function wrapWatermarkText(text, maxChars = LINE_CHARS) {
   if (!text) return [];
+  const value = String(text);
   const limit = Math.max(1, maxChars);
   const lines = [];
   let line = '';
 
-  for (const word of String(text).split(' ')) {
+  for (const word of value.split(' ')) {
     let rest = word;
     while (rest.length > 0) {
       if (line && line.length + 1 + rest.length <= limit) {
@@ -50,5 +51,14 @@ export function wrapWatermarkText(text, maxChars = LINE_CHARS) {
     }
   }
   if (line) lines.push(line);
-  return lines.slice(0, MAX_LINES);
+  if (lines.length <= MAX_LINES) return lines;
+  // Word wrapping ran past the line cap because several medium words left
+  // gaps at the breaks. Split the whole text into even chunks instead so a
+  // 40-character handle never loses trailing characters to the cap.
+  const chunk = Math.ceil(value.length / MAX_LINES);
+  const balanced = [];
+  for (let i = 0; i < value.length; i += chunk) {
+    balanced.push(value.slice(i, i + chunk).trim());
+  }
+  return balanced.filter(Boolean);
 }
