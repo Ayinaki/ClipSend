@@ -40,15 +40,58 @@ function latestReleaseNotes(changelog) {
   return formatReleaseNotes(changelog[0]);
 }
 
+/** Release tag a changelog version names, or null for legacy non-version headings. */
+function releaseTagForEntry(entry) {
+  if (!entry || typeof entry !== 'object' || typeof entry.version !== 'string') return null;
+  const match = entry.version.trim().match(/^(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=$|[:\s])/);
+  return match ? match[1] : null;
+}
+
+/** Refuse to publish notes when the release tag and the newest entry disagree. */
+function verifyReleaseTag(tag, entry) {
+  const expected = releaseTagForEntry(entry);
+  if (!expected) {
+    throw new Error('Newest changelog entry does not start with a release tag');
+  }
+  if (tag !== expected) {
+    throw new Error(`Release tag ${tag} does not match newest changelog entry ${expected}`);
+  }
+}
+
+/**
+ * Build the release body for the CLI. --tag takes priority; otherwise a tag
+ * push supplies GITHUB_REF_TYPE=tag and GITHUB_REF_NAME, so release.yml does
+ * not need to pass the tag by hand. Manual branch runs skip the tag check.
+ */
+function buildReleaseOutput(argv = process.argv.slice(2), env = process.env) {
+  const changelog = loadChangelog();
+  const notes = latestReleaseNotes(changelog);
+  if (!notes) throw new Error('No usable latest entry in renderer/changelog-data.js');
+
+  let tag = env.GITHUB_REF_TYPE === 'tag' && env.GITHUB_REF_NAME ? env.GITHUB_REF_NAME : null;
+  const tagIndex = argv.indexOf('--tag');
+  if (tagIndex !== -1) {
+    tag = argv[tagIndex + 1] || null;
+    if (!tag) throw new Error('Missing value for --tag');
+  }
+  if (tag) verifyReleaseTag(tag, changelog[0]);
+  return notes;
+}
+
 if (require.main === module) {
   try {
-    const notes = latestReleaseNotes(loadChangelog());
-    if (!notes) throw new Error('No usable latest entry in renderer/changelog-data.js');
-    process.stdout.write(notes);
+    process.stdout.write(buildReleaseOutput());
   } catch (error) {
     console.error(`release-notes: ${error.message}`);
     process.exit(1);
   }
 }
 
-module.exports = { loadChangelog, formatReleaseNotes, latestReleaseNotes };
+module.exports = {
+  loadChangelog,
+  formatReleaseNotes,
+  latestReleaseNotes,
+  releaseTagForEntry,
+  verifyReleaseTag,
+  buildReleaseOutput
+};
