@@ -57,4 +57,29 @@ describe('toast notifications', () => {
     expect(document.querySelectorAll('.toast')).toHaveLength(0);
     jest.useRealTimers();
   });
+
+  test('renders an action button that runs once, stops toast dismissal, and dismisses itself', () => {
+    const onClick = jest.fn();
+    const el = toast('Removed dead air', 'success', { action: { label: 'Undo', onClick } });
+    const message = el.querySelector('.toast-message');
+    const btn = el.querySelector('.toast-action');
+    expect(message.textContent).toBe('Removed dead air');
+    expect(btn.textContent).toBe('Undo');
+    expect(btn.type).toBe('button');
+    btn.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(el.classList.contains('toast-leaving')).toBe(true);
+  });
+
+  test('action toasts stay up longer than plain toasts', () => {
+    jest.useFakeTimers();
+    const el = toast('Removed dead air', 'success', { action: { label: 'Undo', onClick: jest.fn() } });
+    jest.advanceTimersByTime(2600);
+    expect(el.classList.contains('toast-leaving')).toBe(false);
+    jest.advanceTimersByTime(5400);
+    expect(el.classList.contains('toast-leaving')).toBe(true);
+    jest.advanceTimersByTime(220);
+    expect(el.isConnected).toBe(false);
+    jest.useRealTimers();
+  });
 });
