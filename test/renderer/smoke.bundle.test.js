@@ -33,6 +33,9 @@ function makeClipSendStub() {
     getSetting: jest.fn(async (key) => key === 'hasSeenOnboarding'),
     getWaveformData: fn,
     saveRecentState: jest.fn(async () => {}),
+    loadMergeSession: jest.fn(async () => null),
+    saveMergeSession: jest.fn(async () => true),
+    clearMergeSession: jest.fn(async () => true),
     detectSilence: jest.fn(async () => ({})),
     detectDeadAir: jest.fn(async () => ({})),
     generatePreviewRemux: jest.fn(fn),
@@ -1011,6 +1014,31 @@ describe('built renderer bundle (smoke)', () => {
 
     // Both transports carry a speed control (Trim and Merge).
     expect(document.querySelectorAll('select.speed-select').length).toBe(2);
+
+    // The restore prompt exists with both choices, hidden until a saved merge.
+    const restoreModal = document.getElementById('restore-merge-modal');
+    expect(restoreModal).toBeTruthy();
+    expect(restoreModal.style.display).toBe('none');
+    expect(document.getElementById('restore-merge-yes-btn').textContent).toBe('Restore');
+    expect(document.getElementById('restore-merge-fresh-btn').textContent).toBe('Start Fresh');
+  });
+
+  test('a merge edit autosaves the clip list and trims to main', async () => {
+    await loadMergeClips();
+    await new Promise(resolve => setTimeout(resolve, 650));
+
+    expect(window.clipSend.saveMergeSession).toHaveBeenCalled();
+    const calls = window.clipSend.saveMergeSession.mock.calls;
+    const saved = calls[calls.length - 1][0];
+    expect(saved.clips.map(clip => clip.filePath)).toEqual(['C:\\replay-a.mp4', 'C:\\replay-b.mp4']);
+    expect(saved.clips[0].trimIn).toBe(0);
+    expect(saved.clips[0].trimOut).toBe(60);
+    expect(saved.exportSettings.format).toBe('mp4');
+
+    // Removing every clip clears the saved session instead of storing an empty one.
+    document.querySelectorAll('.merge-clip-remove').forEach(btn => btn.click());
+    await new Promise(resolve => setTimeout(resolve, 650));
+    expect(window.clipSend.clearMergeSession).toHaveBeenCalled();
   });
 
   test('sidebar collapsible panels act as an accordion (Cropping closes Audio Settings)', () => {

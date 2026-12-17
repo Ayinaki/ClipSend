@@ -28,6 +28,7 @@ const {
 const { decodePngBase64 } = require('./image-data');
 const { initStores, getSettingsStore } = require('./store');
 const { filePathsFromArgv, isSupportedVideoFile } = require('./open-file');
+const { sanitizeMergeSession } = require('./merge-session');
 const { isSameFile, isExportLeftover, sweepEmptyReservations } = require('./output-path');
 const fs = require('fs');
 const os = require('os');
@@ -384,6 +385,36 @@ async function readRecentFiles() {
     }
   }));
   return checked.filter(Boolean);
+}
+
+// --- Merge session ---
+// The last merge clip list and trims, saved by the renderer after each edit so
+// a real exit, Windows shutdown or crash does not lose the setup. Main
+// validates on both sides; a corrupt value is cleared instead of restored.
+const MERGE_SESSION_KEY = 'mergeSession';
+
+function readMergeSession() {
+  const store = getSettingsStore();
+  const raw = store.get(MERGE_SESSION_KEY);
+  if (raw === undefined || raw === null) return null;
+  const clean = sanitizeMergeSession(raw);
+  if (!clean) {
+    try { store.delete(MERGE_SESSION_KEY); } catch (e) { /* ignore */ }
+    return null;
+  }
+  return clean;
+}
+
+function saveMergeSession(session) {
+  const clean = sanitizeMergeSession(session);
+  if (!clean) return false;
+  getSettingsStore().set(MERGE_SESSION_KEY, { ...clean, savedAt: Date.now() });
+  return true;
+}
+
+function clearMergeSession() {
+  try { getSettingsStore().delete(MERGE_SESSION_KEY); } catch (e) { /* ignore */ }
+  return true;
 }
 
 // --- Disk-space preflight ---
@@ -1764,6 +1795,11 @@ async function registerIpcHandlers() {
     getSettingsStore().set('recentFiles', []);
     return true;
   });
+
+  // --- Merge session ---
+  ipcMain.handle('merge:loadSession', () => readMergeSession());
+  ipcMain.handle('merge:saveSession', (event, session) => saveMergeSession(session));
+  ipcMain.handle('merge:clearSession', () => clearMergeSession());
 
   // Watermark image picker (PNG/JPG; the slim FFmpeg decodes both). The picked
   // path is remembered so `util:readImage` can tell it apart from any other
