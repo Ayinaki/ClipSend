@@ -597,6 +597,84 @@ describe('built renderer bundle (smoke)', () => {
     expect(document.getElementById('tighten-btn').disabled).toBe(false);
   });
 
+  test('Export Another Size keeps the trim and opens the target size picker', async () => {
+    await loadTrimForDeadAir();
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp4', encoder: 'libx264', codec: 'h264',
+        width: 1280, height: 720, targetSizeMB: 20, videoBitrateKbps: 1000,
+        audioBitrateKbps: 128, clipDuration: 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.startExport = jest.fn(async () => ({
+      success: true, filePath: 'C:\\out.mp4', finalSizeMB: '1.0'
+    }));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    document.getElementById('export-btn').click();
+    for (let i = 0; i < 20 && document.getElementById('export-modal').style.display !== 'flex'; i++) {
+      await flushAsync();
+    }
+
+    const anotherBtn = document.getElementById('export-another-size-btn');
+    const trimInBefore = document.getElementById('trim-in-display').textContent;
+    const trimOutBefore = document.getElementById('trim-out-display').textContent;
+    expect(document.getElementById('export-modal').style.display).toBe('flex');
+    expect(anotherBtn.style.display).not.toBe('none');
+
+    anotherBtn.click();
+    expect(document.getElementById('export-modal').style.display).toBe('none');
+
+    const presetSelect = document.getElementById('preset-select');
+    const trigger = presetSelect.nextElementSibling.querySelector('.cs-dropdown-btn');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+
+    // Pick another target size straight from the reopened picker; the trim and
+    // loaded clip are untouched.
+    const option = Array.from(document.querySelectorAll('.cs-dropdown-option'))
+      .find(el => el.textContent.includes('50 MB - Discord (Nitro Basic)'));
+    expect(option).toBeTruthy();
+    option.click();
+    expect(presetSelect.value).toBe('discord-nitro-basic');
+    expect(document.getElementById('trim-in-display').textContent).toBe(trimInBefore);
+    expect(document.getElementById('trim-out-display').textContent).toBe(trimOutBefore);
+  });
+
+  test('Export Another Size is hidden when the export format ignores the target size', async () => {
+    await loadTrimForDeadAir();
+    const format = document.getElementById('format-select');
+    format.value = 'mp3';
+    format.dispatchEvent(new window.Event('change', { bubbles: true }));
+    window.clipSend.calculatePlan = jest.fn(async () => ({
+      success: true,
+      plan: {
+        outputFormat: 'mp3', encoder: 'libmp3lame', codec: null,
+        width: 0, height: 0, targetSizeMB: 20, audioBitrateKbps: 192,
+        clipDuration: 10, estimatedSizeMB: 1
+      }
+    }));
+    window.clipSend.startExport = jest.fn(async () => ({
+      success: true, filePath: 'C:\\out.mp3', finalSizeMB: '1.0'
+    }));
+
+    document.getElementById('calculate-btn').click();
+    for (let i = 0; i < 10 && document.getElementById('export-estimate-bar').style.display === 'none'; i++) {
+      await flushAsync();
+    }
+    document.getElementById('export-btn').click();
+    for (let i = 0; i < 20 && document.getElementById('export-modal').style.display !== 'flex'; i++) {
+      await flushAsync();
+    }
+
+    expect(document.getElementById('export-modal').style.display).toBe('flex');
+    expect(document.getElementById('export-another-size-btn').style.display).toBe('none');
+  });
+
   test('audio analysis estimates a missing duration while preserving a late start', async () => {
     await loadTrimForDeadAir({ startSec: 2, durationSec: undefined });
     window.clipSend.detectDeadAir.mockResolvedValue({
