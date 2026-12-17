@@ -1,8 +1,17 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { loadChangelog, formatReleaseNotes, latestReleaseNotes } = require('../scripts/release-notes');
+const { execFileSync, spawnSync } = require('child_process');
+const {
+  loadChangelog,
+  formatReleaseNotes,
+  latestReleaseNotes,
+  releaseTagForEntry,
+  verifyReleaseTag,
+  buildReleaseOutput
+} = require('../scripts/release-notes');
+
+const script = path.join(__dirname, '..', 'scripts', 'release-notes.js');
 
 describe('release notes script', () => {
   test('formats the newest changelog entry as a release body', () => {
@@ -42,10 +51,58 @@ describe('release notes script', () => {
     }
   });
 
+  test('extracts the release tag from a changelog version', () => {
+    expect(releaseTagForEntry({ version: 'v2.6.7: Timelapse Crop Fixes' })).toBe('v2.6.7');
+    expect(releaseTagForEntry({ version: 'v3.0.0' })).toBe('v3.0.0');
+    expect(releaseTagForEntry({ version: 'v3.1.0-beta.1: Preview' })).toBe('v3.1.0-beta.1');
+    expect(releaseTagForEntry({ version: 'Phase 1: Old Heading' })).toBeNull();
+    expect(releaseTagForEntry({})).toBeNull();
+    expect(releaseTagForEntry(null)).toBeNull();
+  });
+
+  test('verifies the release tag against the newest entry', () => {
+    const newest = loadChangelog()[0];
+    const tag = releaseTagForEntry(newest);
+    expect(() => verifyReleaseTag(tag, newest)).not.toThrow();
+    expect(() => verifyReleaseTag('v0.0.0', newest))
+      .toThrow(`Release tag v0.0.0 does not match newest changelog entry ${tag}`);
+    expect(() => verifyReleaseTag('v9.9.9', { version: 'Phase 1: Old Heading' }))
+      .toThrow('Newest changelog entry does not start with a release tag');
+  });
+
+  test('builds output for matching tags and rejects mismatches', () => {
+    const tag = releaseTagForEntry(loadChangelog()[0]);
+    expect(buildReleaseOutput(['--tag', tag], {})).toMatch(/^## v2\.6\.\d+/);
+    expect(() => buildReleaseOutput(['--tag', 'v0.0.0'], {}))
+      .toThrow('does not match newest changelog entry');
+    expect(() => buildReleaseOutput([], { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.0.0' }))
+      .toThrow('does not match newest changelog entry');
+    expect(buildReleaseOutput([], { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' }))
+      .toMatch(/^## v2\.6\.\d+/);
+    expect(() => buildReleaseOutput(['--tag'], {})).toThrow('Missing value for --tag');
+  });
+
   test('prints the latest entry when run as a script', () => {
-    const script = path.join(__dirname, '..', 'scripts', 'release-notes.js');
     const output = execFileSync(process.execPath, [script], { encoding: 'utf8' });
     expect(output).toMatch(/^## v2\.6\.\d+/);
     expect(output).toContain('\n- ');
+  });
+
+  test('CLI exits non-zero when the tag does not match', () => {
+    const tag = releaseTagForEntry(loadChangelog()[0]);
+    const ok = spawnSync(process.execPath, [script, '--tag', tag], { encoding: 'utf8' });
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toMatch(/^## v2\.6\.\d+/);
+
+    const bad = spawnSync(process.execPath, [script, '--tag', 'v0.0.0'], { encoding: 'utf8' });
+    expect(bad.status).not.toBe(0);
+    expect(bad.stderr).toContain('does not match newest changelog entry');
+
+    const byEnv = spawnSync(process.execPath, [script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.0.0' }
+    });
+    expect(byEnv.status).not.toBe(0);
+    expect(byEnv.stderr).toContain('does not match newest changelog entry');
   });
 });
