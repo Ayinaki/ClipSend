@@ -42,15 +42,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Build release notes from the in-app changelog
+        shell: bash
+        run: node scripts/release-notes.js > release-notes.md
+
       - name: Create GitHub Release & Upload Executable
         uses: softprops/action-gh-release@v3
         with:
           draft: false
           prerelease: false
+          body_path: release-notes.md
           files: |
             dist/*.exe
             dist/*.blockmap
             dist/latest.yml
-          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
