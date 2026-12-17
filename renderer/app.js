@@ -1532,6 +1532,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const exportOkBtn = document.getElementById('export-ok-btn');
   const exportOpenFolderBtn = document.getElementById('export-open-folder-btn');
   const exportCopyClipboardBtn = document.getElementById('export-copy-clipboard-btn');
+  const exportAnotherSizeBtn = document.getElementById('export-another-size-btn');
   const exportDragTarget = document.getElementById('export-drag-target');
   const exportSavedTo = document.getElementById('export-saved-to');
   const exportFinalSize = document.getElementById('export-final-size');
@@ -1554,8 +1555,45 @@ document.addEventListener('DOMContentLoaded', () => {
     clearExportDragState();
   }
 
+  /**
+   * Put keyboard focus on the target size control and open its dropdown, so
+   * "Export Another Size" lands the user straight on the one setting they are
+   * about to change. The trim, format and everything else stay as they are.
+   */
+  function focusTargetSizeControl() {
+    const panel = document.getElementById('export-settings-panel');
+    if (panel) {
+      try {
+        panel.scrollIntoView({ block: 'center' });
+      } catch (e) {
+        // jsdom has no layout; the real window scrolls the sidebar.
+      }
+    }
+    if (presetSelect && presetSelect.value === 'custom-size' && customSizeInput) {
+      customSizeInput.focus();
+      if (typeof customSizeInput.select === 'function') customSizeInput.select();
+      return;
+    }
+    // The native select is hidden by the custom dropdown wrapper; open the
+    // visible trigger next to it instead.
+    const wrapper = presetSelect ? presetSelect.nextElementSibling : null;
+    const trigger = wrapper && wrapper.querySelector ? wrapper.querySelector('.cs-dropdown-btn') : null;
+    if (trigger) {
+      trigger.focus();
+      if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+    } else if (presetSelect) {
+      try { presetSelect.focus(); } catch (e) { /* no-op */ }
+    }
+  }
+
   if (closeExportBtn) closeExportBtn.addEventListener('click', hideExportModal);
   if (exportOkBtn) exportOkBtn.addEventListener('click', hideExportModal);
+  if (exportAnotherSizeBtn) {
+    exportAnotherSizeBtn.addEventListener('click', () => {
+      hideExportModal();
+      focusTargetSizeControl();
+    });
+  }
   if (exportModal) {
     exportModal.addEventListener('click', (e) => {
       if (e.target === exportModal) hideExportModal();
@@ -1770,6 +1808,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // exports (clipboard:copyFile works on any exported file).
     if (exportCopyClipboardBtn) {
       exportCopyClipboardBtn.style.display = withCopyButton ? 'block' : 'none';
+    }
+
+    // Only formats that chase a size target can export another size, and the
+    // shared Export Settings panel is hidden in Timelapse mode. This mirrors
+    // the preset rule in syncExportControlsForFormat, without reading the
+    // select's temporary disabled state: the export loop disables it until
+    // its finally block runs after this dialog opens.
+    if (exportAnotherSizeBtn) {
+      const format = formatSelect ? formatSelect.value : 'mp4';
+      const targetIgnored = format === 'mp3' || (currentMergeMode && format === 'gif');
+      const canPickAnotherSize = !currentTimelapseMode && !!presetSelect && !targetIgnored;
+      exportAnotherSizeBtn.style.display = canPickAnotherSize ? '' : 'none';
     }
 
     if (exportModal) openModal(exportModal);
