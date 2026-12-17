@@ -160,6 +160,13 @@ describe('merge session restore at launch', () => {
     expect(document.getElementById('format-select').value).toBe('webm');
     expect(document.getElementById('resolution-select').value).toBe('native');
     expect(document.getElementById('speed-select').value).toBe('1.5');
+    const dropdownLabel = (id) => document.getElementById(id)
+      .nextElementSibling.querySelector('.cs-dropdown-label').textContent;
+    expect(dropdownLabel('preset-select')).toBe('50 MB - Discord (Nitro Basic)');
+    expect(dropdownLabel('format-select')).toBe('WebM (Video)');
+    expect(dropdownLabel('resolution-select')).toBe('Native (1920x1080)');
+    expect(dropdownLabel('speed-select')).toBe('1.5×');
+    expect(dropdownLabel('merge-speed-select')).toBe('1.5×');
     expect(document.querySelector('.toast-container').textContent)
       .toContain('Restored last merge. 1 file could not be found and was left out.');
 
@@ -193,6 +200,37 @@ describe('merge session restore at launch', () => {
     expect(document.getElementById('error-modal-title').textContent).toBe('Merge not restored');
     expect(document.getElementById('error-modal-message').textContent).toBe('Failed to open files.');
     expect(window.clipSend.clearMergeSession).toHaveBeenCalled();
+  });
+
+  test('dismissing the prompt with Escape keeps the saved merge for next launch', async () => {
+    startApp(savedSession);
+    await flushAsync();
+    expect(document.getElementById('restore-merge-modal').style.display).toBe('flex');
+
+    document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushAsync();
+
+    expect(document.getElementById('restore-merge-modal').style.display).toBe('none');
+    expect(window.clipSend.clearMergeSession).not.toHaveBeenCalled();
+    expect(window.clipSend.openSpecificMultipleFiles).not.toHaveBeenCalled();
+  });
+
+  test('the prompt waits behind an update report and returns when it closes', async () => {
+    startApp(savedSession);
+    await flushAsync();
+
+    const showAvailable = window.clipSend.onUpdateAvailable.mock.calls[0][0];
+    showAvailable({ version: '2.7.0', currentVersion: '2.6.7', releaseNotes: '<p>New version.</p>' });
+    await flushAsync();
+    document.getElementById('update-badge-btn').click();
+    await flushAsync();
+    expect(document.getElementById('update-modal').style.display).toBe('flex');
+    expect(document.getElementById('restore-merge-modal').style.display).toBe('none');
+
+    document.getElementById('close-update-modal-btn').click();
+    await flushAsync();
+    expect(document.getElementById('restore-merge-modal').style.display).toBe('flex');
+    expect(window.clipSend.clearMergeSession).not.toHaveBeenCalled();
   });
 
   test('no saved merge means no prompt', async () => {

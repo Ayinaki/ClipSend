@@ -7,7 +7,7 @@ const { VIDEO_EXTENSIONS } = require('./open-file');
 // config must never turn into a restore of paths or ranges the app would not
 // have accepted from the picker.
 
-const MAX_SESSION_CLIPS = 100;
+const MAX_SESSION_CLIPS = 500;
 const MAX_SEGMENTS_PER_CLIP = 500;
 const MAX_SESSION_BYTES = 256 * 1024;
 const EXPORT_FORMATS = new Set(['mp4', 'webm', 'gif', 'mp3']);

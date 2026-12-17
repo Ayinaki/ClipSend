@@ -19,4 +19,12 @@ describe('text watermark helpers', () => {
     expect(wrapWatermarkText('abcdefghijklmnopqrstuvwxyz', 10)).toEqual(['abcdefghij', 'klmnopqrst', 'uvwxyz']);
     expect(wrapWatermarkText('')).toEqual([]);
   });
+
+  test('keeps every character when a 40-character handle runs past three lines', () => {
+    const handle = normalizeWatermarkText('abcdefghijklmnopqrst uvwxyzabcdefghijklm');
+    expect(handle).toHaveLength(40);
+    const lines = wrapWatermarkText(handle);
+    expect(lines.length).toBeLessThanOrEqual(3);
+    expect(lines.join('').replace(/\s/g, '')).toBe(handle.replace(/\s/g, ''));
+  });
 });

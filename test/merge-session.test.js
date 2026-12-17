@@ -107,6 +107,12 @@ describe('sanitizeMergeSession', () => {
     expect(clean.clips[0].deadAirRemoved).toBeUndefined();
   });
 
+  test('accepts a merge longer than 100 clips inside the size cap', () => {
+    const clips = Array.from({ length: 150 }, () => ({ filePath: 'C:\\clips\\a.mp4', trimIn: 0, trimOut: 5 }));
+    const clean = sanitizeMergeSession({ clips });
+    expect(clean.clips).toHaveLength(150);
+  });
+
   test('caps the serialized session size', () => {
     const longPath = 'C:\\clips\\' + 'a'.repeat(4000) + '.mp4';
     const clips = Array.from({ length: 100 }, () => ({ filePath: longPath, trimIn: 0, trimOut: 5 }));

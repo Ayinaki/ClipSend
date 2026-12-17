@@ -2794,7 +2794,9 @@ document.addEventListener('DOMContentLoaded', () => {
       // Escape used to hide the review modal without clearing pendingDeadAir,
       // leaving stale red bands and an Apply that could still fire later.
       if (pendingDeadAir) closeDeadAirReview();
-      if (pendingRestoreSession) closeRestorePrompt(true);
+      // Dismissing the restore offer keeps the saved session for the next
+      // launch; only the explicit Start Fresh button clears it.
+      if (pendingRestoreSession) closeRestorePrompt(false);
       closeAllModals();
     }
   });
@@ -4274,6 +4276,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const mergeSpeedSelect = document.getElementById('merge-speed-select');
     if (mergeSpeedSelect && mergeSpeedSelect.value !== asText) mergeSpeedSelect.value = asText;
     if (speedSelect && speedSelect.value !== asText) speedSelect.value = asText;
+    // The custom dropdown buttons mirror the native selects; a programmatic
+    // .value write does not fire change, so refresh both labels by hand.
+    refreshSelect(mergeSpeedSelect);
+    refreshSelect(speedSelect);
     updateMergeEstimate(); // the merged size follows the sped-up duration
     scheduleMergeSessionSave();
   }
@@ -5043,6 +5049,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const hasOption = (select, value) => !!select && Array.from(select.options).some(option => option.value === value);
     if (hasOption(formatSelect, settings.format)) formatSelect.value = settings.format;
     if (hasOption(presetSelect, settings.presetId)) presetSelect.value = settings.presetId;
+    refreshSelect(formatSelect);
+    refreshSelect(presetSelect);
     if (Number.isFinite(Number(settings.customSize)) && customSizeInput) {
       customSizeInput.value = String(Number(settings.customSize));
     }
@@ -5059,6 +5067,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // The resolution list is rebuilt from the first restored clip inside
     // updateMergeUI, so the saved pick goes on afterwards.
     if (hasOption(resolutionSelect, settings.resolution)) resolutionSelect.value = settings.resolution;
+    refreshSelect(resolutionSelect);
     syncExportControlsForFormat();
     updateMergeEstimate();
 
@@ -5093,6 +5102,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (restoreMergeSummary) {
       restoreMergeSummary.textContent = `ClipSend still has your last merge of ${count} clip${count === 1 ? '' : 's'}. Restore it to pick up where you left off.`;
     }
+    reopenRestorePromptIfPending();
+  }
+
+  /**
+   * Show the pending restore offer unless another startup dialog (an update
+   * report, for example) is still open. The shared modal manager shows one
+   * overlay at a time, so the offer waits instead of swapping that dialog out.
+   */
+  function reopenRestorePromptIfPending() {
+    if (!pendingRestoreSession || !restoreMergeModal || restoreMergeModal.style.display !== 'none') return;
+    const anotherModalOpen = Array.from(document.querySelectorAll('.modal-overlay'))
+      .some(el => el !== restoreMergeModal && el.style.display !== 'none');
+    if (anotherModalOpen) return;
     openModal(restoreMergeModal);
     restoreMergeYesBtn?.focus();
   }
@@ -5110,9 +5132,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
   restoreMergeFreshBtn?.addEventListener('click', () => closeRestorePrompt(true));
-  closeRestoreMergeBtn?.addEventListener('click', () => closeRestorePrompt(true));
+  closeRestoreMergeBtn?.addEventListener('click', () => closeRestorePrompt(false));
   restoreMergeModal?.addEventListener('click', (e) => {
-    if (e.target === restoreMergeModal) closeRestorePrompt(true);
+    if (e.target === restoreMergeModal) closeRestorePrompt(false);
   });
 
   // Initial call to set empty states correctly
@@ -5213,13 +5235,14 @@ document.addEventListener('DOMContentLoaded', () => {
     openModal(updateModal);
   }
 
+  function closeUpdateModalAndResumeRestore() {
+    if (updateModal) closeModal(updateModal);
+    reopenRestorePromptIfPending();
+  }
+
   updateBadgeBtn?.addEventListener('click', openUpdateModal);
-  closeUpdateModalBtn?.addEventListener('click', () => {
-    if (updateModal) closeModal(updateModal);
-  });
-  updateLaterBtn?.addEventListener('click', () => {
-    if (updateModal) closeModal(updateModal);
-  });
+  closeUpdateModalBtn?.addEventListener('click', closeUpdateModalAndResumeRestore);
+  updateLaterBtn?.addEventListener('click', closeUpdateModalAndResumeRestore);
 
   // Changelog links (mentions, PR numbers, compare URLs) must open in the
   // default browser: navigating the app window to GitHub would strand the
