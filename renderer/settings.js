@@ -66,6 +66,8 @@ export function createSettingsController(context) {
     font,
     filenameTemplateTrim,
     filenameTemplateMerge,
+    silencePreset,
+    silencePadding,
     volumeSlider,
     muteBtn,
     mergeVolumeSlider,
@@ -249,6 +251,14 @@ export function createSettingsController(context) {
       if (font) font.value = fontValue;
       if (filenameTemplateTrim) filenameTemplateTrim.value = allSettings.filenameTemplateTrim || '{name} - Trimmed';
       if (filenameTemplateMerge) filenameTemplateMerge.value = allSettings.filenameTemplateMerge || 'Merged Video - {date}';
+      const silencePresetValue = ['natural', 'podcast', 'aggressive', 'auto'].includes(allSettings.silencePreset)
+        ? allSettings.silencePreset
+        : 'natural';
+      if (silencePreset) silencePreset.value = silencePresetValue;
+      const savedPadding = allSettings.silencePaddingSec;
+      if (silencePadding && typeof savedPadding === 'number' && Number.isFinite(savedPadding)) {
+        silencePadding.value = String(Math.min(0.25, Math.max(0, savedPadding)));
+      }
       if (allSettings.playbackVolume !== undefined) {
         storedVolume = Math.max(0, Math.min(1, Number(allSettings.playbackVolume)));
       }
@@ -361,6 +371,27 @@ export function createSettingsController(context) {
     if (filenameTemplateMerge) {
       filenameTemplateMerge.addEventListener('change', (e) => {
         api.setSetting('filenameTemplateMerge', e.target.value.trim());
+      });
+    }
+
+    if (silencePreset) {
+      silencePreset.addEventListener('change', () => {
+        api.setSetting('silencePreset', silencePreset.value);
+        if (silencePadding) {
+          const padding = parseFloat(silencePadding.value);
+          if (Number.isFinite(padding)) {
+            api.setSetting('silencePaddingSec', Math.min(0.25, Math.max(0, padding)));
+          }
+        }
+      });
+    }
+    if (silencePadding) {
+      silencePadding.addEventListener('change', () => {
+        const padding = parseFloat(silencePadding.value);
+        if (!Number.isFinite(padding)) return;
+        const clamped = Math.min(0.25, Math.max(0, padding));
+        silencePadding.value = String(clamped);
+        api.setSetting('silencePaddingSec', clamped);
       });
     }
 

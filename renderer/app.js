@@ -2595,6 +2595,8 @@ document.addEventListener('DOMContentLoaded', () => {
       font: document.getElementById('setting-font'),
       filenameTemplateTrim: document.getElementById('setting-filename-template-trim'),
       filenameTemplateMerge: document.getElementById('setting-filename-template-merge'),
+      silencePreset: silencePresetSelect,
+      silencePadding: silencePaddingInput,
       volumeSlider: document.getElementById('volume-slider'),
       muteBtn: document.getElementById('mute-btn'),
       mergeVolumeSlider: document.getElementById('merge-volume-slider'),

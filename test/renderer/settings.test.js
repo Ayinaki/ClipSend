@@ -68,6 +68,8 @@ function makeElements() {
     font: document.getElementById('setting-font'),
     filenameTemplateTrim: document.getElementById('setting-filename-template-trim'),
     filenameTemplateMerge: document.getElementById('setting-filename-template-merge'),
+    silencePreset: document.getElementById('silence-preset-select'),
+    silencePadding: document.getElementById('silence-padding'),
     volumeSlider: document.getElementById('volume-slider'),
     muteBtn: document.getElementById('mute-btn'),
     mergeVolumeSlider: document.getElementById('merge-volume-slider'),
@@ -107,6 +109,41 @@ describe('settings controller', () => {
     expect(els.disableDownscale.checked).toBe(false);
     expect(els.showWaveform.checked).toBe(true);
     expect(els.maxQuality.checked).toBe(false);
+  });
+
+  test('load() restores dead-air preset and padding, ignoring invalid stored values', async () => {
+    api = makeApi({
+      getAllSettings: jest.fn(async () => ({ silencePreset: 'podcast', silencePaddingSec: 0.12 }))
+    });
+    let settings = createSettingsController({ api, elements: els, timeline });
+    await settings.load();
+    expect(els.silencePreset.value).toBe('podcast');
+    expect(els.silencePadding.value).toBe('0.12');
+
+    loadAppDom();
+    els = makeElements();
+    api = makeApi({
+      getAllSettings: jest.fn(async () => ({ silencePreset: 'bogus', silencePaddingSec: 9 }))
+    });
+    settings = createSettingsController({ api, elements: els, timeline });
+    await settings.load();
+    expect(els.silencePreset.value).toBe('natural');
+    expect(els.silencePadding.value).toBe('0.25');
+  });
+
+  test('dead-air preset and padding changes persist, clamping padding to the control range', async () => {
+    const settings = createSettingsController({ api, elements: els, timeline });
+    await settings.load();
+
+    els.silencePreset.value = 'aggressive';
+    els.silencePreset.dispatchEvent(new Event('change'));
+    expect(api.calls.setSetting).toContainEqual(['silencePreset', 'aggressive']);
+    expect(api.calls.setSetting).toContainEqual(['silencePaddingSec', 0.08]);
+
+    els.silencePadding.value = '0.5';
+    els.silencePadding.dispatchEvent(new Event('change'));
+    expect(els.silencePadding.value).toBe('0.25');
+    expect(api.calls.setSetting).toContainEqual(['silencePaddingSec', 0.25]);
   });
 
   test('load() applies playback volume and notifies players', async () => {
