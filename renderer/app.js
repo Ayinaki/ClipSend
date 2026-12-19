@@ -2821,6 +2821,7 @@ document.addEventListener('DOMContentLoaded', () => {
       disableDownscale: document.getElementById('setting-disable-downscale'),
       showWaveform: document.getElementById('setting-show-waveform'),
       maxQuality: document.getElementById('setting-max-quality'),
+      loudnessMatch: document.getElementById('setting-loudness-match'),
       theme: document.getElementById('setting-theme'),
       font: document.getElementById('setting-font'),
       filenameTemplateTrim: document.getElementById('setting-filename-template-trim'),

@@ -188,6 +188,7 @@ beforeEach(() => {
   delete mockStoreData.lastExportDirectory;
   delete mockStoreData.mergeSession;
   delete mockStoreData.maxQuality;
+  delete mockStoreData.loudnessMatch;
   delete mockStoreData.silencePreset;
   delete mockStoreData.silencePaddingSec;
 });
@@ -203,6 +204,7 @@ afterAll(() => {
 describe('isValidSetting', () => {
   test('accepts the known keys and their real value types', () => {
     expect(isValidSetting('maxQuality', true)).toBe(true);
+    expect(isValidSetting('loudnessMatch', false)).toBe(true);
     expect(isValidSetting('playbackVolume', 0.5)).toBe(true);
     expect(isValidSetting('hwAccel', 'nvenc')).toBe(true);
     expect(isValidSetting('videoCodec', 'av1')).toBe(true);
@@ -225,6 +227,7 @@ describe('isValidSetting', () => {
     expect(isValidSetting('lastExportDirectory', 'C:\\clips')).toBe(false);
     expect(isValidSetting('mergeSession', { clips: [] })).toBe(false);
     expect(isValidSetting('maxQuality', 'yes')).toBe(false);
+    expect(isValidSetting('loudnessMatch', 1)).toBe(false);
     expect(isValidSetting('playbackVolume', 2)).toBe(false);
     expect(isValidSetting('hwAccel', 'cuda')).toBe(false);
     expect(isValidSetting('theme', 'blue')).toBe(false);
@@ -253,6 +256,49 @@ describe('settings:set', () => {
     expect(handler('settings:set')(null, 'maxQuality', 'yes')).toBe(false);
     expect(mockStoreData.recentFiles).toBeUndefined();
     expect(mockStoreData.maxQuality).toBeUndefined();
+  });
+});
+
+describe('match loudness comes from the store, not the renderer', () => {
+  const request = (loudnessMatch) => ({
+    mediaInfo: { filePath: 'C:\\clips\\a.mp4', width: 320, height: 240, audioTracks: [] },
+    trimIn: 0,
+    trimOut: 5,
+    settings: { mode: 'auto', outputFormat: 'mp4', loudnessMatch }
+  });
+  const lastPlanSettings = () => calculatePlan.mock.calls[calculatePlan.mock.calls.length - 1][3];
+
+  test('the stored switch turns it on even when the renderer sends false', () => {
+    mockStoreData.loudnessMatch = true;
+    calculatePlan.mockReturnValue(makePlan());
+    expect(handler('export:calculatePlan')(null, request(false)).success).toBe(true);
+    expect(lastPlanSettings().loudnessMatch).toBe(true);
+    expect(lastPlanSettings().mode).toBe('auto');
+  });
+
+  test('the real export path reads the same switch', async () => {
+    mockStoreData.loudnessMatch = true;
+    calculatePlan.mockImplementation(() => { throw new Error('stop after planning'); });
+    const result = await handler('export:start')({ sender: {} }, request(false));
+    expect(result.success).toBe(false);
+    expect(lastPlanSettings().loudnessMatch).toBe(true);
+    calculatePlan.mockReset();
+  });
+
+  test('off in the store means off, whatever the renderer sends', () => {
+    calculatePlan.mockReturnValue(makePlan());
+    handler('export:calculatePlan')(null, request(true));
+    expect(lastPlanSettings().loudnessMatch).toBe(false);
+  });
+
+  test('a missing settings object still reaches the planner as missing', () => {
+    calculatePlan.mockImplementation((m, i, o, settings) => {
+      if (!settings) throw new Error('settings are required');
+      return makePlan();
+    });
+    const result = handler('export:calculatePlan')(null, { ...request(true), settings: undefined });
+    expect(result.success).toBe(false);
+    calculatePlan.mockReset();
   });
 });
 
@@ -328,7 +374,7 @@ describe('export:start destination safety', () => {
     });
 
     expect(calculatePlan).toHaveBeenCalledWith(
-      { filePath: source }, 0, 5, { outputFormat: 'mp4' }
+      { filePath: source }, 0, 5, { outputFormat: 'mp4', loudnessMatch: false }
     );
     expect(response.success).toBe(false);
     expect(response.error).toMatch(/cannot replace the video/i);

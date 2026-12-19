@@ -33,6 +33,20 @@
 const STRIP_METADATA_ARGS = Object.freeze(['-map_metadata', '-1', '-map_chapters', '-1']);
 
 /**
+ * "Match loudness" setting: one-pass EBU R128 normalization to -16 LUFS.
+ * Clips cut from different sources otherwise play back tens of LU apart, so a
+ * queue of them jumps in volume from one file to the next. -16 LUFS is the
+ * usual target for speech and music heard on phones and in chat apps. The
+ * true-peak ceiling sits at -2 dBTP rather than -1 because the AAC and Opus
+ * encoders add up to half a dB of overshoot after the filter. A measured
+ * two-pass run lands closer to the target, but costs a full extra decode of
+ * every clip and a second FFmpeg process to plumb through cancel and retry.
+ * loudnorm works at 192 kHz internally and outputs at that rate, so the
+ * aresample brings it back to 48 kHz, which AAC, Opus and MP3 all take.
+ */
+const LOUDNESS_FILTER = 'loudnorm=I=-16:TP=-2:LRA=11,aresample=48000';
+
+/**
  * Quality-floor table.
  * If the computed video bitrate falls below the minBitrateKbps for the
  * source (or current) resolution tier, the planner steps down to the
@@ -643,6 +657,25 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
   // gain but still needs the filter when a fade was requested.
   const needsVolumeFilter = hasAudio &&
     (edgeFadeSec > 0 || (!audioMuted && audioGain < 1 && settings.outputFormat !== 'mp3'));
+  // Loudness matching needs the loudnorm filter, probed like volume above.
+  // It only runs where audio is actually encoded: GIF has no audio, a muted
+  // video export drops the stream, and fast cut copies packets untouched
+  // (it gets a warning instead, see below). MP3 ignores mute, so it counts.
+  const loudnessMatch = settings.loudnessMatch === true && hasAudio &&
+    settings.outputFormat !== 'gif' && settings.fastCut !== true &&
+    (settings.outputFormat === 'mp3' || !audioMuted);
+  if (loudnessMatch) {
+    const capsKnown = !!(settings.encoders &&
+      typeof settings.encoders === 'object' &&
+      Object.keys(settings.encoders).length !== 0);
+    if (capsKnown && !settings.encoders.loudnorm) {
+      throw new Error(
+        'Match loudness needs the loudnorm filter, which this FFmpeg build does not ship. ' +
+        'Update ClipSend to a build with the latest bundled FFmpeg, or turn off Match loudness in Settings.'
+      );
+    }
+  }
+
   if (needsVolumeFilter) {
     const capsKnown = !!(settings.encoders &&
       typeof settings.encoders === 'object' &&
@@ -751,7 +784,11 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
         id: 'fast-cut-keyframes',
         title: 'Fast cut lands on the nearest keyframe',
         body: 'Fast cut copies the existing video and audio without re-encoding, so the cut lands on the nearest keyframe, not the exact frame. The clip can start a little before your In point. Use the normal export when frame accuracy matters.'
-      }],
+      }, ...(settings.loudnessMatch === true && encodeAudio ? [{
+        id: 'fast-cut-loudness',
+        title: 'Fast cut keeps the original loudness',
+        body: 'Match loudness is on, but Fast cut copies the audio as it is, so this clip keeps the volume of its source. Turn off Fast cut to level it with your other exports.'
+      }] : [])],
       audioTracks: mediaInfo.audioTracks,
       selectedAudioOrdinal: selectedAudioTrackIndex,
       sourceVideoCodec: mediaInfo.videoCodec || null,
@@ -800,6 +837,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     // Tempo change is audio-only, so the atempo chain applies here too.
     const mp3AudioFilters = [];
     if (speed !== 1) mp3AudioFilters.push(atempoFilter(speed));
+    if (loudnessMatch) mp3AudioFilters.push(LOUDNESS_FILTER);
     if (edgeFadeInSec > 0 || edgeFadeOutSec > 0) {
       mp3AudioFilters.push(audioFadeFilter(clipDuration, edgeFadeInSec, edgeFadeOutSec));
     }
@@ -874,6 +912,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
       edgeFadeSec,
       edgeFadeInSec,
       edgeFadeOutSec,
+      loudness: loudnessMatch,
       colorArgs
     });
 
@@ -930,6 +969,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     edgeFadeSec,
     edgeFadeInSec,
     edgeFadeOutSec,
+    loudness: loudnessMatch,
     colorArgs
   });
 
@@ -957,6 +997,7 @@ function calculatePlan(mediaInfo, trimIn, trimOut, settings) {
     edgeFadeSec,
     edgeFadeInSec,
     edgeFadeOutSec,
+    loudness: loudnessMatch,
     colorArgs
   });
 
@@ -1548,7 +1589,8 @@ function buildPassArgs(opts) {
     muted = false,
     edgeFadeSec = 0,
     edgeFadeInSec = edgeFadeSec,
-    edgeFadeOutSec = edgeFadeInSec
+    edgeFadeOutSec = edgeFadeInSec,
+    loudness = false
   } = opts;
 
   const args = [
@@ -1657,13 +1699,19 @@ function buildPassArgs(opts) {
         args.push('-strict', '-2');
       }
       // Audio filters, in order: tempo-change to match setpts (atempo
-      // preserves pitch), then the export gain from the transport volume
-      // slider. GIF extraction maps no audio stream, so the chain stays
-      // video-only there. volume=1 is never emitted (it would be a no-op
-      // filter that still costs a full audio re-encode).
+      // preserves pitch), loudness matching, then the export gain from the
+      // transport volume slider. Loudness goes before gain and fades so its
+      // adaptive gain cannot lift the faded edges back up, and so a volume
+      // the user turned down on purpose stays turned down. GIF extraction
+      // maps no audio stream, so the chain stays video-only there. volume=1
+      // is never emitted (it would be a no-op filter that still costs a full
+      // audio re-encode).
       const audioFilters = [];
       if (speed !== 1 && outputFormat !== 'gif') {
         audioFilters.push(atempoFilter(speed));
+      }
+      if (loudness) {
+        audioFilters.push(LOUDNESS_FILTER);
       }
       // Volume and edge fades share one volume filter: a second volume pass
       // would cost another full audio decode for no benefit. The fade
@@ -1832,6 +1880,7 @@ module.exports = {
     normalizeSpeed,
     normalizeAudio,
     atempoFilter,
+    LOUDNESS_FILTER,
     audioFadeExpression,
     audioFadeFilter,
     applyVideoFilters,
