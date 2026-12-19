@@ -1740,6 +1740,92 @@ describe('calculatePlan: export audio', () => {
   });
 });
 
+describe('calculatePlan: match loudness', () => {
+  const ENCODERS = { libx264: true, atempo: true, overlay: true, volume: true, loudnorm: true };
+  const { LOUDNESS_FILTER } = _internals;
+  const audioChain = (plan) => {
+    const args = plan.isSinglePass ? plan.singlePassArgs : plan.pass2Args;
+    return args.includes('-af') ? args[args.indexOf('-af') + 1] : '';
+  };
+
+  test('off by default: no loudnorm anywhere in the args', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, { encoders: ENCODERS }));
+    expect(JSON.stringify(plan)).not.toContain('loudnorm');
+  });
+
+  test('on: the real output pass gets loudnorm and a 48 kHz resample, pass 1 none', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: ENCODERS, loudnessMatch: true
+    }));
+    expect(LOUDNESS_FILTER).toBe('loudnorm=I=-16:TP=-2:LRA=11,aresample=48000');
+    expect(audioChain(plan)).toBe(LOUDNESS_FILTER);
+    if (!plan.isSinglePass) expect(plan.pass1Args.join(' ')).not.toContain('loudnorm');
+  });
+
+  test('runs after atempo and before gain and fades', () => {
+    const plan = calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: ENCODERS,
+      loudnessMatch: true,
+      playbackSpeed: 2,
+      audioEdgeFadeSec: 0.05,
+      audio: { muted: false, volume: 0.5 }
+    }));
+    const chain = audioChain(plan);
+    expect(chain.indexOf('atempo')).toBeLessThan(chain.indexOf('loudnorm'));
+    expect(chain.indexOf('loudnorm')).toBeLessThan(chain.indexOf('volume='));
+  });
+
+  test('MP3 export is leveled too', () => {
+    const plan = calculatePlan(media1080p, 0, 30, {
+      mode: 'size-limit', targetSizeMB: 10, outputFormat: 'mp3', encoders: ENCODERS, loudnessMatch: true
+    });
+    expect(audioChain(plan)).toBe(LOUDNESS_FILTER);
+  });
+
+  test('muted, silent-source and GIF exports add no filter', () => {
+    const muted = calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: ENCODERS, loudnessMatch: true, audio: { muted: true, volume: 1 }
+    }));
+    expect(JSON.stringify(muted)).not.toContain('loudnorm');
+    const silent = calculatePlan({ ...media1080p, audioTracks: [] }, 0, 30, sizeLimitSettings(20, {
+      encoders: ENCODERS, loudnessMatch: true
+    }));
+    expect(JSON.stringify(silent)).not.toContain('loudnorm');
+    const gif = calculatePlan(media1080p, 0, 5, sizeLimitSettings(10, {
+      encoders: ENCODERS, loudnessMatch: true, outputFormat: 'gif'
+    }));
+    expect(JSON.stringify(gif)).not.toContain('loudnorm');
+  });
+
+  test('fails loudly on a build without loudnorm, but not when caps are unknown', () => {
+    expect(() => calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: { ...ENCODERS, loudnorm: false }, loudnessMatch: true
+    }))).toThrow(/Match loudness needs the loudnorm filter/);
+    // A muted export never runs the filter, so the old build still works.
+    expect(() => calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: { ...ENCODERS, loudnorm: false }, loudnessMatch: true, audio: { muted: true, volume: 1 }
+    }))).not.toThrow();
+    expect(() => calculatePlan(media1080p, 0, 30, sizeLimitSettings(20, {
+      encoders: {}, loudnessMatch: true
+    }))).not.toThrow();
+  });
+
+  test('fast cut copies the audio untouched and says so', () => {
+    const fastInfo = {
+      filePath: 'C:\\clips\\fast.mp4', width: 1920, height: 1080, duration: 10,
+      fileSize: 20 * 1024 * 1024, videoCodec: 'h264',
+      audioTracks: [{ audioOrdinal: 0, streamIndex: 1, codec: 'aac' }]
+    };
+    const plan = calculatePlan(fastInfo, 1, 3, {
+      mode: 'auto', crfValue: 19, outputFormat: 'mp4', hwAccel: 'cpu',
+      encoders: ENCODERS, fastCut: true, loudnessMatch: true
+    });
+    expect(plan.streamCopy).toBe(true);
+    expect(plan.singlePassArgs).not.toContain('-af');
+    expect(plan.warnings.map(w => w.id)).toContain('fast-cut-loudness');
+  });
+});
+
 describe('buildPlanFix', () => {
   const { buildPlanFix } = _internals;
 

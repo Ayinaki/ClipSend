@@ -580,6 +580,7 @@ const SETTING_RULES = {
   hwAccel: (v) => ['auto', 'cpu', 'nvenc', 'qsv', 'amf'].includes(v),
   videoCodec: (v) => v === 'h264' || v === 'av1',
   maxQuality: (v) => typeof v === 'boolean',
+  loudnessMatch: (v) => typeof v === 'boolean',
   disableAutoDownscale: (v) => typeof v === 'boolean',
   showWaveform: (v) => typeof v === 'boolean',
   theme: (v) => ['auto', 'light', 'dark'].includes(v),
@@ -596,6 +597,17 @@ const SETTING_RULES = {
   silencePreset: (v) => ['natural', 'podcast', 'aggressive', 'auto'].includes(v),
   silencePaddingSec: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.25
 };
+
+/**
+ * Fill main-owned export settings into a renderer plan request. Match loudness
+ * is read from the store here rather than sent by the renderer, so every trim
+ * export (single, multi-range segment, queued job) follows the one switch the
+ * user set, and no caller can be missed. Off unless the user turned it on.
+ */
+function withStoredExportSettings(settings) {
+  if (!settings || typeof settings !== 'object') return settings;
+  return { ...settings, loudnessMatch: getSettingsStore().get('loudnessMatch') === true };
+}
 
 function isValidSetting(key, value) {
   // hasOwnProperty, not a bare lookup: `constructor` and `toString` exist on
@@ -1114,7 +1126,7 @@ async function registerIpcHandlers() {
 
   ipcMain.handle('export:calculatePlan', (event, { mediaInfo, trimIn, trimOut, settings }) => {
     try {
-      const plan = calculatePlan(mediaInfo, trimIn, trimOut, settings);
+      const plan = calculatePlan(mediaInfo, trimIn, trimOut, withStoredExportSettings(settings));
       return { success: true, plan };
     } catch (error) {
       // planFix carries the structured "what would work" numbers (longest clip
@@ -1131,7 +1143,7 @@ async function registerIpcHandlers() {
     // the free-space estimate comes from main's own arithmetic.
     let plan;
     try {
-      plan = calculatePlan(mediaInfo, trimIn, trimOut, settings);
+      plan = calculatePlan(mediaInfo, trimIn, trimOut, withStoredExportSettings(settings));
     } catch (error) {
       return { success: false, error: error.message, planFix: error.planFix || null };
     }

@@ -62,6 +62,7 @@ export function createSettingsController(context) {
     disableDownscale,
     showWaveform,
     maxQuality,
+    loudnessMatch,
     theme,
     font,
     filenameTemplateTrim,
@@ -240,6 +241,7 @@ export function createSettingsController(context) {
       if (allSettings.maxQuality !== undefined) {
         if (maxQuality) maxQuality.checked = allSettings.maxQuality;
       }
+      if (loudnessMatch) loudnessMatch.checked = allSettings.loudnessMatch === true;
       // Theme + filename templates are plain text/select settings. 'auto'
       // follows the OS; anything unrecognized falls back to dark.
       const themeValue = ['auto', 'light', 'dark'].includes(allSettings.theme) ? allSettings.theme : 'dark';
@@ -329,6 +331,15 @@ export function createSettingsController(context) {
     if (maxQuality) {
       maxQuality.addEventListener('change', (e) => {
         api.setSetting('maxQuality', e.target.checked);
+        if (onPlanInvalidated) onPlanInvalidated();
+      });
+    }
+
+    if (loudnessMatch) {
+      loudnessMatch.addEventListener('change', async (e) => {
+        // Main reads this switch from the store when it plans, so the store
+        // write must land before the plan is recalculated.
+        await api.setSetting('loudnessMatch', e.target.checked);
         if (onPlanInvalidated) onPlanInvalidated();
       });
     }

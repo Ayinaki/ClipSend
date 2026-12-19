@@ -21,11 +21,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const { probeFile } = require('../main/probe-service');
 const { calculatePlan } = require('../main/export-planner');
-const { detectAvailableEncoders } = require('../main/encoder-profiles');
+const { detectAvailableEncoders, parseFilterCapabilities } = require('../main/encoder-profiles');
 const { Encoder } = require('../main/encoder');
 const { Merger } = require('../main/merger');
 const { createMergeConverter, planMergePostConvert } = require('../main/merge-export');
@@ -48,6 +48,15 @@ if (!BINARIES_PRESENT) {
     '[pipeline.integration] bin/ffmpeg.exe or bin/ffprobe.exe is missing, ' +
     'so the real export pipeline suite is skipped. Fetch them (see bin/README.md) to run it.'
   );
+}
+// Match loudness needs loudnorm, which slim builds made before it was added to
+// scripts/build-ffmpeg.sh do not have. Skip that one case loudly on such a
+// binary instead of failing the whole suite.
+const LOUDNORM_AVAILABLE = BINARIES_PRESENT && parseFilterCapabilities(
+  execFileSync(FFMPEG, ['-hide_banner', '-filters'], { encoding: 'utf8' })
+).loudnorm;
+if (BINARIES_PRESENT && !LOUDNORM_AVAILABLE) {
+  console.warn('[pipeline.integration] bin/ffmpeg.exe has no loudnorm filter; the Match loudness test will be skipped.');
 }
 if (BINARIES_PRESENT && !GIF_AVAILABLE) {
   console.warn('[pipeline.integration] bin/gifski.exe is missing; the GIF export test will be skipped.');
@@ -214,6 +223,7 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     metadata = null,
     pixFmt = 'yuv420p',
     vf = null,
+    af = null,
     outputArgs = []
   }) {
     const out = path.join(dir, name);
@@ -234,6 +244,7 @@ whenBundled('real export pipeline (bundled binaries)', () => {
       '-t', String(seconds), '-r', '30',
       '-c:v', 'libx264', '-preset', 'veryfast', ...videoArgs, '-pix_fmt', pixFmt,
       ...(vf ? ['-vf', vf] : []),
+      ...(af ? ['-af', af] : []),
       '-c:a', 'aac', '-b:a', '96k', '-shortest',
       ...(path.extname(out).toLowerCase() === '.mp4' ? ['-movflags', '+faststart'] : []),
       ...(metadata ? Object.entries(metadata).flatMap(([key, value]) => ['-metadata', `${key}=${value}`]) : []),
@@ -898,6 +909,48 @@ whenBundled('real export pipeline (bundled binaries)', () => {
     // must be much shorter than the full clip.
     expect(outInfo.videoDuration).toBeGreaterThan(1.8);
     expect(outInfo.videoDuration).toBeLessThan(4.5);
+    expect(leftoverEncodeFiles(dir)).toEqual([]);
+  });
+
+  (LOUDNORM_AVAILABLE ? test : test.skip)('match loudness levels a quiet and a loud source to one target', async () => {
+    // Integrated loudness and true peak, read back with loudnorm's own meter.
+    const meter = (file) => {
+      const { stderr } = spawnSync(FFMPEG, [
+        '-hide_banner', '-nostats', '-i', file, '-map', '0:a:0',
+        '-af', 'loudnorm=print_format=json', '-f', 'null', '-'
+      ], { encoding: 'utf8' });
+      const json = JSON.parse(stderr.slice(stderr.lastIndexOf('{'), stderr.lastIndexOf('}') + 1));
+      return { i: Number(json.input_i), tp: Number(json.input_tp) };
+    };
+    const caps = await detectAvailableEncoders(FFMPEG);
+    expect(caps.loudnorm).toBe(true);
+
+    const sources = [
+      makeClip('quiet-tone.mp4', { w: 320, h: 240, seconds: 6, freq: 440, af: 'volume=-30dB' }),
+      makeClip('loud-tone.mp4', { w: 320, h: 240, seconds: 6, freq: 1000, af: 'volume=6dB' })
+    ];
+    const before = sources.map(meter);
+    // The fixtures really are far apart, or the test proves nothing.
+    expect(before[1].i - before[0].i).toBeGreaterThan(30);
+
+    const after = [];
+    for (const [index, source] of sources.entries()) {
+      const info = await probeFile(source);
+      const plan = calculatePlan(info, 0, 6, baseSettings({ encoders: caps, loudnessMatch: true }));
+      const outputPath = path.join(dir, `leveled-${index}.mp4`);
+      const result = await new Encoder().runEncodeWithSizeRetry(plan, outputPath);
+      expect(result.success).toBe(true);
+      const stream = ffprobeJson(outputPath, ['-select_streams', 'a:0', '-show_streams']).streams[0];
+      // loudnorm runs at 192 kHz; the planner must bring it back down.
+      expect(Number(stream.sample_rate)).toBe(48000);
+      after.push(meter(outputPath));
+    }
+
+    for (const { i, tp } of after) {
+      expect(Math.abs(i - -16)).toBeLessThan(1.5);
+      expect(tp).toBeLessThan(-1);
+    }
+    expect(Math.abs(after[0].i - after[1].i)).toBeLessThan(1);
     expect(leftoverEncodeFiles(dir)).toEqual([]);
   });
 

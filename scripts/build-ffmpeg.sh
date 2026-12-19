@@ -364,7 +364,7 @@ log "Configuring FFmpeg (minimal)"
     --enable-decoder="$DECODERS" \
     --enable-encoder="$ENCODERS" \
     --enable-parser=h264,hevc,av1,vp8,vp9,mpeg4video,mpegvideo,mjpeg,aac,mp3,ac3,opus,vorbis,flac,truehd \
-    --enable-filter=trim,setpts,atempo,volume,scale,crop,fps,format,split,concat,overlay,pad,null,anull,aresample,aformat,anullsrc,palettegen,paletteuse,setsar \
+    --enable-filter=trim,setpts,atempo,volume,loudnorm,scale,crop,fps,format,split,concat,overlay,pad,null,anull,aresample,aformat,anullsrc,palettegen,paletteuse,setsar \
     --extra-cflags="-I$PREFIX/include -static-libgcc" \
     --extra-ldflags="-L$PREFIX/lib" \
     --extra-libs="$EXTRA_LIBS" \

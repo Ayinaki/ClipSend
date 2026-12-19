@@ -247,4 +247,19 @@ describe('helpers', () => {
     expect(parseFilterCapabilities(stdout).atempo).toBe(false);
     expect(parseFilterCapabilities('').atempo).toBe(false);
   });
+
+  test('parseFilterCapabilities detects loudnorm, and not from a lookalike name', () => {
+    const withIt = [
+      'Filters:',
+      ' .. ebur128           A->N       EBU R128 scanner.',
+      ' .. loudnorm          A->A       EBU R128 loudness normalization'
+    ].join('\n');
+    expect(parseFilterCapabilities(withIt).loudnorm).toBe(true);
+    const without = [
+      'Filters:',
+      ' T. volume            A->A       Change input volume.',
+      ' .. loudnormx         A->A       Not the real filter.'
+    ].join('\n');
+    expect(parseFilterCapabilities(without).loudnorm).toBe(false);
+  });
 });

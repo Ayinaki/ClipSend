@@ -332,7 +332,12 @@ function parseFilterCapabilities(stdout) {
   const hasVolume = lines.some(line =>
     /^\s*[TSC.][ASV.]\s+volume\b/.test(line)
   );
-  return { atempo: hasAtempo, overlay: hasOverlay, volume: hasVolume };
+  // loudnorm (Match loudness setting). Added to the slim build after the
+  // filters above, so older bundled binaries still lack it.
+  const hasLoudnorm = lines.some(line =>
+    /^\s*[TSC.][ASV.]\s+loudnorm\b/.test(line)
+  );
+  return { atempo: hasAtempo, overlay: hasOverlay, volume: hasVolume, loudnorm: hasLoudnorm };
 }
 
 /**
@@ -351,13 +356,15 @@ function detectAvailableEncoders(ffmpegPath) {
           caps.atempo = filterCaps.atempo;
           caps.overlay = filterCaps.overlay;
           caps.volume = filterCaps.volume;
+          caps.loudnorm = filterCaps.loudnorm;
         } else {
           // A failed filter probe must not fail the whole detection: atempo,
-          // overlay and volume simply stay false and their exports get the
-          // clear error instead of a cryptic "No such filter".
+          // overlay, volume and loudnorm simply stay false and their exports
+          // get the clear error instead of a cryptic "No such filter".
           caps.atempo = false;
           caps.overlay = false;
           caps.volume = false;
+          caps.loudnorm = false;
         }
         resolve(caps);
       });
