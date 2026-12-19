@@ -556,6 +556,23 @@ body {
 #export-settings-panel #calculate-btn {
   padding-top: 5px;
   padding-bottom: 5px;
+  /* The Fast cut hint ends in plain text, so the button needs its own gap or
+     it reads as part of the hint. */
+  margin-top: 6px;
+}
+/* The hint sits under the checkbox text (box 16px + 8px gap) as a caption,
+   one step smaller than the label. While Fast cut is unavailable the whole
+   row dims by the same amount. The shared checkbox rule dims only the label,
+   to half, which left the reason brighter than the control it explains. */
+#fast-cut-hint {
+  margin-left: 24px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+#export-settings-panel .custom-checkbox-label:has(#fast-cut-toggle:disabled),
+#export-settings-panel .input-group:has(#fast-cut-toggle:disabled) #fast-cut-hint {
+  opacity: 0.7;
 }
 #export-settings-panel #multi-export-mode-container > label,
 #export-settings-panel #custom-size-input-container > label {
