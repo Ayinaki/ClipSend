@@ -16,7 +16,7 @@ const script = path.join(__dirname, '..', 'scripts', 'release-notes.js');
 describe('release notes script', () => {
   test('formats the newest changelog entry as a release body', () => {
     const notes = latestReleaseNotes(loadChangelog());
-    expect(notes).toMatch(/^## v2\.6\.\d+/);
+    expect(notes).toMatch(/^## v\d+\.\d+\.\d+/);
     expect(notes).toContain('\nDecember 2026\n');
     expect(notes).toContain('\n- ');
     expect(notes.endsWith('\n')).toBe(true);
@@ -72,19 +72,19 @@ describe('release notes script', () => {
 
   test('builds output for matching tags and rejects mismatches', () => {
     const tag = releaseTagForEntry(loadChangelog()[0]);
-    expect(buildReleaseOutput(['--tag', tag], {})).toMatch(/^## v2\.6\.\d+/);
+    expect(buildReleaseOutput(['--tag', tag], {})).toMatch(/^## v\d+\.\d+\.\d+/);
     expect(() => buildReleaseOutput(['--tag', 'v0.0.0'], {}))
       .toThrow('does not match newest changelog entry');
     expect(() => buildReleaseOutput([], { GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v0.0.0' }))
       .toThrow('does not match newest changelog entry');
     expect(buildReleaseOutput([], { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' }))
-      .toMatch(/^## v2\.6\.\d+/);
+      .toMatch(/^## v\d+\.\d+\.\d+/);
     expect(() => buildReleaseOutput(['--tag'], {})).toThrow('Missing value for --tag');
   });
 
   test('prints the latest entry when run as a script', () => {
     const output = execFileSync(process.execPath, [script], { encoding: 'utf8' });
-    expect(output).toMatch(/^## v2\.6\.\d+/);
+    expect(output).toMatch(/^## v\d+\.\d+\.\d+/);
     expect(output).toContain('\n- ');
   });
 
@@ -92,7 +92,7 @@ describe('release notes script', () => {
     const tag = releaseTagForEntry(loadChangelog()[0]);
     const ok = spawnSync(process.execPath, [script, '--tag', tag], { encoding: 'utf8' });
     expect(ok.status).toBe(0);
-    expect(ok.stdout).toMatch(/^## v2\.6\.\d+/);
+    expect(ok.stdout).toMatch(/^## v\d+\.\d+\.\d+/);
 
     const bad = spawnSync(process.execPath, [script, '--tag', 'v0.0.0'], { encoding: 'utf8' });
     expect(bad.status).not.toBe(0);

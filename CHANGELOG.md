@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.7.0 - 2026-12-19
+
+- Export Queue: add the current Trim range as a job, change the target size, format or resolution, and add more. Multi-range edits, merges and clips from other files join the same queue, and Start Queue saves each file to your default export folder.
+- Fast cut copies the video and audio without re-encoding, so a trim saves in seconds. The cut lands on the nearest keyframe.
+- Match loudness in Settings levels exported audio to -16 LUFS so clips from different sources play at the same volume. Off by default.
+- Type a handle in the Watermark panel to use it as a text watermark.
+- Your merge is saved as you edit it and offered back the next time you open ClipSend.
+- Export Complete has Export Another Size, which keeps the trim and opens the target size picker.
+- Tighten and Remove Dead Air show progress, can be cancelled and can be undone. Remove Dead Air scans only the In to Out range, and the silence preset and room tone padding are remembered.
+- The title bar shows the export phase and the time left.
+- A wider sidebar, one row per export setting, and clearer light theme contrast.
+- Multi-Trim stays clickable with GIF selected, and export progress reaches Done at 100 percent.
+
 ## 2.6.7 - 2026-12-14
 
 - Timelapse cropping works on videos the preview cannot play directly, like AVI files.

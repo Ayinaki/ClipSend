@@ -1,5 +1,21 @@
 window.changelogData = [
   {
+    "version": "v2.7.0: Export Queue, Fast Cut & Match Loudness",
+    "date": "December 2026",
+    "changes": [
+      "Feature: Export Queue. Add the current Trim range as a job, change the target size, format or resolution, and add more. Multi-range edits, merges and clips from other files join the same queue. Start Queue runs the jobs in order and saves each file to your default export folder without asking for a name each time. A failed job is marked and the queue moves on.",
+      "Feature: Fast cut in Export Settings copies the video and audio without re-encoding, so a trim saves in seconds at the source quality. The cut lands on the nearest keyframe rather than the exact frame, and when an export needs a real encode the checkbox says why.",
+      "Feature: Match loudness in Settings levels exported audio to -16 LUFS, so clips cut from quiet and loud sources play at the same volume. It is off by default. Fast cut and merges keep the source volume.",
+      "Feature: Text watermarks. Type a handle in the Watermark panel and it is placed with the same corner, size and opacity controls as a logo.",
+      "Feature: ClipSend saves your merge as you edit it, including clips, order, trims, audio tracks and export settings, and offers to restore it the next time you open the app after quitting or a crash.",
+      "Feature: The Export Complete dialog has Export Another Size. It keeps your trim and settings and opens the target size picker.",
+      "Feature: Tighten and Remove Dead Air show progress on long files, can be cancelled, and offer Undo in their result message. Remove Dead Air now scans only the In to Out range, and your silence preset and room tone padding are remembered between launches.",
+      "Feature: The title bar shows which phase an export is in (Analyzing, Encoding or Writing) and how long is left.",
+      "Enhancement: A wider sidebar with one row per export setting, clearer light theme contrast on the timeline, focus rings and progress bars, and one consistent look across dialogs.",
+      "Fix: Multi-Trim stays clickable when GIF is selected, and export progress now reaches Done at 100 percent."
+    ]
+  },
+  {
     "version": "v2.6.7: Timelapse Crop Fixes",
     "date": "December 2026",
     "changes": [
