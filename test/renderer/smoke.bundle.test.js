@@ -1292,7 +1292,15 @@ describe('built renderer bundle (smoke)', () => {
     expect(saved.exportSettings.format).toBe('mp4');
 
     // Removing every clip clears the saved session instead of storing an empty one.
-    document.querySelectorAll('.merge-clip-remove').forEach(btn => btn.click());
+    // Earlier tests also call clearMergeSession, so reset it or this passes
+    // without proving anything. Click the live list each time: a click
+    // re-renders it, and a button captured before that still holds its old
+    // index, so it would remove nothing and leave a clip behind.
+    window.clipSend.clearMergeSession.mockClear();
+    for (let i = 0; i < 10 && document.querySelector('.merge-clip-remove'); i++) {
+      document.querySelector('.merge-clip-remove').click();
+    }
+    expect(document.querySelector('.merge-clip-remove')).toBeNull();
     await new Promise(resolve => setTimeout(resolve, 650));
     expect(window.clipSend.clearMergeSession).toHaveBeenCalled();
   });
